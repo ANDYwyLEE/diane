@@ -59,6 +59,15 @@ CREATE TABLE IF NOT EXISTS spend (
     input_tokens INTEGER, output_tokens INTEGER, cost REAL
 );
 CREATE INDEX IF NOT EXISTS spend_day ON spend(day);
+CREATE TABLE IF NOT EXISTS episodes (
+    id INTEGER PRIMARY KEY, camera TEXT NOT NULL, family TEXT NOT NULL,   -- real, or false (rain, wind, light)
+    t_start REAL, t_last REAL, events INTEGER, looks INTEGER, severity INTEGER, max_count INTEGER,
+    labels TEXT, seen TEXT, verified INTEGER, last_look REAL, first_verdict INTEGER,
+    status TEXT NOT NULL,        -- open, closed
+    label TEXT, report TEXT, notify_now INTEGER, sheet TEXT, cost REAL, told_by TEXT,
+    created REAL NOT NULL, closed REAL
+);
+CREATE INDEX IF NOT EXISTS episodes_cam ON episodes(camera, t_start);
 """
 
 
@@ -74,7 +83,7 @@ class Ledger:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
-        for table, col in (("verdicts", "unverified"), ("detections", "tracks")):   # columns added later
+        for table, col in (("verdicts", "unverified"), ("detections", "tracks"), ("verdicts", "episode_id")):   # columns added later
             if col not in [r[1] for r in self.db.execute(f"PRAGMA table_info({table})")]:
                 self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} TEXT")
         self.lock = threading.Lock()

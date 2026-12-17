@@ -14,6 +14,7 @@ from pathlib import Path
 import anthropic
 
 from . import config, report, sara, saracfg
+from .episodes import Episodes, plain_label
 from .detector import DEFAULT_VOCAB, Vision, anything_found, split_by_region, summary, track_summary, track_zoom
 from .ledger import Ledger
 from .policy import Policy, parse_region
@@ -31,6 +32,8 @@ class Diane:
         self.dry = dry                     # dry: no model calls (pictures, detector and ledger only)
         self.client = None if dry else anthropic.Anthropic()
         self.vision = Vision()
+        self.episodes = Episodes(self.ledger)
+        self.storm_reviewed: set[int] = set()
         self.sup = Supervisor(self.client, self.s, self.ledger, self.policy) if self.client else None
         self.pending: dict[str, list[dict]] = defaultdict(list)   # camera -> events waiting to be looked at
         self.pending_lock = threading.Lock()
@@ -98,7 +101,9 @@ class Diane:
         if kind in ("motion", "sound") and ev.get("state") != "end":
             return                                    # an event is judged once, by its end record
         with self.policy_lock:
-            d = self.policy.decide(cam, ev, self.ledger.looked_recently(cam))
+            pc = self.policy.camera(cam)
+            inside = self.episodes.current(cam, time.time(), pc) is not None    # sampling inside takes over the cap
+            d = self.policy.decide(cam, ev, 0 if inside else self.ledger.looked_recently(cam))
         if not d.go:
             self.ledger.add_event(cam, ev, "dropped", d.reason)
             return
@@ -142,6 +147,12 @@ class Diane:
             self.ledger.update("events", lead, status="dropped", reason="vision: nothing in the region")
             self._record(None, lead, vis, "vision gate")
             return
+        ep = self.episodes.current(cam, g["t_from"], pc)
+        if ep and self.episodes.skip(ep, g["t_from"], vis, pc):
+            self.episodes.roll(ep, g, vis)
+            self.ledger.update("events", lead, status="episode", reason=f"episode {ep['id']}")
+            self._record(None, lead, vis, f"episode {ep['id']}")
+            return
         sheet, zoom, more = self.pictures(cam, g, stem, vis["full"], track_zoom(vis["tracks_all"]))
         vis["notes"] += more
         if sheet is None and zoom is None:
@@ -167,17 +178,20 @@ class Diane:
         self._record(vid, lead, vis, "")
         log.info("%s %s: %s s%d c%.2f %s (%d ms, $%.4f)", cam, time.strftime("%H:%M:%S", time.localtime(g["t_from"])),
                  v.label, v.severity, v.confidence, "real" if v.real else "false", ms, cost)
-        if v.real and v.severity >= 1:
+        ep, new_ep = self.episodes.add_look(cam, g, v, vis, vid, pc)
+        rose = new_ep or v.severity > ep.get("prev_severity", 0)
+        if v.real and v.severity >= 1 and rose:
             try:
                 sara.note(cam, "diane", "diane-first-look", g["t_from"], g["t_to"], v.label,
                           {"what": v.what, "count": v.count, "severity": v.severity, "confidence": v.confidence,
                            "verdict": vid}, region=g["region"])
             except sara.SaraError as e:
                 log.warning("note %s: %s", cam, e)
-        why = self.wants_verify(v, vis, g["region"]) if self.sup else None
+        why = self.wants_verify(v, vis, g["region"]) if self.sup and (rose or not ep["verified"]) else None
         if why and (v.severity >= 3 or (self.ledger.verifies_last_hour(cam) < self.s.verify_per_camera_per_hour
                                         and self.ledger.verifies_last_hour() < self.s.verify_per_hour)):
             self.verify_q.put(vid)
+            ep["verified"] = 1
         elif v.severity >= self.s.verify_min_severity or v.escalate:
             self.ledger.update("verdicts", vid, unverified=why or "no local evidence, unsure")
 
@@ -307,9 +321,13 @@ class Diane:
         new = {k: out[k] for k in ("min_seconds", "sizes_only", "sound", "max_per_10min", "instructions", "severity")}
         new["ignore"] = [f"{r['x']:.4g},{r['y']:.4g},{r['w']:.4g},{r['h']:.4g}" for r in out["ignore"]]
         new["watch"] = [f"{r['x']:.4g},{r['y']:.4g},{r['w']:.4g},{r['h']:.4g}" for r in out["watch"]]
-        for k in ("vision_gate", "vision_min_conf", "vocab"):
+        for k in ("vision_gate", "vision_min_conf", "vocab", "episode_gap_s", "episode_sample_s"):
             if k in out:
                 new[k] = out[k]
+        if "episode_gap_s" in new:
+            new["episode_gap_s"] = int(min(1800, max(60, new["episode_gap_s"])))
+        if "episode_sample_s" in new:
+            new["episode_sample_s"] = int(min(600, max(15, new["episode_sample_s"])))
         with self.policy_lock:
             before, after = self.policy.set_camera(cam, new)
             self.policy.save()
@@ -352,12 +370,68 @@ class Diane:
         log.info("sara change %s: %s %s", cam, "applied" if applied else "not applied", error or after)
 
     # -- run
+    # -- episodes
+    def closer(self) -> None:
+        while not self.stop.wait(20):
+            gaps = {cam: self.policy.camera(cam).get("episode_gap_s", 300) for cam, _ in list(self.episodes.open)}
+            for ep in self.episodes.due(gaps=gaps):
+                try:
+                    self.tell(ep)
+                except Exception as e:
+                    log.exception("episode %s: %s", ep["id"], e)
+            self.storms()
+
+    def tell(self, ep: dict) -> None:
+        cam = ep["camera"]
+        label, rep, sev, notify, sheet, cost, by = plain_label(ep), "", ep["severity"], False, None, 0.0, "plain"
+        lasted = ep["t_last"] - ep["t_start"]
+        if ep["family"] == "real" and (ep["looks"] >= 2 or lasted >= 60) and self.sup and not self.opus_over_budget():
+            out, cost, sheet = self.sup.tell(ep, self.info(cam))
+            label, rep, sev, notify, by = out.label, out.report, out.severity, out.notify_now, self.s.supervisor_model
+        elif ep["family"] == "real":
+            v = self.ledger.q("SELECT label, reason FROM verdicts WHERE id=?", (ep["first_verdict"],))
+            if v and ep["looks"] == 1:
+                label, rep = v[0]["label"], v[0]["reason"]
+        self.episodes.close(ep, label, rep, sev, notify, sheet, cost, by)
+        log.info("episode %s %s %s~%s: %s (s%d, %d events, %d looks%s)", ep["id"], cam,
+                 time.strftime("%H:%M", time.localtime(ep["t_start"])), time.strftime("%H:%M", time.localtime(ep["t_last"])),
+                 label, sev, ep["events"], ep["looks"], f", ${cost:.3f}" if cost else "")
+        if ep["family"] != "real":
+            return
+        report.episode(ep, label, rep, sev, notify, sheet)
+        if sev >= 1:
+            try:
+                sara.note(cam, "diane", "diane-episode", ep["t_start"], ep["t_last"], label,
+                          {"episode": ep["id"], "severity": sev, "events": ep["events"], "looks": ep["looks"],
+                           "count": ep["max_count"], "report": rep})
+            except sara.SaraError as e:
+                log.warning("episode note %s: %s", cam, e)
+
+    def storms(self) -> None:
+        """A camera that keeps raising false motion (wind, rain, a light) gets the supervisor's look now, not at its
+        next regular review: once per such episode, and not within an hour of its last review."""
+        if not self.sup or self.opus_over_budget():
+            return
+        for (cam, fam), ep in list(self.episodes.open.items()):
+            if fam != "false" or ep["events"] < 30 or ep["id"] in self.storm_reviewed:
+                continue
+            if time.time() - (self.ledger.last_review(cam) or 0) < 3600:
+                continue
+            self.storm_reviewed.add(ep["id"])
+            log.info("storm review %s: %d false events since %s", cam, ep["events"],
+                     time.strftime("%H:%M", time.localtime(ep["t_start"])))
+            try:
+                self.review(cam)
+            except Exception as e:
+                log.exception("storm review %s: %s", cam, e)
+
     def run(self) -> None:
         signal.signal(signal.SIGTERM, lambda *_: self.stop.set())
         threads = [threading.Thread(target=self.follow, name="follow", daemon=True)]
         threads += [threading.Thread(target=self.worker, name=f"look{i}", daemon=True) for i in range(self.s.workers)]
         threads += [threading.Thread(target=self.verifier, name="verify", daemon=True),
-                    threading.Thread(target=self.reviewer, name="review", daemon=True)]
+                    threading.Thread(target=self.reviewer, name="review", daemon=True),
+                    threading.Thread(target=self.closer, name="episodes", daemon=True)]
         for t in threads:
             t.start()
         log.info("Diane runs: %s, budget $%.2f a day, spent today $%.4f", "dry (no models)" if self.dry else

@@ -94,6 +94,8 @@ CAMERA_DEFAULT = {
     "max_per_10min": 20,     # more triaged events than this in ten minutes: the rest are counted, not looked at
     "instructions": "",      # what the small model should know about this camera (written by the supervisor)
     "severity": "",          # this camera's own severity guide; empty: the default
+    "episode_gap_s": 300,    # quiet that ends an episode (one happening: a flock feeding, rain, a guest waiting)
+    "episode_sample_s": 60,  # inside a real episode, one first look this often; the events between are counted
     "vocab": [],             # words the open model (YOLOE) looks for here; empty: detector.DEFAULT_VOCAB
     "vision_gate": "off",    # on: motion where no local model finds a thing in the region is left out
     "vision_min_conf": 0.35,

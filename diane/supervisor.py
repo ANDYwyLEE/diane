@@ -38,6 +38,14 @@ class Verification(BaseModel):
     best_picture: Literal["sheet", "zoom", "now"]
 
 
+class EpisodeSummary(BaseModel):
+    label: str          # one line, Korean, what happened as a person would say it: "오리 떼 약 40마리가 밀을 먹으러 모임"
+    count: int          # how many of the main thing at most (0 when it is not countable)
+    severity: int       # 0 to 3 for the episode as a whole, by the guide
+    report: str         # two or three sentences, Korean: what, how many, from when to when, anything unusual
+    notify_now: bool    # the owner must hear of it now (it is going on, or it was urgent); else the morning report
+
+
 class CameraReview(BaseModel):
     summary: str                          # Korean, for the morning report: what the camera saw, what was false
     ignore: list[Region]                  # Diane's free filter: the full new list
@@ -46,6 +54,8 @@ class CameraReview(BaseModel):
     sizes_only: Literal["look", "drop"]
     sound: Literal["look", "drop"]
     max_per_10min: int
+    episode_gap_s: int                    # quiet (s) that ends an episode at this camera, 60 to 1800
+    episode_sample_s: int                 # inside a real episode, one first look this often (s), 15 to 600
     vocab: list[str]                      # words the open model looks for at this camera (English); empty: default
     vision_gate: Literal["on", "off"]     # leave out motion where no local model finds a thing in the region
     vision_min_conf: float
@@ -65,6 +75,15 @@ it is still going on, and whether the owner must be told at once (notify_now) or
 Be literal: only what the pictures show. Write label and report in Korean.
 """
 
+EPISODE_SYSTEM = """\
+You are Diane's narrator. Sara, the camera software, raises motion again and again while one thing goes on; Diane
+has grouped such events into an episode and a fast small model looked at some of them. You get its looks and a
+sheet of stills across the whole episode. Say what happened in one line, the way a person would tell it ("오리 떼 약
+40마리가 30분 동안 밀을 먹으러 모임", "손님 1명이 프런트에서 5분 기다림", "고양이 한 마리가 연못가를 지나감"),
+with a fair count, and judge the episode as a whole by the severity guide. Be literal: what the pictures and looks
+support. If the looks disagree, the pictures decide. Write label and report in Korean.
+"""
+
 REVIEW_SYSTEM = """\
 You are Diane's supervisor for one camera of this site. Every few hours you look at what Sara's motion rule raised
 there and what the fast small model made of it, and you set that camera's policy so that real events reach the
@@ -74,7 +93,9 @@ What you can set:
 1. Diane's free filter (no restart, applies at once): `ignore` regions (motion lying at least 80 % inside one is
    left out), `watch` regions (when set, only motion touching one is looked at), `min_seconds`, `sizes_only`
    (motion found by the pictures' sizes alone has no region: look or drop), `sound` (look or drop; the small model
-   cannot hear, it judges a still), `max_per_10min`.
+   cannot hear, it judges a still), `max_per_10min`, and the episode settings: Diane groups what goes on for a
+   while (a flock feeding, rain, wind, a guest waiting) into one episode; `episode_gap_s` is the quiet that ends one,
+   `episode_sample_s` how often the small model looks again inside a real one (the events between are counted).
 2. The local object models (free, on this computer), run on every event before the small model: noa's site model
    (YOLOv9c: COCO classes plus tractor, fox, badger, roe deer, wild boar, donkey, rabbit, raccoon, animal) on the
    full picture, and two trackers on a clip of the event: YOLO26x (COCO) and YOLOE-26x, which looks for the words
@@ -166,6 +187,43 @@ class Supervisor:
             confirmed=int(out.confirmed), severity=out.severity, label=out.label, ongoing=int(out.ongoing),
             notify_now=int(out.notify_now), report=out.report, pictures=json.dumps({"best": best, **pics}),
             cost=cost, created=time.time())
+
+    # -- one line for an episode that is over
+    def tell(self, ep: dict, cam_info: dict) -> tuple[EpisodeSummary, float, str | None]:
+        cam = ep["camera"]
+        pc = self.policy.camera(cam)
+        looks = self.ledger.q("SELECT t_from, label, what, count, severity, confidence, reason, zoom, sheet FROM "
+                              "verdicts WHERE episode_id=? ORDER BY t_from", (ep["id"],))
+        lines = [
+            f"Camera: {cam} ({cam_info.get('name') or ''}); shows: {cam_info.get('description') or 'not given'}",
+            f"Episode: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(ep['t_start']))} to "
+            f"{time.strftime('%H:%M:%S', time.localtime(ep['t_last']))} "
+            f"({(ep['t_last'] - ep['t_start']) / 60:.1f} min); {ep['events']} motion events, {ep['looks']} of them "
+            f"looked at by the small model (the others were counted while the episode went on); things the local "
+            f"models saw moving: {', '.join(sorted(ep['seen'])) or 'none'}.",
+            "", "Severity guide:", pc.get("severity") or DEFAULT_SEVERITY,
+            *(["What to know about this camera:", pc["instructions"]] if pc.get("instructions") else []),
+            "", "The small model's looks (time, label, what, count, severity, confidence, reason):",
+        ]
+        for v in looks[-30:]:
+            lines.append(f"- {time.strftime('%H:%M:%S', time.localtime(v['t_from']))} {v['label']} {v['what']} "
+                         f"n{v['count']} s{v['severity']} c{v['confidence']:.2f} {v['reason']}")
+        content: list = [{"type": "text", "text": "\n".join(lines)}]
+        sheet = pictures_dir(cam, ep["t_start"]) / f"ep{ep['id']}-sheet.jpg"
+        try:
+            sara.look_sheet(cam, ep["t_start"] - 2, ep["t_last"] + 2, sheet, tiles=9)
+            content += [{"type": "text", "text": "Stills across the whole episode, row by row, each with its time:"},
+                        _image(sheet)]
+        except sara.SaraError:
+            sheet = None
+        best = max(looks, key=lambda v: (v["severity"], v["count"] or 0), default=None)
+        if best is not None and (best["zoom"] or best["sheet"]) and Path(best["zoom"] or best["sheet"]).exists():
+            content += [{"type": "text", "text": f"The look with the most at {time.strftime('%H:%M:%S', time.localtime(best['t_from']))}:"},
+                        _image(Path(best["zoom"] or best["sheet"]))]
+        content.append({"type": "text", "text": "Tell this episode in one line, as a person would say what happened."})
+        out, cost = self._ask("episode", EPISODE_SYSTEM, content, EpisodeSummary)
+        out.severity = max(0, min(3, int(out.severity)))
+        return out, cost, str(sheet) if sheet else None
 
     # -- regular review of one camera
     def review(self, cam: str, cam_info: dict, sara_motion: dict) -> dict:

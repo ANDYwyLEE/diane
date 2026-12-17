@@ -39,6 +39,18 @@ def incident(ledger, inc) -> None:
                                 "picture": pics.get("best"), "incident": inc["id"]}, ensure_ascii=False) + "\n")
 
 
+def episode(ep: dict, label: str, report: str, severity: int, notify_now: bool, sheet: str | None) -> None:
+    mins = max(0.0, ep["t_last"] - ep["t_start"]) / 60
+    _append(f"### {hm(ep['t_start'])}~{hm(ep['t_last'])[:5]} {ep['camera']}: {label} (경중 {severity}, {mins:.0f}분, "
+            f"이벤트 {ep['events']}건, 첫눈 {ep['looks']}번{', 즉시 알림' if notify_now else ''})\n{report}\n\n"
+            + (f"![{ep['camera']}]({sheet})" if sheet else ""), ep["t_start"])
+    if notify_now:
+        with open(config.DATA / "alerts.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps({"t": ep["t_start"], "time": hm(ep["t_start"]), "camera": ep["camera"],
+                                "severity": severity, "label": label, "report": report, "picture": sheet,
+                                "episode": ep["id"]}, ensure_ascii=False) + "\n")
+
+
 def review(ledger, cam: str, out: dict) -> None:
     _append(f"### {hm(time.time())} 감독 검토: {cam}\n{out['summary']}\n\n"
             f"- 변경 이유: {out['reason']}\n"
@@ -64,6 +76,22 @@ def morning(ledger, t_from: float, t_to: float) -> str:
     for cam, n in by_cam.most_common():
         top = Counter(v["label"] for v in vs if v["camera"] == cam and v["real"]).most_common(3)
         lines.append(f"| {cam} | {n} | {looked[cam]} | {real[cam]} | {', '.join(f'{k} {c}' for k, c in top)} |")
+    lines.append("")
+    eps = ledger.q("SELECT * FROM episodes WHERE status='closed' AND family='real' AND t_start BETWEEN ? AND ? "
+                   "ORDER BY t_start", (t_from, t_to))
+    lines.append(f"## 사건 {len(eps)}건 (진짜인 것, 이어진 이벤트를 하나로)")
+    for e in eps:
+        mins = max(0.0, e["t_last"] - e["t_start"]) / 60
+        lines.append(f"- {hm(e['t_start'])[:5]}~{hm(e['t_last'])[:5]} **{e['camera']}** {e['label']} "
+                     f"(경중 {e['severity']}, {mins:.0f}분, 이벤트 {e['events']}건)")
+    conds = ledger.q("SELECT camera, COUNT(*), SUM(events), MIN(t_start), MAX(t_last) FROM episodes WHERE "
+                     "status='closed' AND family='false' AND t_start BETWEEN ? AND ? GROUP BY camera ORDER BY 3 DESC",
+                     (t_from, t_to))
+    if conds:
+        lines.append("")
+        lines.append("## 오탐이 이어진 때 (빛, 바람, 비, 잡음)")
+        for cam, n, evn, a, b in conds:
+            lines.append(f"- {cam}: {n}번, 이벤트 {evn}건 ({hm(a)[:5]}~{hm(b)[:5]})")
     lines.append("")
     important = [i for i in incs if i["confirmed"] and i["severity"] >= 2]
     lines.append(f"## 관심 사건 {len(important)}건")

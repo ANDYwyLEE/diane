@@ -190,3 +190,36 @@ def test_wants_verify(tmp_path, monkeypatch):
             "last": [0.4, 0.6, 0.1, 0.1], "moved": 0.2, "path": [], "t0": 0, "t1": 3}
     assert d.wants_verify(V(), {"site_in": [], "tracks_all": [boar]}, "0,0.5,1,0.5") == "local evidence"
     assert d.wants_verify(V(severity=1, escalate=True, confidence=0.8), vis, None) == "sure enough"
+
+
+def test_episodes_ducks(tmp_path):
+    from types import SimpleNamespace
+    from diane.episodes import Episodes, plain_label
+    from diane.ledger import Ledger
+    led = Ledger(tmp_path / "l.sqlite3")
+    eps = Episodes(led)
+    pc = {"episode_gap_s": 300, "episode_sample_s": 60}
+    duck = {"id": 1, "name": "bird", "frames": 40, "conf": 0.6, "first": [0.2, 0.6, 0.05, 0.05],
+            "last": [0.3, 0.6, 0.05, 0.05], "moved": 0.1, "path": [], "t0": 0, "t1": 4}
+    fox = dict(duck, id=2, name="fox")
+    vis = {"tracks_all": [duck], "site_in": []}
+    v = SimpleNamespace(real=True, severity=1, count=30, label="오리 떼", what="bird")
+    t0 = 1_000_000.0
+    vid = led.insert("verdicts", event_id=1, camera="backyard", model="m", created=t0)
+    ep, new = eps.add_look("backyard", {"t_from": t0, "t_to": t0 + 2, "events": 1}, v, vis, vid, pc)
+    assert new and ep["family"] == "real"
+    assert eps.current("backyard", t0 + 30, pc) is ep
+    assert eps.skip(ep, t0 + 30, vis, pc)                                   # same ducks, within a minute: counted
+    eps.roll(ep, {"t_from": t0 + 30, "t_to": t0 + 33, "events": 2}, vis)
+    assert not eps.skip(ep, t0 + 40, {"tracks_all": [duck, fox], "site_in": []}, pc)   # a fox: look now
+    assert not eps.skip(ep, t0 + 70, vis, pc)                               # a minute on: sample
+    ep2, new2 = eps.add_look("backyard", {"t_from": t0 + 70, "t_to": t0 + 72, "events": 1}, v, vis, vid, pc)
+    assert ep2 is ep and not new2 and ep["events"] == 4 and ep["looks"] == 2
+    assert eps.current("backyard", t0 + 72 + 301, pc) is None
+    assert eps.due(now=t0 + 100) == []
+    over = eps.due(now=t0 + 72 + 301)
+    assert [e["id"] for e in over] == [ep["id"]]
+    assert "오리 떼" in plain_label(ep) and "이벤트 4건" in plain_label(ep)
+    eps.close(ep, "오리 떼 30마리", "", 1, False, None, 0.0, "plain")
+    assert led.q("SELECT status, label FROM episodes")[0]["status"] == "closed"
+    assert Episodes(led).open == {}                                         # nothing open after a restart
