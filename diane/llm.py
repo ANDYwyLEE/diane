@@ -294,8 +294,8 @@ class Model:
         self.temperature: float | None = cfg.get("temperature")
         self.extra: dict = dict(cfg.get("extra") or {})
         self.retries = max(0, int(cfg.get("retries", 2)))
-        self.command: str = os.path.expanduser(cfg.get("command") or shutil.which("claude") or
-                                               "~/.local/bin/claude")
+        self.command: str = os.path.expanduser(cfg.get("command") or shutil.which("claude") or   # else the installer's
+                                               ("~/.local/bin/claude.exe" if os.name == "nt" else "~/.local/bin/claude"))
         self.quota_stop = float(cfg.get("quota_stop", 0.85))
         fb = cfg.get("fallback")
         self.fallback: Model | None = Model(fb) if isinstance(fb, dict) and fb.get("model") else None
