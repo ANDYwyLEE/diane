@@ -40,8 +40,9 @@ python3.12 -m venv venv && venv/bin/pip install -r requirements.txt
 mkdir -p data && cp examples/diane.example.toml data/diane.toml
 ```
 
-Windows, in a Command Prompt (`cmd`; PowerShell 5 does not take `&&`), with the Python 3.13 of Sara's install
-(`python3` is only a shortcut to the Microsoft Store there):
+Windows, in a Command Prompt (`cmd`; PowerShell 5 does not take `&&`: over ssh Windows opens PowerShell unless the
+PC is set otherwise, so type `cmd` first), with the Python 3.13 of Sara's install (`python3` is only a shortcut to
+the Microsoft Store there):
 
 ```
 git clone https://github.com/ANDYwyLEE/diane && cd diane
@@ -81,13 +82,15 @@ each camera every few hours and answers the chat. `[models.observer]` and `[mode
 | provider | observer | operator | how it is paid | set up |
 |---|---|---|---|---|
 | `anthropic` (default) | Claude Haiku 5.5 | Claude Opus 5.5 | per token, from API credits | `ant auth login` (Anthropic's CLI), or `ANTHROPIC_API_KEY` |
-| `claude-code` | Claude Haiku 5.5 | Claude Opus 5.5 | a Claude subscription: its limits, shared with your other Claude use | Claude Code installed (`curl -fsSL https://claude.ai/install.sh \| bash`; on Windows, in PowerShell, `irm https://claude.ai/install.ps1 \| iex`) and signed in by the owner on that machine; set an API `fallback` for when the subscription is near its limits |
+| `claude-code` | Claude Haiku 5.5 | Claude Opus 5.5 | a Claude subscription: its limits, shared with your other Claude use | Claude Code installed (`curl -fsSL https://claude.ai/install.sh \| bash`; on Windows `powershell -NoProfile -Command "irm https://claude.ai/install.ps1 \| iex"`, from cmd or PowerShell alike) and signed in by the owner on that machine; set an API `fallback` for when the subscription is near its limits |
 | `openai` with OpenAI | a vision model | a vision model | per token | `OPENAI_API_KEY`; newer models: `max_tokens_field = "max_completion_tokens"` |
 | `openai` with Gemini | a vision model | a vision model | per token | `base_url = "https://generativelanguage.googleapis.com/v1beta/openai/"`, `api_key_env = "GEMINI_API_KEY"` |
 | `openai` with a local server | e.g. `qwen2.5vl:7b` on Ollama | possible, slow for reviews | free, your GPU | `base_url = "http://localhost:11434/v1"` |
 
-The owner signs in to Claude Code on the machine itself: `claude auth login` (the installer puts `claude` in
-`~/.local/bin`, which may not be on the `PATH`; Diane looks there). Over ssh it prints a link to open in any browser
+The owner signs in to Claude Code on the machine itself: `claude auth login`. The installer puts `claude` in
+`~/.local/bin`, which may not be on the `PATH` (Diane looks there): then `~/.local/bin/claude auth login`, and on
+Windows, from the home folder where a terminal or ssh starts, `cd .local\bin` and `.\claude auth login` (these two
+lines work in cmd and PowerShell alike; `$HOME` and `&` are PowerShell's, `%USERPROFILE%` is cmd's). Over ssh it prints a link to open in any browser
 and asks for the code that page shows: the owner types it there, never into a chat with an agent (whoever holds the
 code holds the subscription). The example settings show each provider. Claude is what Diane is tuned and used with; the `openai` provider is tested
 against a stand-in server, not against each service: before you switch a role, try the model on your own past
