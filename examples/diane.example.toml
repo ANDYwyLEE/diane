@@ -1,7 +1,7 @@
 # Diane's settings: copy to data/diane.toml (or point DIANE_CONFIG at it) and keep what you change.
 # Everything left out takes the default shown here. Restart Diane after a change.
 # The owner's facts about single cameras ("a spider is on this lens", "a party tonight") are not kept here:
-#   diane.py note CAMERA "..."      (data/owner.json; every model reads them, the supervisor cannot change them)
+#   diane.py note CAMERA "..."      (data/owner.json; every model reads them, the reviewer cannot change them)
 
 [site]
 # What the site is and what you want watched, in your own words: every model reads this. Empty: a generic watch.
@@ -84,7 +84,7 @@ verify_min_severity = 2
 verify_per_camera_per_hour = 4
 verify_per_hour = 8
 verify_min_confidence = 0.6
-sara_changes = "propose"          # direct: the supervisor may change Sara's motion regions (and restart that camera)
+sara_changes = "propose"          # direct: the reviewer may change Sara's motion regions (and restart that camera)
 sara_change_min_hours = 6.0
 
 [watch]

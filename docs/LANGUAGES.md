@@ -21,7 +21,7 @@ model: on the API about $0.0002 a message with Claude Haiku; through a Claude su
 
 ## Why English in the middle
 
-Prompts are English, and the instructions the supervisor writes for the small model are read again thousands of
+Prompts are English, and the instructions the reviewer writes for the small model are read again thousands of
 times a day. The small model may be a local one (Ollama, vLLM) that reads English best. The open-vocabulary tracker
 (YOLOE) understands only English words. So what models write for models is English whatever the site's language,
 and what people read is in their language.

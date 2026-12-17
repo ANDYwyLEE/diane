@@ -1,5 +1,9 @@
 # Installing Diane
 
+Diane is installed and set up by an **operator agent** (a coding agent with a shell on the machine, Claude Code by
+default) together with the owner, who never edits a file: this guide is the agent's checklist, and
+[OPERATOR.md](OPERATOR.md) says who does what and the agent's rules. The commands below are the agent's.
+
 Diane runs beside [Sara](https://github.com/ANDYwyLEE/sara) on Linux or macOS. It needs Python 3.11 or newer, one
 vision model for the first look and one for the rest, and, for messages and the chat, a Telegram bot. **Claude
 and Telegram are the defaults, not requirements**: every model role takes any provider below, and messages can go
@@ -81,17 +85,20 @@ venv/bin/python diane.py run
 cp deploy/diane.service ~/.config/systemd/user/ && systemctl --user enable --now diane
 ```
 
-## 7. Teach it your site
+## 7. Teaching it the site
 
-- **Notes**: facts in your words, read by every model, never changed by the supervisor:
-  `diane.py note CAMERA "a spider sits on this lens"`, `diane.py note '*' "the van in the morning is the daily
-  delivery"`; or, as an owner, tell Diane in the chat.
-- **Right or wrong**: `diane.py label VERDICT right|wrong`, or reply to a message in the chat.
-- **Each camera's policy** is the supervisor's: ignore and watch regions, the small model's instructions and
-  severity guide, the trackers' words. It rewrites them every `review_every_hours` from what it saw; every change
-  is in the ledger (`diane.py policy CAMERA`, `diane.py review CAMERA`). Sara's own motion regions change only with
+The owner says it, in the chat or to the operator agent; a model writes it down:
+
+- **Facts** in the owner's words, read by every model and never changed by the reviewer: Diane records an
+  owner's correction from the chat; the agent records what the owner tells it (`diane.py note CAMERA "..."`,
+  `diane.py note '*' "..."` for the whole site).
+- **Right or wrong**: the owner replies to a message in the chat; or the agent records it
+  (`diane.py label VERDICT right|wrong`).
+- **Each camera's policy** is the reviewer's: ignore and watch regions, the observer's instructions and severity
+  guide, the trackers' words. It rewrites them every `review_every_hours` from what it saw; every change is in the
+  ledger (`diane.py policy CAMERA`, `diane.py review CAMERA`). Sara's own motion regions change only with
   `sara_changes = "direct"`.
-- **What another system already tells**: a channel's `skip` rules.
+- **What another system already tells**: a channel's `skip` rules, set by the agent on the owner's word.
 
 ## What stays on your machine
 
@@ -102,7 +109,7 @@ program and its generic defaults; your site lives in `data/` and `~/.config/dian
 |---|---|---|
 | this repository | the code, the generic defaults (`diane/config.py`), the prompts, Diane's words in English, Korean and French, the example settings, the docs, tests with made-up cameras | yes |
 | `data/diane.toml` (or `DIANE_CONFIG`) | your settings: the site's description and language, severity guide, cameras never to touch, models, budget, channels, chat | no |
-| `data/policy.json` | each camera's policy (regions, instructions, severity guide, trackers' words), written by the supervisor | no |
+| `data/policy.json` | each camera's policy (regions, instructions, severity guide, trackers' words), written by the reviewer (Diane's big model) | no |
 | `data/owner.json` | your notes | no |
 | `data/ledger.sqlite3` | events, verdicts, episodes, reviews, changes, labels, spend | no |
 | `data/pictures/`, `data/media/`, `data/reports/` | pictures, each episode's keepsake, the daily pages | no |

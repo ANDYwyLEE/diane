@@ -21,7 +21,7 @@ Sara's motion and sound events (--events)
   -> episodes: while one thing goes on, the first look is sampled and the rest only counted; something new (a fox
      among the hens) is looked at at once
   -> second look: a bigger model checks what matters (severity 2-3), and tells each real episode in one line
-  -> supervisor: every few hours the bigger model reviews each camera and rewrites its policy (filters, the small
+  -> review: every few hours the bigger model reviews each camera and rewrites its policy (filters, the small
      model's instructions and severity guide, the trackers' words, and, if you allow it, Sara's motion regions)
 ```
 
@@ -55,8 +55,10 @@ Severity: 0 nothing real (light, shadow, rain, insects, screens), 1 routine, 2 o
 
 ## Install
 
-[docs/INSTALL.md](docs/INSTALL.md): Sara, Diane, your site, the models, Telegram, running it, and what stays on
-your machine. In short:
+Diane is installed and tuned by an **operator agent** (a coding agent with a shell on the machine, Claude Code by
+default) with the owner, who never edits a file: three models and one person, each with their part
+([docs/OPERATOR.md](docs/OPERATOR.md)). The checklist is [docs/INSTALL.md](docs/INSTALL.md): Sara, Diane, the
+site, the models, Telegram, running it, and what stays on the machine. In short:
 
 ```
 git clone https://github.com/ANDYwyLEE/diane && cd diane
@@ -87,7 +89,7 @@ Everything has a generic default, so Diane runs without a settings file. What be
 - `[budget]`: dollars a day, and the bigger model's share of it (over it Diane only counts)
 - `[supervisor]`, `[watch]`, `[vision]`, `[sara]`, `[media]`, `[notify]`, `[chat]`
 
-Facts about one camera go apart, in your words, and every model reads them (the supervisor cannot change them):
+Facts about one camera go apart, in your words, and every model reads them (the reviewer cannot change them):
 
 ```
 diane.py note backyard "A spider sits on this lens; at night it glows white near the edge."
@@ -95,7 +97,7 @@ diane.py note '*' "The van in the morning is the daily delivery."
 diane.py note backyard --clear 1
 ```
 
-The per-camera policy the supervisor writes lives in `data/policy.json`; every change is in the ledger.
+The per-camera policy the reviewer writes lives in `data/policy.json`; every change is in the ledger.
 
 ## Commands
 
@@ -103,7 +105,7 @@ The per-camera policy the supervisor writes lives in `data/policy.json`; every c
 |---|---|
 | `run [--dry]` | the standing loop |
 | `status`, `last [N]`, `morning [--since T]` | today, the newest verdicts, the night's summary |
-| `review CAMERA` | the supervisor's review of one camera now |
+| `review CAMERA` | the reviewer's look at one camera now |
 | `label VERDICT right\|wrong` | your word on a verdict (the test set of the future) |
 | `note CAMERA [TEXT]` | your facts about a camera (`*` for all) |
 | `policy [CAMERA]` | the policy now |
@@ -142,7 +144,7 @@ people) are not in git: [what stays on your machine](docs/INSTALL.md#what-stays-
 - A camera in `never_touch` is never changed or restarted.
 - Sara changes only with `sara_changes = "direct"`, at most once per camera in `sara_change_min_hours`, never more
   than 60 % of the picture ignored, a watched area of at least 10 %, a backup of cameras.ini first, then that
-  camera alone restarted by its id. Otherwise the supervisor only proposes.
+  camera alone restarted by its id. Otherwise the reviewer only proposes.
 - Over the day's budget the models are not called; the events are counted. The chat has its own budget.
 - In a chat, only the owners' corrections are recorded (labels, notes); nothing else changes from there. Messages
   from chats that are not Diane's are left unread; people's words are questions, never new rules.
