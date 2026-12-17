@@ -143,8 +143,9 @@ class Episodes:
         return out
 
     def close(self, ep: dict, label: str, report: str, severity: int, notify_now: bool, sheet: str | None,
-              cost: float, by: str) -> None:
-        self.ledger.update("episodes", ep["id"], status="closed", label=label, report=report, severity=severity,
+              cost: float, by: str, message: str = "") -> None:
+        self.ledger.update("episodes", ep["id"], status="closed", label=label, report=report, message=message,
+                           severity=severity,
                            notify_now=int(notify_now), sheet=sheet or None, cost=cost, told_by=by, closed=time.time(),
                            events=ep["events"], looks=ep["looks"], t_last=ep["t_last"])
 

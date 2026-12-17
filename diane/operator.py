@@ -34,6 +34,7 @@ class Verification(BaseModel):
     ongoing: bool         # still going on in the newest picture
     notify_now: bool      # tell the owner at once (only for what cannot wait for the morning report)
     report: str           # two or three sentences for the owner: what, when, where, how many, what next
+    message: str          # what the people in the chat read under the picture: short, by severity (MESSAGE_RULE)
     best_picture: Literal["sheet", "zoom", "now"]
 
 
@@ -42,6 +43,7 @@ class EpisodeSummary(BaseModel):
     count: int          # how many of the main thing at most (0 when it is not countable)
     severity: int       # 0 to 3 for the episode as a whole, by the guide
     report: str         # two or three sentences: what, how many, from when to when, anything unusual
+    message: str        # what the people in the chat read under the picture: short, by severity (MESSAGE_RULE)
     notify_now: bool    # the owner must hear of it now (it is going on, or it was urgent); else the morning report
     best_look: int      # the number of the look that shows the episode best (1 = the first listed; 0: none)
 
@@ -67,13 +69,22 @@ class CameraReview(BaseModel):
     reason: str                           # why these changes (short)
 
 
+MESSAGE_RULE = """
+The report is the record (the morning report and the gallery keep it). The message is what the people in the
+chat read on their phone under the picture and the clip, after a head line that already gives the camera and the
+time, and under the label: say only what the label does not, in as few words as the severity deserves. Severity 0
+or 1: nothing (an empty message). Severity 2: one short sentence at most. Severity 3, or notify_now: at most two
+short sentences, what is seen and what to check. No reasoning, no coordinates, no picture names, no doubts about
+spiders or lights.
+"""
+
 VERIFY_SYSTEM = """\
 You are Diane, the operator of this site's cameras, giving a second look. The observer, a fast small model, looked
 at one motion event from a security camera of this site and raised it. You get its verdict, its pictures and a
 longer look around the event (a sheet from before the event to now, and a still of now). Decide whether it was
 right, how much it matters (severity 0-3, the guide below), whether it is still going on, and whether the owner must
 be told at once (notify_now) or it waits for the morning report. Be literal: only what the pictures show. Write
-label and report in the language the site's notes name.
+label, report and message in the language the site's notes name.
 
 Things on or just in front of the lens fool both models at night: the infrared lamp makes an insect, a spider, its
 thread or a raindrop glow white and huge, blurred, often cut by the picture's edge, not standing on the ground; thin
@@ -91,7 +102,7 @@ waited at the desk for 5 minutes", "about 40 birds fed on the lawn"), with a fai
 whole by the severity guide. Be literal: what the pictures and looks support. If the looks disagree, the pictures
 decide; where you looked again, that second look stands. Name in best_look the look whose moment shows the episode
 best (the most of the main thing, clearly seen): its picture and clip are what the owner will see. Write label and
-report in the language the site's notes name.
+report in the language the site's notes name, and the message too.
 """
 
 REVIEW_SYSTEM = """\
@@ -181,7 +192,7 @@ class Operator:
             content += [{"type": "text", "text": "A still of now:"}, _image(stillnow)]
         except sara.SaraError:
             stillnow = None
-        out, cost = self._ask("verify", VERIFY_SYSTEM, content, Verification)
+        out, cost = self._ask("verify", VERIFY_SYSTEM + MESSAGE_RULE, content, Verification)
         out.severity = max(0, min(3, int(out.severity)))
         pics = {"sheet": v["sheet"], "zoom": v["zoom"], "now": str(stillnow) if stillnow else None,
                 "around": str(longer) if longer else None}
@@ -189,7 +200,8 @@ class Operator:
         return self.ledger.insert(
             "incidents", camera=cam, verdict_id=v["id"], t_from=v["t_from"], t_last=v["t_to"],
             confirmed=int(out.confirmed), severity=out.severity, label=out.label, ongoing=int(out.ongoing),
-            notify_now=int(out.notify_now), report=out.report, pictures=json.dumps({"best": best, **pics}),
+            notify_now=int(out.notify_now), report=out.report, message=out.message.strip(),
+            pictures=json.dumps({"best": best, **pics}),
             cost=cost, created=time.time())
 
     # -- one line for an episode that is over
@@ -231,7 +243,7 @@ class Operator:
             content += [{"type": "text", "text": f"The look with the most at {time.strftime('%H:%M:%S', time.localtime(best['t_from']))}:"},
                         _image(Path(best["zoom"] or best["sheet"]))]
         content.append({"type": "text", "text": "Tell this episode in one line, as a person would say what happened."})
-        out, cost = self._ask("episode", EPISODE_SYSTEM, content, EpisodeSummary)
+        out, cost = self._ask("episode", EPISODE_SYSTEM + MESSAGE_RULE, content, EpisodeSummary)
         out.severity = max(0, min(3, int(out.severity)))
         out.best_look = shown[out.best_look - 1]["id"] if 1 <= out.best_look <= len(shown) else 0   # a verdict id
         return out, cost, str(sheet) if sheet else None

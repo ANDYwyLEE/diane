@@ -68,7 +68,9 @@ class Stub:
                 if plan:
                     status, answer = plan.pop(0)
                 else:
-                    status, answer = 200, {"ok": True, "result": [] if m[2] == "getUpdates" else {"message_id": 1}}
+                    status, answer = 200, {"ok": True, "result": [] if m[2] == "getUpdates" else
+                                                     [{"message_id": 1}, {"message_id": 2}] if m[2] == "sendMediaGroup"
+                                                     else {"message_id": 1}}
                 raw = answer if isinstance(answer, bytes) else json.dumps(answer).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
@@ -133,17 +135,29 @@ def test_urgent_at_night_goes_at_once_with_picture_and_clip(tmp_path, stub, toke
     item = Item("incident", "gate", "여우", "여우가 문 앞을 지나감", severity=1, t_start=at(2, 10), t_end=at(2, 12),
                 picture=jpg, video=str(mp4), urgent=True)
     assert n.send(item, now=at(2, 13)) == {"owner": "sent"}
-    assert stub.methods() == ["sendPhoto", "sendVideo"]
-    photo, video = stub.calls
-    assert photo["token"] == TOKEN
-    assert photo["fields"]["chat_id"] == "4242"
-    assert photo["fields"]["caption"] == "[긴급] [경중 1] gate 02:10~02:12\n여우\n여우가 문 앞을 지나감"
-    assert photo["files"]["photo"]["data"] == Path(jpg).read_bytes()
-    assert photo["files"]["photo"]["type"] == "image/jpeg"
-    assert video["fields"]["chat_id"] == "4242"
-    assert video["fields"]["supports_streaming"] == "true"
-    assert video["fields"]["caption"] == "[긴급] [경중 1] gate 02:10~02:12"
-    assert video["files"]["video"]["data"] == mp4.read_bytes()
+    assert stub.methods() == ["sendMediaGroup"]                  # one message: the picture and the clip, one caption
+    group = stub.calls[0]
+    assert group["token"] == TOKEN
+    assert group["fields"]["chat_id"] == "4242"
+    media = json.loads(group["fields"]["media"])
+    assert [m["type"] for m in media] == ["photo", "video"]
+    assert media[0]["caption"] == "[긴급] gate 02:10~02:12\n여우\n여우가 문 앞을 지나감"
+    assert "caption" not in media[1] and media[1]["supports_streaming"] is True
+    assert group["files"]["picture"]["data"] == Path(jpg).read_bytes()
+    assert group["files"]["picture"]["type"] == "image/jpeg"
+    assert group["files"]["clip"]["data"] == mp4.read_bytes()
+    assert group["files"]["clip"]["type"] == "video/mp4"
+    sent = [json.loads(ln) for ln in (tmp_path / "state" / "notify-sent.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert sent[-1]["ids"] == [1, 2]                              # the album's messages, kept for replies
+
+    end = Item("episode", "gate", "여우가 떠남", severity=1, t_start=at(2, 10), ref={"episode": 9}, thread=True,
+               video=str(mp4))
+    n.send(Item("incident", "gate", "여우", severity=3, t_start=at(2, 10), ref={"episode": 9}, picture=jpg, urgent=True,
+                video=str(mp4)), now=at(2, 14))
+    assert n.send(end, now=at(12)) == {"owner": "sent"}                 # (in the quiet hours it would wait)
+    assert stub.methods()[-1] == "sendVideo"                        # the end of a long one: its timelapse, as a reply
+    assert json.loads(stub.calls[-1]["fields"]["reply_parameters"])["message_id"] == 1
+    assert stub.calls[-1]["fields"]["caption"] == "[경중 1] gate 02:10\n여우가 떠남"
     assert not (tmp_path / "state" / "notify-held.jsonl").exists()
 
 

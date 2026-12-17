@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS incidents (
     id INTEGER PRIMARY KEY,
     camera TEXT NOT NULL, verdict_id INTEGER, t_from REAL, t_last REAL,
     confirmed INTEGER, severity INTEGER, label TEXT, ongoing INTEGER, notify_now INTEGER,
-    report TEXT, pictures TEXT, cost REAL, created REAL NOT NULL
+    report TEXT, pictures TEXT, cost REAL, created REAL NOT NULL, message TEXT
 );
 CREATE TABLE IF NOT EXISTS reviews (
     id INTEGER PRIMARY KEY,
@@ -84,10 +84,13 @@ class Ledger:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
         for table, col in (("verdicts", "unverified"), ("detections", "tracks"), ("verdicts", "episode_id"),
-                           ("detections", "best"), ("detections", "clip"), ("episodes", "media")):   # added later
+                           ("detections", "best"), ("detections", "clip"), ("episodes", "media"),
+                           ("incidents", "message"), ("episodes", "message")):                    # added later
             if col not in [r[1] for r in self.db.execute(f"PRAGMA table_info({table})")]:
                 self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} TEXT")
-        self.db.execute("UPDATE changes SET by='operator' WHERE by='supervisor'")   # the operator's old name
+        # the operator was called supervisor until a63068a (2026-12-17 18:00:51 CET); since then a row by supervisor
+        # is the coding agent's own
+        self.db.execute("UPDATE changes SET by='operator' WHERE by='supervisor' AND created < 1797526851")
         self.lock = threading.Lock()
 
     def q(self, sql: str, args=()) -> list[sqlite3.Row]:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import queue
+import re
 import signal
 import threading
 import time
@@ -22,6 +23,17 @@ from .observer import describe, judge, merge, pictures_dir
 log = logging.getLogger("diane")
 
 
+def _message(msg: str | None, report: str, severity: int, urgent: bool) -> str:
+    """What a channel's people read under the picture: the operator's message, else (an episode told without the
+    operator, or a second look from before messages) the report's first sentence, two when urgent; nothing below 2."""
+    if msg is not None:
+        return msg.strip()
+    if (severity < 2 and not urgent) or not report:
+        return ""
+    sentences = re.split(r"(?<=[.!?。])\s+", report.strip())
+    return " ".join(sentences[:2 if severity >= 3 or urgent else 1])
+
+
 class Diane:
     def __init__(self, dry: bool = False):
         self.s = config.current()
@@ -36,7 +48,7 @@ class Diane:
         self.notifier = notify.Notifier({"quiet_hours": self.s.quiet_hours, **self.s.notify}, config.DATA,
                                         self.s.language)
         self.pruned_day = ""
-        self.announced: set[int] = set()   # episodes told at their second look: their end follows in the thread
+        self.announced: dict[int, int] = {}   # episodes told at their second look, with the severity told
         self.pending: dict[str, list[dict]] = defaultdict(list)   # camera -> events waiting to be looked at
         self.pending_lock = threading.Lock()
         self.ready: queue.Queue[str] = queue.Queue()               # cameras with something waiting
@@ -356,7 +368,8 @@ class Diane:
         eid = int(row["episode_id"]) if row["episode_id"] else None
         if eid is not None and eid in self.announced:
             return
-        item = notify.Item(kind="incident", camera=row["camera"], title=inc["label"], text=inc["report"],
+        item = notify.Item(kind="incident", camera=row["camera"], title=inc["label"],
+                           text=_message(inc["message"], inc["report"], inc["severity"], bool(inc["notify_now"])),
                            severity=inc["severity"], t_start=row["t_from"], t_end=row["t_to"],
                            urgent=bool(inc["notify_now"]), what=self.what_of(eid) or [row["what"]],
                            ref={"episode": eid, "look": row["id"], "camera": row["camera"]})
@@ -368,7 +381,7 @@ class Diane:
         item.video = det[0]["clip"] if det and det[0]["clip"] and Path(det[0]["clip"]).exists() else None
         out = self.notifier.send(self.localize(item))
         if eid is not None and any(v in ("sent", "held") for v in out.values()):
-            self.announced.add(eid)
+            self.announced[eid] = int(inc["severity"])
         log.info("announced %s %s: %s", row["camera"], inc["label"], out or "no channel")
 
     def mend_episode(self, eid) -> None:
@@ -502,19 +515,21 @@ class Diane:
         sev = self.ledger.episode_severity(ep["id"])        # the second looks stand over the first looks they checked
         label, rep, sev, urgent, sheet, cost, by, hint = (plain_label(ep), "", ep["severity"] if sev is None else sev,
                                                           False, None, 0.0, "plain", None)
+        msg = None                                          # None: made from the report below
         lasted = ep["t_last"] - ep["t_start"]
         if ep["family"] == "real" and (ep["looks"] >= 2 or lasted >= 60) and self.operator and not self.operator_over_budget():
             out, cost, sheet = self.operator.tell(ep, self.info(cam))
             label, rep, sev, urgent, by = out.label, out.report, out.severity, out.notify_now, self.operator.model.name
-            hint = out.best_look or None
+            hint, msg = out.best_look or None, out.message.strip()
         elif ep["family"] == "real":
             v = self.ledger.q("SELECT label, reason FROM verdicts WHERE id=?", (ep["first_verdict"],))
             if v and ep["looks"] == 1:
                 label, rep = v[0]["label"], v[0]["reason"]
                 inc = self.ledger.second_look(ep["first_verdict"])
                 if inc is not None:
-                    label, rep = inc["label"], inc["report"]
-        self.episodes.close(ep, label, rep, sev, urgent, sheet, cost, by)
+                    label, rep, msg = inc["label"], inc["report"], inc["message"]
+        msg = _message(msg, rep, sev, urgent)
+        self.episodes.close(ep, label, rep, sev, urgent, sheet, cost, by, msg)
         log.info("episode %s %s %s~%s: %s (s%d, %d events, %d looks%s)", ep["id"], cam,
                  time.strftime("%H:%M", time.localtime(ep["t_start"])), time.strftime("%H:%M", time.localtime(ep["t_last"])),
                  label, sev, ep["events"], ep["looks"], f", ${cost:.3f}" if cost else "")
@@ -539,12 +554,15 @@ class Diane:
             except sara.SaraError as e:
                 log.warning("episode note %s: %s", cam, e)
         long = lasted >= self.s.timelapse_from_s and kept.get("timelapse")
-        told = ep["id"] in self.announced
-        self.announced.discard(ep["id"])
-        item = notify.Item(kind="episode", camera=cam, title=label, text=rep, severity=sev, t_start=ep["t_start"],
-                           t_end=ep["t_last"], urgent=urgent and not told, what=self.what_of(ep["id"]),
-                           ref={"episode": ep["id"], "look": kept.get("look"), "camera": cam}, thread=told)
-        if told:        # the end of what was announced, under it: the story, and the timelapse of a long one
+        told = self.announced.pop(ep["id"], None)
+        if told is not None and not long and sev == told:
+            log.info("episode %s: its end adds nothing to what was told", ep["id"])   # one happening, one message
+            return
+        item = notify.Item(kind="episode", camera=cam, title=label, text=msg, severity=sev, t_start=ep["t_start"],
+                           t_end=ep["t_last"], urgent=urgent and told is None, what=self.what_of(ep["id"]),
+                           ref={"episode": ep["id"], "look": kept.get("look"), "camera": cam},
+                           thread=told is not None)
+        if told is not None:        # the end of what was announced, under it: the story, and the timelapse of a long one
             item.video = kept.get("timelapse") if long else None
         else:
             item.picture, item.video = kept.get("picture"), kept.get("timelapse") if long else kept.get("clip")

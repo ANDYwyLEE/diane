@@ -402,3 +402,13 @@ def test_a_stopped_diane_ends_sara_follower_that_waits_for_a_line(tmp_path, monk
     (p,) = list(sara._followers)
     sara.end_followers()
     assert p.poll() is not None and not sara._followers
+
+
+def test_a_message_is_as_short_as_its_severity():
+    from diane.watch import _message
+    report = "A fox walked along the pond. It stopped at the fence. Then it left to the left."
+    assert _message("Un renard près de la clôture.", report, 2, False) == "Un renard près de la clôture."
+    assert _message("", report, 3, True) == ""                     # the operator chose to say nothing more
+    assert _message(None, report, 1, False) == ""                  # routine: the label is enough
+    assert _message(None, report, 2, False) == "A fox walked along the pond."
+    assert _message(None, report, 3, False) == "A fox walked along the pond. It stopped at the fence."

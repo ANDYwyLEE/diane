@@ -10,7 +10,7 @@ everywhere is `en`.
 |---|---|---|---|
 | **Working language** | Diane's prompts; what one model writes for another (a camera's instructions, its severity guide, the trackers' words); the fields code reads (`what`, `severity`, `real`, camera ids) | English, always | fixed |
 | **Site language** | everything the models write for people: first-look labels and reasons, episode labels and reports, reviews' summaries, the daily page, the morning summary, Sara's notes, the ledger | `[site] language` | the owner |
-| **Channel language** | what one channel receives, when it is not the site's: the label and report of each message | `[[notify.channels]] language` | the owner, per channel |
+| **Channel language** | what one channel receives, when it is not the site's: the label and the short text of each message | `[[notify.channels]] language` | the owner, per channel |
 | **Chat language** | a group: its channel's language, for everyone in it; a private chat: the person's `language` in the people list, else the language they write in (the site's when unsure) | channel or people list | the owner |
 | **Diane's own words** | the fixed words around what the models write: `[severity 2]`, `/today`'s heading, the chat's help, the page's titles | follows the layer it appears in | see below |
 

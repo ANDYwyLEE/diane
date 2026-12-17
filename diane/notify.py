@@ -178,10 +178,9 @@ def _span(item: Item) -> str:
 
 
 def head(item: Item, lang: str) -> str:
-    """The first line: "[URGENT] [severity 2] front_door 07:57~08:31"."""
+    """The first line: "[URGENT] front_door 07:57~08:31", or "[severity 2] front_door 07:57~08:31"."""
     t = _texts(lang)
-    parts = [t["urgent"]] if item.urgent else []
-    parts.append(t["severity"].format(n=item.severity))
+    parts = [t["urgent"] if item.urgent else t["severity"].format(n=item.severity)]
     parts += [p for p in (item.camera, _span(item)) if p]
     return " ".join(parts)
 
@@ -205,8 +204,8 @@ def _when(t: float, now: float) -> str:
 def line(item: Item, lang: str, now: float) -> str:
     """One held item in a digest: "07:57 front_door [severity 2] title"."""
     t = _texts(lang)
-    parts = [_when(item.t_start, now), item.camera] + ([t["urgent"]] if item.urgent else [])
-    parts += [t["severity"].format(n=item.severity), item.title]
+    parts = [_when(item.t_start, now), item.camera, t["urgent"] if item.urgent else t["severity"].format(n=item.severity),
+             item.title]
     return cut(" ".join(p for p in parts if p), LINE_MAX)
 
 
@@ -456,7 +455,8 @@ def _secret_file(path: str, what: str, private: bool = True) -> str:
 
 
 class TelegramChannel(Channel):
-    """A Telegram bot writing to one chat: the picture with the report as its caption, then the clip."""
+    """A Telegram bot writing to one chat: one message for one item, the picture and the clip as one album under
+    one caption."""
     kind = "telegram"
 
     def __init__(self, name: str, cfg: dict, lang: str):
@@ -501,27 +501,32 @@ class TelegramChannel(Channel):
                                    files={field: (_filename(path, default), ctype, path.read_bytes())}))
 
     def deliver(self, item: Item) -> list[int]:
+        """The picture and the clip as one album with the text as its caption; the picture alone, the clip alone or
+        the text alone when that is all there is. A text longer than a caption follows as a message of its own."""
         text = message(item, self.lang)
         photo = _usable(item.picture, PHOTO_MAX, "picture")
-        ids = []
-        answer = {"reply_parameters": json.dumps({"message_id": item.reply_to, "allow_sending_without_reply": True})} \
-            if item.reply_to else {}
-        if photo:
-            caption = cut(text, CAPTION_MAX)
-            ids += self._file("sendPhoto", "photo", photo, "image/jpeg", "picture.jpg", caption=caption, **answer)
-            if caption != text:
-                ids += self._text(item.text or text)
-        elif answer:
-            ids += self._id(self._call("sendMessage", payload={"chat_id": self._chat, "text": cut(text, TEXT_MAX),
-                                                              "reply_parameters": json.loads(answer[
-                                                                  "reply_parameters"])}))
-        else:
-            ids += self._text(text)
         clip = _usable(item.video, VIDEO_MAX, "clip") if self.video else None
-        if clip:
-            cap = item.title if item.kind in ("test", "message") else head(item, self.lang)
-            ids += self._file("sendVideo", "video", clip, "video/mp4", "clip.mp4", caption=cut(cap, CAPTION_MAX),
-                              supports_streaming="true")
+        reply = {"message_id": item.reply_to, "allow_sending_without_reply": True} if item.reply_to else None
+        answer = {"reply_parameters": json.dumps(reply)} if reply else {}
+        caption = cut(text, CAPTION_MAX)
+        if photo and clip:
+            media = [{"type": "photo", "media": "attach://picture", "caption": caption},
+                     {"type": "video", "media": "attach://clip", "supports_streaming": True}]
+            files = {"picture": (_filename(photo, "picture.jpg"), "image/jpeg", photo.read_bytes()),
+                     "clip": (_filename(clip, "clip.mp4"), "video/mp4", clip.read_bytes())}
+            result = self._call("sendMediaGroup", fields_={"chat_id": self._chat, "media": json.dumps(
+                media, ensure_ascii=False), **answer}, files=files)
+            ids = [m["message_id"] for m in result or [] if isinstance(m, dict) and "message_id" in m]
+        elif photo:
+            ids = self._file("sendPhoto", "photo", photo, "image/jpeg", "picture.jpg", caption=caption, **answer)
+        elif clip:
+            ids = self._file("sendVideo", "video", clip, "video/mp4", "clip.mp4", caption=caption,
+                             supports_streaming="true", **answer)
+        else:
+            return self._id(self._call("sendMessage", payload={"chat_id": self._chat, "text": cut(text, TEXT_MAX),
+                                                              **({"reply_parameters": reply} if reply else {})}))
+        if caption != text:
+            ids += self._text(item.text or text)
         return ids
 
     def deliver_digest(self, items: list[Item], now: float) -> None:
