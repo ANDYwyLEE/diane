@@ -12,7 +12,8 @@
   diane keep EPISODE... | --day DAY   make (again) a real episode's picture, clip and timelapse; the day's gallery
   diane gallery [DAY]             the day's page of real episodes (data/reports/DAY.html)
   diane notify-test               a test message on every channel of [notify]
-  diane telegram-setup            after writing to your bot once: saves the chat id (never shown) for [notify]
+  diane telegram-setup [--wait S] after writing to your bot once (or while waiting S s for it): saves the chat
+                                  id (never shown) for [notify]
   diane prune                     deletes pictures and media older than the settings keep
 """
 from __future__ import annotations
@@ -167,8 +168,14 @@ def cmd_telegram_setup(a) -> None:
     if not token:
         sys.exit("no token: put the bot's token in token_file (chmod 600) or the token_env variable")
     chats = notify.telegram_chats(token, ch.get("api_base", "https://api.telegram.org"))
+    deadline = time.time() + a.wait
+    if not chats and a.wait:
+        print(f"waiting up to {a.wait:.0f} s for a message to the bot", flush=True)
+    while not chats and time.time() < deadline:
+        time.sleep(3)
+        chats = notify.telegram_chats(token, ch.get("api_base", "https://api.telegram.org"))
     if not chats:
-        sys.exit("the bot has no message yet: write anything to it in Telegram, then run this again")
+        sys.exit("the bot has no message yet: write anything to it in Telegram, then run this again (--wait S)")
     chats = [c for c in chats if (c["type"] != "private") == a.group] or chats
     if len(chats) > 1:
         print(f"{len(chats)} {'group' if a.group else 'private'} chats wrote to the bot; the newest is used")
@@ -212,6 +219,7 @@ def main() -> None:
     p = sub.add_parser("gallery"); p.add_argument("day", nargs="?"); p.set_defaults(f=cmd_gallery)
     sub.add_parser("notify-test").set_defaults(f=cmd_notify_test)
     p = sub.add_parser("telegram-setup"); p.add_argument("--group", action="store_true")
+    p.add_argument("--wait", type=float, default=0, help="seconds to wait for the first message to the bot")
     p.set_defaults(f=cmd_telegram_setup)
     sub.add_parser("prune").set_defaults(f=cmd_prune)
     a = ap.parse_args()
