@@ -9,11 +9,13 @@ Sara는 다른 에이전트와 똑같이 명령줄(`sara api`가 설명서)로�
 ```
 Sara의 동작/소리 이벤트 (--events, 공짜, 매초)
   → 공짜 거르기: 카메라별 정책의 무시 영역, 감시 영역, 최소 길이, 10분당 상한
-  → 로컬 탐지기: noa의 YOLOv9c (COCO 80종 + 트랙터, 여우, 오소리, 노루, 멧돼지, 당나귀, 토끼, 너구리, 동물), raptor GPU 1
+  → 로컬 사물 인식과 추적 (공짜, raptor GPU 1, tools/vision_server.py, venv-detect의 최신 Ultralytics):
+       noa의 YOLOv9c를 그 순간의 원본 사진에 (COCO 80종 + 트랙터, 여우, 오소리, 노루, 멧돼지, 당나귀, 토끼, 너구리, 동물),
+       이벤트 앞뒤 2초를 더한 영상(10 fps)을 YOLO26x(COCO)와 YOLOE-26x(카메라별 어휘)로 추적: 무엇이, 몇, 움직였나
   → 첫눈: Haiku 5.5. 이벤트 전후 시트, 움직인 영역 확대, 탐지기 결과, 정책 → 진짜/가짜, 무엇, 몇, 경중 0-3, 근거
   → 둘째 눈: Opus 5.5. 경중 2 이상이거나 첫눈이 올리면 앞뒤를 더 길게 보고 확인, 즉시 알릴지 아침 보고로 둘지
   → 감독: Opus 5.5가 몇 시간마다 카메라별 판정 통계와 표본을 보고 정책을 고침
-          (Diane 쪽 거르기, 첫눈에게 주는 지시와 경중 기준, 탐지기 관문, 허락되면 Sara의 --motion-ignore / --motion-area)
+          (Diane 쪽 거르기, YOLOE 어휘, 사물 인식 관문, 첫눈에게 주는 지시와 경중 기준, 허락되면 Sara의 --motion-ignore / --motion-area)
 ```
 
 경중: 0 가짜(빛, 그림자, 비, 벌레, 화면 등), 1 일상(고양이, 낮의 직원과 손님, 새), 2 아침 보고(야생동물, 오리 떼,
@@ -30,7 +32,7 @@ Sara의 동작/소리 이벤트 (--events, 공짜, 매초)
 | `diane/supervisor.py` | 둘째 눈과 감독(Opus)의 입력과 답의 형식. 거절 시 서버 쪽 대체 모델(`fallbacks: "default"`) |
 | `diane/policy.py` | 카메라별 정책, 공짜 거르기, 상시 지시와 기본 경중 기준 |
 | `diane/saracfg.py` | cameras.ini의 그 카메라 `opts`에서 동작 영역 옵션만 바꾼다. 나머지는 한 글자도 안 바꾼다. 백업은 `data/backups/` (600) |
-| `diane/detector.py`, `tools/detect_server.py` | noa의 파이썬(`~/noa/python3.14`)에서 도는 탐지기 서버 |
+| `diane/detector.py`, `tools/vision_server.py` | 사물 인식과 추적 서버(모델 셋을 한 프로세스에), 그 결과의 요약과 관문 |
 | `diane/ledger.py` | 장부(SQLite): 이벤트, 판정, 사건, 검토, 바뀐 설정, 주인의 표시, 비용 |
 | `diane/report.py` | 하루 보고서 `data/reports/날짜.md`, 아침 요약, 즉시 알림 `data/alerts.jsonl` |
 
@@ -48,10 +50,12 @@ Sara의 동작/소리 이벤트 (--events, 공짜, 매초)
 
 ```
 python3 -m venv venv && venv/bin/pip install -r requirements.txt
+python3 -m venv venv-detect && venv-detect/bin/pip install -r requirements-detect.txt   # 약 6 GB, 가중치는 첫 사용 때 models/로
 ant auth login            # Claude Console 로그인 (또는 ANTHROPIC_API_KEY)
 venv/bin/python diane.py run --dry     # 모델 없이: 사진, 탐지기, 장부만
 venv/bin/python diane.py run
 cp deploy/diane.service ~/.config/systemd/user/ && systemctl --user enable --now diane
 ```
 
-Sara의 카메라는 `--events`(이벤트 파일)와 `--recent`(최근 영상, 사진을 만들 메모리)로 돌아야 한다.
+Sara의 카메라는 `--events`(이벤트 파일)와 `--recent`(최근 영상, 사진과 영상을 만들 메모리)로 돌아야 한다.
+raptor에서는 12대가 `--recent 30m`, `SARA_RECENT_MB=2048`로 창 없이 돈다(2026-12-17).

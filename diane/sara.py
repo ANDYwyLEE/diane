@@ -79,6 +79,11 @@ def look_still(camera: str, at: float | str, path: Path, zoom: str | None = None
     return run(args)[0]
 
 
+def clip(camera: str, t_from: float, t_to: float, path: Path, fps: float = 10, width: int = 1280) -> dict:
+    return run(["clip", camera, "--from", f"{t_from:.3f}", "--to", f"{t_to:.3f}", "--as", "video", "--fps",
+                str(fps), "--width", str(width), "-o", str(path)], timeout=120)[0]
+
+
 def note(camera: str, kind: str, by: str, t_from: float, t_to: float, text: str, data: dict,
          region: str | None = None) -> None:
     args = ["note", camera, "--kind", kind, "--by", by, "--from", f"{t_from:.3f}", "--to", f"{t_to:.3f}",

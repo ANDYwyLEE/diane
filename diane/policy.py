@@ -94,8 +94,9 @@ CAMERA_DEFAULT = {
     "max_per_10min": 20,     # more triaged events than this in ten minutes: the rest are counted, not looked at
     "instructions": "",      # what the small model should know about this camera (written by the supervisor)
     "severity": "",          # this camera's own severity guide; empty: the default
-    "detector_gate": "off",  # on: motion where the detector finds nothing in the region is left out
-    "detector_min_conf": 0.35,
+    "vocab": [],             # words the open model (YOLOE) looks for here; empty: detector.DEFAULT_VOCAB
+    "vision_gate": "off",    # on: motion where no local model finds a thing in the region is left out
+    "vision_min_conf": 0.35,
 }
 
 

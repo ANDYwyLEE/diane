@@ -1,0 +1,4 @@
+# venv-detect: the object models' environment (tools/vision_server.py), apart from Diane's own venv
+ultralytics>=8.4.244
+git+https://github.com/ultralytics/CLIP.git
+lap

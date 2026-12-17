@@ -42,7 +42,7 @@ def incident(ledger, inc) -> None:
 def review(ledger, cam: str, out: dict) -> None:
     _append(f"### {hm(time.time())} 감독 검토: {cam}\n{out['summary']}\n\n"
             f"- 변경 이유: {out['reason']}\n"
-            f"- Diane 무시 영역 {len(out['ignore'])}개, 감시 영역 {len(out['watch'])}개, 탐지기 관문 {out.get('detector_gate')}"
+            f"- Diane 무시 영역 {len(out['ignore'])}개, 감시 영역 {len(out['watch'])}개, 탐지기 관문 {out.get('vision_gate')}, 어휘 {len(out.get('vocab') or [])}개"
             + (f"\n- Sara 동작 영역 변경 요청: 무시 {len(out['sara_motion_ignore'])}개, 감시 {len(out['sara_motion_area'])}개"
                if out.get("change_sara") else ""))
 

@@ -14,7 +14,7 @@ from pathlib import Path
 import anthropic
 
 from . import config, report, sara, saracfg
-from .detector import Detector, split_by_region, summary
+from .detector import DEFAULT_VOCAB, Vision, anything_found, split_by_region, summary, track_summary
 from .ledger import Ledger
 from .policy import Policy, parse_region
 from .supervisor import Supervisor
@@ -30,7 +30,7 @@ class Diane:
         self.policy = Policy.load()
         self.dry = dry                     # dry: no model calls (pictures, detector and ledger only)
         self.client = None if dry else anthropic.Anthropic()
-        self.detector = Detector()
+        self.vision = Vision()
         self.sup = Supervisor(self.client, self.s, self.ledger, self.policy) if self.client else None
         self.pending: dict[str, list[dict]] = defaultdict(list)   # camera -> events waiting to be looked at
         self.pending_lock = threading.Lock()
@@ -116,40 +116,24 @@ class Diane:
         pc = self.policy.camera(cam)
         d = pictures_dir(cam, g["t_from"])
         stem = f"e{lead}"
-        # The full picture of the moment the motion was found (or the middle of the event), for the detector.
-        at = g["region_at"] or (g["t_from"] + g["t_to"]) / 2
-        full = d / f"{stem}-full.jpg"
-        dets_in, dets_out, notes = [], [], []
-        try:
-            sara.look_still(cam, at, full, width=1920)
-            dets = self.detector.detect(full)
-            dets_in, dets_out = split_by_region(dets, g["region"])
-        except sara.SaraError as e:
-            notes.append(f"full still: {e.code}")
-            full = None
-        except Exception as e:
-            notes.append(f"detector: {e}")
-        if pc.get("detector_gate") == "on" and full is not None:
-            good = [x for x in dets_in if x["conf"] >= pc.get("detector_min_conf", 0.35)]
-            if not good:
-                self.ledger.update("events", lead, status="dropped", reason="detector: nothing in the region")
-                self._save_dry(cam, g, lead, None, None, full, dets_in, dets_out, "detector gate")
-                return
-        sheet, zoom, more = self.pictures(cam, g, stem, full)
-        notes += more
+        vis = self.see(cam, g, pc, d, stem)
+        if pc.get("vision_gate") == "on" and vis["full"] is not None and not anything_found(
+                vis["site_in"], vis["tracks_all"], g["region"], pc.get("vision_min_conf", 0.35)):
+            self.ledger.update("events", lead, status="dropped", reason="vision: nothing in the region")
+            self._record(None, lead, vis, "vision gate")
+            return
+        sheet, zoom, more = self.pictures(cam, g, stem, vis["full"])
+        vis["notes"] += more
         if sheet is None and zoom is None:
-            self.ledger.update("events", lead, status="expired", reason="; ".join(notes)[:300])
+            self.ledger.update("events", lead, status="expired", reason="; ".join(vis["notes"])[:300])
             return
         if self.dry or self.over_budget():
             status = "dry" if self.dry else "over_budget"
             self.ledger.update("events", lead, status=status)
-            self._save_dry(cam, g, lead, sheet, zoom, full, dets_in, dets_out, status)
+            self._record(None, lead, vis, f"{status}; sheet={sheet or ''}; zoom={zoom or ''}")
             return
         content = describe(cam, self.info(cam), g, pc, sheet, zoom)
-        det_text = (f"Local detector (YOLOv9c trained on COCO and this site's animals; good by day, weaker on small "
-                    f"things at night), on the full picture at the moment the motion was found: inside the region: "
-                    f"{summary(dets_in)}; elsewhere in the picture: {summary(dets_out)}.")
-        content.insert(1, {"type": "text", "text": det_text})
+        content.insert(1, {"type": "text", "text": vis["text"]})
         v, usage, ms = judge(self.client, self.s.triage_model, self.s.triage_effort, content)
         cost = config.cost_usd(self.s.triage_model, usage)
         self.ledger.add_spend(self.s.triage_model, "triage", usage, cost)
@@ -160,7 +144,7 @@ class Diane:
             zoom=str(zoom or ""), input_tokens=usage.input_tokens, output_tokens=usage.output_tokens, cost=cost,
             ms=ms, created=time.time())
         self.ledger.update("events", lead, status="triaged")
-        self._detections(vid, full, dets_in, dets_out)
+        self._record(vid, lead, vis, "")
         log.info("%s %s: %s s%d c%.2f %s (%d ms, $%.4f)", cam, time.strftime("%H:%M:%S", time.localtime(g["t_from"])),
                  v.label, v.severity, v.confidence, "real" if v.real else "false", ms, cost)
         if v.real and v.severity >= 1:
@@ -173,6 +157,45 @@ class Diane:
         if (v.severity >= self.s.verify_min_severity or v.escalate) and self.sup:
             if self.ledger.verifies_last_hour(cam) < self.s.verify_per_camera_per_hour:
                 self.verify_q.put(vid)
+
+    def see(self, cam: str, g: dict, pc: dict, d: Path, stem: str) -> dict:
+        """The middle tier: the site model on the full picture of the moment, both trackers on a clip of the
+        event. Free (raptor's GPU); what it found goes to the small model as evidence, and to the vision gate."""
+        vis = {"full": None, "site_in": [], "site_out": [], "general": None, "open": None, "tracks_all": [],
+               "notes": [], "text": ""}
+        at = g["region_at"] or (g["t_from"] + g["t_to"]) / 2
+        full = d / f"{stem}-full.jpg"
+        try:
+            sara.look_still(cam, at, full, width=1920)
+            vis["full"] = full
+            vis["site_in"], vis["site_out"] = split_by_region(self.vision.detect(full, "site"), g["region"])
+        except sara.SaraError as e:
+            vis["notes"].append(f"full still: {e.code}")
+        except Exception as e:
+            vis["notes"].append(f"site model: {e}")
+        clip = d / f"{stem}-clip.mp4"
+        try:
+            sara.clip(cam, g["t_from"] - 2, g["t_to"] + 2, clip, fps=10, width=1280)
+            vocab = pc.get("vocab") or DEFAULT_VOCAB
+            vis["general"] = self.vision.track(clip, "general")
+            vis["open"] = self.vision.track(clip, "open", vocab)
+            vis["tracks_all"] = vis["general"]["tracks"] + vis["open"]["tracks"]
+        except sara.SaraError as e:
+            vis["notes"].append(f"clip: {e.code}")
+        except Exception as e:
+            vis["notes"].append(f"trackers: {e}")
+        lines = ["Local object models (free, on this computer; good by day, weaker on small things in night pictures):"]
+        if vis["full"] is not None:
+            lines.append(f"- site model (YOLOv9c trained on COCO and this site's animals), full picture at the moment the "
+                         f"motion was found: inside the region: {summary(vis['site_in'])}; elsewhere: {summary(vis['site_out'])}")
+        for key, name in (("general", "YOLO26x (COCO)"), ("open", "YOLOE-26x looking for this camera's words")):
+            if vis[key] is not None:
+                lines.append(f"- {name}, tracking a clip from 2 s before to 2 s after the event: "
+                             f"{track_summary(vis[key]['tracks'], g['region'], vis[key]['frames'])}")
+        if vis["notes"]:
+            lines.append(f"- missing: {'; '.join(vis['notes'])}")
+        vis["text"] = "\n".join(lines)
+        return vis
 
     def pictures(self, cam: str, g: dict, stem: str, full: Path | None) -> tuple[Path | None, Path | None, list[str]]:
         """The sheet across the event from Sara, and the zoom cut locally out of the full still."""
@@ -196,16 +219,11 @@ class Diane:
                 zoom = None
         return sheet, zoom, notes
 
-    def _detections(self, vid: int | None, full, dets_in, dets_out) -> None:
-        if vid is None:
-            return
-        self.ledger.insert("detections", verdict_id=vid, full=str(full or ""),
-                           inside=json.dumps(dets_in), outside=json.dumps(dets_out), created=time.time())
-
-    def _save_dry(self, cam, g, lead, sheet, zoom, full, dets_in, dets_out, why) -> None:
-        self.ledger.insert("detections", verdict_id=None, event_id=lead, full=str(full or ""),
-                           inside=json.dumps(dets_in), outside=json.dumps(dets_out), created=time.time(),
-                           note=f"{why}; sheet={sheet or ''}; zoom={zoom or ''}")
+    def _record(self, vid: int | None, event_id: int, vis: dict, note: str) -> None:
+        self.ledger.insert("detections", verdict_id=vid, event_id=event_id, full=str(vis["full"] or ""),
+                           inside=json.dumps(vis["site_in"]), outside=json.dumps(vis["site_out"]),
+                           tracks=json.dumps({"general": vis["general"], "open": vis["open"]}),
+                           note=note or None, created=time.time())
 
     # -- the second look
     def verifier(self) -> None:
@@ -261,7 +279,7 @@ class Diane:
         new = {k: out[k] for k in ("min_seconds", "sizes_only", "sound", "max_per_10min", "instructions", "severity")}
         new["ignore"] = [f"{r['x']:.4g},{r['y']:.4g},{r['w']:.4g},{r['h']:.4g}" for r in out["ignore"]]
         new["watch"] = [f"{r['x']:.4g},{r['y']:.4g},{r['w']:.4g},{r['h']:.4g}" for r in out["watch"]]
-        for k in ("detector_gate", "detector_min_conf"):
+        for k in ("vision_gate", "vision_min_conf", "vocab"):
             if k in out:
                 new[k] = out[k]
         with self.policy_lock:
@@ -321,7 +339,7 @@ class Diane:
                 pass
         except KeyboardInterrupt:
             self.stop.set()
-        self.detector.close()
+        self.vision.close()
         log.info("Diane stopped")
 
 

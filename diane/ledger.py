@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS labels (
 );
 CREATE TABLE IF NOT EXISTS detections (
     id INTEGER PRIMARY KEY, verdict_id INTEGER, event_id INTEGER, full TEXT,
-    inside TEXT, outside TEXT, note TEXT, created REAL NOT NULL
+    inside TEXT, outside TEXT, tracks TEXT, note TEXT, created REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS spend (
     id INTEGER PRIMARY KEY, created REAL NOT NULL, day TEXT NOT NULL, model TEXT NOT NULL, purpose TEXT,

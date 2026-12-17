@@ -143,3 +143,19 @@ def test_schemas_are_strict_enough():
     for m in (Verdict, Verification, CameraReview):
         s = m.model_json_schema()
         assert s["type"] == "object" and set(s["required"]) == set(s["properties"])
+
+
+def test_track_summary_and_gate():
+    from diane.detector import anything_found, track_summary
+    still = {"id": 1, "name": "toilet", "frames": 80, "conf": 0.5, "first": [0.2, 0.3, 0.05, 0.1],
+             "last": [0.2, 0.3, 0.05, 0.1], "moved": 0.0004, "path": [[0.22, 0.35], [0.22, 0.35]], "t0": 0, "t1": 8}
+    full = {"id": 2, "name": "person", "frames": 120, "conf": 0.55, "first": [0, 0, 1, 1], "last": [0, 0, 1, 1],
+            "moved": 0.001, "path": [[0.5, 0.5], [0.5, 0.5]], "t0": 0, "t1": 12}
+    boar = {"id": 3, "name": "wild boar", "frames": 40, "conf": 0.6, "first": [0.1, 0.6, 0.1, 0.08],
+            "last": [0.5, 0.62, 0.1, 0.08], "moved": 0.28, "path": [[0.15, 0.64], [0.55, 0.66]], "t0": 1, "t1": 5}
+    text = track_summary([still, full, boar], "0,0.5,1,0.5", 120)
+    assert "stood still" in text and "whole picture" in text and "moved 0.28" in text and "inside the region" in text
+    assert not anything_found([], [still, full], None, 0.35)
+    assert anything_found([], [boar], "0,0.5,1,0.5", 0.35)
+    assert not anything_found([], [boar], "0,0,0.3,0.3", 0.35)
+    assert track_summary([], None, 50) == "no track in 50 frames"

@@ -46,8 +46,9 @@ class CameraReview(BaseModel):
     sizes_only: Literal["look", "drop"]
     sound: Literal["look", "drop"]
     max_per_10min: int
-    detector_gate: Literal["on", "off"]   # leave out motion where the detector finds nothing in the region
-    detector_min_conf: float
+    vocab: list[str]                      # words the open model looks for at this camera (English); empty: default
+    vision_gate: Literal["on", "off"]     # leave out motion where no local model finds a thing in the region
+    vision_min_conf: float
     instructions: str                     # for the small model about this camera (English or Korean, short)
     severity: str                         # this camera's severity guide; empty keeps the default
     change_sara: bool                     # change Sara's own motion regions for this camera
@@ -73,14 +74,17 @@ What you can set:
 1. Diane's free filter (no restart, applies at once): `ignore` regions (motion lying at least 80 % inside one is
    left out), `watch` regions (when set, only motion touching one is looked at), `min_seconds`, `sizes_only`
    (motion found by the pictures' sizes alone has no region: look or drop), `sound` (look or drop; the small model
-   cannot hear, it judges a still), `max_per_10min`, and `detector_gate` with `detector_min_conf`: when on,
-   motion where the local detector (YOLOv9c: COCO classes plus tractor, fox, badger, roe deer, wild boar, donkey,
-   rabbit, raccoon, animal) finds nothing in the event's region at that confidence is left out without the small
-   model. Turn it on only where the verdicts show the detector finds the real things here (it is weak on small
-   animals in night pictures).
-2. The small model's instructions for this camera (what is normal here, known false sources, what to watch for) and
+   cannot hear, it judges a still), `max_per_10min`.
+2. The local object models (free, on this computer), run on every event before the small model: noa's site model
+   (YOLOv9c: COCO classes plus tractor, fox, badger, roe deer, wild boar, donkey, rabbit, raccoon, animal) on the
+   full picture, and two trackers on a clip of the event: YOLO26x (COCO) and YOLOE-26x, which looks for the words
+   in `vocab` (set this camera's subjects, in English: e.g. "mallard", "goose", "heron", "nutria", "wheat bin"). With
+   `vision_gate` on, motion where none of them finds a thing in the event's region at `vision_min_conf` (a site
+   detection, or a track that moves) is left out without the small model. Turn it on only where the verdicts show
+   the local models find this camera's real things (they are weak on small animals in night pictures).
+3. The small model's instructions for this camera (what is normal here, known false sources, what to watch for) and
    its severity guide.
-3. Sara's own motion regions (`--motion-ignore`, `--motion-area`), only when the owner allows it and only when the
+4. Sara's own motion regions (`--motion-ignore`, `--motion-area`), only when the owner allows it and only when the
    cause is steady (a string of lights, a screen, a tree that always moves): Sara then never raises motion there.
    This restarts the camera (it loses its last minutes of memory and relearns its cells for 30 minutes): do it
    rarely, and prefer Diane's own filter while you are unsure.
