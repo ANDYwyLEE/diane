@@ -5,7 +5,7 @@ default) together with the owner, who never edits a file: this guide is the supe
 [SUPERVISOR.md](SUPERVISOR.md) says who does what (the observer, the operator Diane, the supervisor, the owner) and
 the supervisor's rules. The commands below are the supervisor's.
 
-Diane runs beside [Sara](https://github.com/ANDYwyLEE/sara) on Linux or macOS. It needs Python 3.11 or newer, one
+Diane runs beside [Sara](https://github.com/ANDYwyLEE/sara) on Linux, macOS or Windows. It needs Python 3.11 or newer, one
 vision model for the observer (first look) and one for the operator (the rest), and, for messages and the chat, a
 Telegram bot. **Claude and Telegram are the defaults, not requirements**: every model role takes any provider below,
 and messages can go to any command.
@@ -13,18 +13,50 @@ and messages can go to any command.
 ## 1. Sara
 
 Each camera Diane watches must run in Sara with `--events` (event files) and `--recent` (memory for stills and
-clips, e.g. `--recent 30m`). Check with `sara cameras --json` and `sara events --follow`.
+clips, e.g. `--recent 30m`). Check with `sara cameras --json` and `sara events --follow`. Diane finds Sara on the
+`PATH`, else where Sara's install page puts it (`~/sara/sara`, on Windows `~/sara/sara.bat`); elsewhere: `[sara]
+command`.
 
 ## 2. Diane
+
+A venv of its own, made with Python 3.11 or newer (`python3 --version` says which one `python3` is). If the
+repository is private, the machine needs a GitHub sign-in that reads it (e.g. `gh auth login`).
+
+Linux:
 
 ```
 git clone https://github.com/ANDYwyLEE/diane && cd diane
 python3 -m venv venv && venv/bin/pip install -r requirements.txt
-cp examples/diane.example.toml data/diane.toml
+mkdir -p data && cp examples/diane.example.toml data/diane.toml
 ```
 
+macOS, with the Python 3.12 of MacPorts that Sara's install puts in `/opt/local/bin` (Apple's own `python3` is 3.9:
+there `pip` finds no `anthropic` it can install):
+
+```
+export PATH=/opt/local/bin:$PATH
+git clone https://github.com/ANDYwyLEE/diane && cd diane
+python3.12 -m venv venv && venv/bin/pip install -r requirements.txt
+mkdir -p data && cp examples/diane.example.toml data/diane.toml
+```
+
+Windows, in a Command Prompt (`cmd`; PowerShell 5 does not take `&&`), with the Python 3.13 of Sara's install
+(`python3` is only a shortcut to the Microsoft Store there):
+
+```
+git clone https://github.com/ANDYwyLEE/diane && cd diane
+py -3.13 -m venv venv && venv\Scripts\pip install -r requirements.txt
+mkdir data && copy examples\diane.example.toml data\diane.toml
+```
+
+The tests check the install without a camera or a model: `pip install -r requirements-dev.txt`, then `python -m
+pytest -q tests` (both with the venv's `pip` and `python`). The lines above were run as written, with the tests, on
+an Intel iMac (macOS 15.8, MacPorts' Python 3.12) and a Windows 11 PC (Python 3.13) beside one camera in Sara
+(2026-12-17); on Windows three tests of the `claude-code` provider are skipped (their stand-in `claude` is a Unix
+script).
+
 Optional, the free local object models and voice transcription (about 6 GB with torch; a GPU helps; weights
-download into `models/` on first use):
+download into `models/` on first use; run on Linux only so far):
 
 ```
 python3 -m venv venv-detect && venv-detect/bin/pip install -r requirements-detect.txt
@@ -83,8 +115,14 @@ chat itself is Telegram's; another chat app is a new listener beside `diane/chat
 ```
 venv/bin/python diane.py run --dry     # pictures, local models and the ledger, no model calls
 venv/bin/python diane.py run
-cp deploy/diane.service ~/.config/systemd/user/ && systemctl --user enable --now diane
 ```
+
+On Windows: `venv\Scripts\python diane.py run --dry`. A dry run shows the install whole without a model: Diane
+follows Sara's events, takes their pictures and fills the ledger (`diane.py status`), and calls no model; it ran so,
+with the example settings as they are, on the iMac and the Windows PC above.
+
+As a service, on Linux: `cp deploy/diane.service ~/.config/systemd/user/ && systemctl --user enable --now diane`.
+On macOS and Windows Diane runs in a terminal for now (no service file for launchd or the Task Scheduler yet).
 
 ## 7. Teaching it the site
 

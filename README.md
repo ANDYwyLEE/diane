@@ -60,13 +60,13 @@ Diane is installed and tuned by a **supervisor** (a coding agent with a shell on
 default) with the owner, who never edits a file: three models (the observer, the operator Diane, the supervisor) and
 one person, each with their part ([docs/SUPERVISOR.md](docs/SUPERVISOR.md)). The checklist is
 [docs/INSTALL.md](docs/INSTALL.md): Sara, Diane, the site, the models, Telegram, running it, and what stays on the
-machine. In short:
+machine. In short, on Linux (macOS and Windows: their lines in the checklist; Python 3.11 or newer):
 
 ```
 git clone https://github.com/ANDYwyLEE/diane && cd diane
 python3 -m venv venv && venv/bin/pip install -r requirements.txt
 python3 -m venv venv-detect && venv-detect/bin/pip install -r requirements-detect.txt   # optional: local models, voice
-cp examples/diane.example.toml data/diane.toml      # then describe your site in it
+mkdir -p data && cp examples/diane.example.toml data/diane.toml      # then describe your site in it
 venv/bin/python diane.py run --dry
 ```
 
