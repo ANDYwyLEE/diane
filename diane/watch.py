@@ -475,7 +475,7 @@ class Diane:
         """What the Claude subscription said last, for `diane.py status` (another process)."""
         if llm.QUOTA["info"]:
             tmp = config.DATA / "quota.tmp"
-            tmp.write_text(json.dumps({**llm.QUOTA, "used": llm.quota_used()}))
+            tmp.write_text(json.dumps({**llm.QUOTA, "used": llm.quota_used()}), encoding="utf-8")
             tmp.replace(config.DATA / "quota.json")
 
     def closer(self) -> None:

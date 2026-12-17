@@ -498,7 +498,7 @@ def fake_claude(tmp_path, monkeypatch):
     if os.name == "nt":
         pytest.skip("the stand-in claude is a script with a #! line; Windows runs Claude Code's claude.exe")
     exe = tmp_path / "claude"
-    exe.write_text(FAKE_CLAUDE)
+    exe.write_text(FAKE_CLAUDE, encoding="utf-8")
     exe.chmod(0o755)
     monkeypatch.setenv("FAKE_SEEN", str(tmp_path / "seen.json"))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-must-not-reach-claude-code")
@@ -528,7 +528,7 @@ def test_claude_code_asks_a_fresh_claude_with_the_picture_and_the_schema(fake_cl
     r = m.ask("You look at cameras.", [llm.text("what bird?"), llm.image(str(pic))], Bird)
     assert r.parsed == Bird(answer="a heron", count=1) and r.cost == 0.0 and r.model == "claude-haiku-5-5"
     assert r.usage.cache_read_input_tokens == 900
-    seen = _json.loads((tmp_path / "seen.json").read_text())
+    seen = _json.loads((tmp_path / "seen.json").read_text(encoding="utf-8"))
     assert seen["system"] == "You look at cameras."
     assert [b["type"] for b in seen["msg"]["message"]["content"]] == ["text", "image"]
     assert seen["args"][seen["args"].index("--effort") + 1] == "low"

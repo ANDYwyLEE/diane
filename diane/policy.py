@@ -116,12 +116,12 @@ class Policy:
     @classmethod
     def load(cls) -> "Policy":
         p = config.DATA / "policy.json"
-        return cls(json.loads(p.read_text())) if p.exists() else cls()
+        return cls(json.loads(p.read_text(encoding="utf-8"))) if p.exists() else cls()
 
     def save(self) -> None:
         config.DATA.mkdir(parents=True, exist_ok=True)
         tmp = config.DATA / "policy.json.tmp"
-        tmp.write_text(json.dumps(self.data, indent=2, ensure_ascii=False) + "\n")
+        tmp.write_text(json.dumps(self.data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         tmp.replace(config.DATA / "policy.json")
 
     def camera(self, cam: str) -> dict:

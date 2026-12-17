@@ -269,7 +269,7 @@ def main() -> None:
     (HOME / "models").mkdir(exist_ok=True)
     os.chdir(HOME / "models")              # Ultralytics downloads its weights into the working folder
     # Answers go to the real standard output; whatever else prints there (download bars, notes) goes to stderr.
-    answers = os.fdopen(os.dup(1), "w", buffering=1)
+    answers = os.fdopen(os.dup(1), "w", buffering=1, encoding="utf-8")
     os.dup2(2, 1)
     sys.stdout = sys.stderr
     eyes = Eyes(None if a.device == "auto" else a.device, a.conf, a.imgsz)
@@ -280,6 +280,7 @@ def main() -> None:
         answers.flush()
 
     say({"ready": True})
+    sys.stdin.reconfigure(encoding="utf-8")
     for line in sys.stdin:
         line = line.strip()
         if not line:

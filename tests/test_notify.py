@@ -158,7 +158,7 @@ def test_held_at_night_then_one_digest_once_a_day(tmp_path, stub, token):
     for it in items:
         assert n.send(it, now=it.t_start + 60) == {"owner": "held"}
     assert stub.calls == []
-    assert len((state / "notify-held.jsonl").read_text().splitlines()) == 3
+    assert len((state / "notify-held.jsonl").read_text(encoding="utf-8").splitlines()) == 3
 
     n2 = Notifier({**NIGHT, "channels": [tg(stub)]}, state, "en")         # a restart keeps them
     assert [i.title for i in n2.held()["owner"]] == [i.title for i in items]
@@ -313,7 +313,7 @@ if len(sys.argv) > 2:
 
 def test_command_channel_gets_json(tmp_path):
     hook = tmp_path / "hook.py"
-    hook.write_text(HOOK)
+    hook.write_text(HOOK, encoding="utf-8")
     out = tmp_path / "out.jsonl"
     cfg = {**NIGHT, "channels": [{"type": "command", "name": "hook", "command": [sys.executable, str(hook), str(out)],
                                   "min_severity": 1}]}
@@ -355,10 +355,10 @@ def test_channel_without_token_or_chat_is_disabled(tmp_path, stub, caplog):
     assert caplog.text == ""
 
     secret = tmp_path / "telegram.token"
-    secret.write_text(TOKEN + "\n")
+    secret.write_text(TOKEN + "\n", encoding="utf-8")
     secret.chmod(0o644)
     chat = tmp_path / "telegram.chat"
-    chat.write_text("777\n")
+    chat.write_text("777\n", encoding="utf-8")
     cfg = {"channels": [tg(stub, chat_id=None, chat_id_file=str(chat), token_file=str(secret))]}
     n = Notifier(cfg, tmp_path / "state")
     assert ("readable by others" in caplog.text) == (os.name != "nt")     # Windows: an ACL, not these bits
@@ -368,7 +368,7 @@ def test_channel_without_token_or_chat_is_disabled(tmp_path, stub, caplog):
 
     caplog.clear()
     secret2 = tmp_path / "private.token"
-    secret2.write_text(TOKEN)
+    secret2.write_text(TOKEN, encoding="utf-8")
     secret2.chmod(0o600)
     assert Notifier({"channels": [tg(stub, token_file=str(secret2))]}, tmp_path / "state").channels
     assert Notifier({"channels": [tg(stub, chat_id=None, token_file=str(secret2))]}, tmp_path / "s").channels == []

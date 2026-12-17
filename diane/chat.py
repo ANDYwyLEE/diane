@@ -554,11 +554,11 @@ class Listener:
     def _offset(self, value: int | None = None) -> int | None:
         if value is None:
             try:
-                return json.loads(self.state.read_text()).get("offset")
+                return json.loads(self.state.read_text(encoding="utf-8")).get("offset")
             except (OSError, ValueError):
                 return None
         tmp = self.state.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"offset": value}))
+        tmp.write_text(json.dumps({"offset": value}), encoding="utf-8")
         tmp.replace(self.state)
         return value
 
@@ -569,14 +569,14 @@ class Listener:
         if not cid:
             return
         try:
-            seen = json.loads(self.seen_path.read_text())
+            seen = json.loads(self.seen_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             seen = {}
         last = float((seen.get(cid) or {}).get("t") or 0)
         seen[cid] = {"type": chat.get("type"), "t": time.time()}
         if time.time() - last > 3600:                   # a new chat, or one not written for an hour
             tmp = self.seen_path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(seen))
+            tmp.write_text(json.dumps(seen), encoding="utf-8")
             tmp.chmod(0o600)
             tmp.replace(self.seen_path)
 
@@ -591,10 +591,10 @@ class Listener:
         elif status in ("left", "kicked"):
             log.info("chat: the bot left a %s", chat.get("type"))
             try:                                            # telegram-setup must not take a chat it left
-                seen = json.loads(self.seen_path.read_text())
+                seen = json.loads(self.seen_path.read_text(encoding="utf-8"))
                 if seen.pop(str(chat.get("id")), None) is not None:
                     tmp = self.seen_path.with_suffix(".tmp")
-                    tmp.write_text(json.dumps(seen))
+                    tmp.write_text(json.dumps(seen), encoding="utf-8")
                     tmp.chmod(0o600)
                     tmp.replace(self.seen_path)
             except (OSError, ValueError):
@@ -626,7 +626,7 @@ class Listener:
                 f = c.cfg.get("chat_id_file")
                 if f:
                     p = Path(f).expanduser()
-                    p.write_text(new + "\n")
+                    p.write_text(new + "\n", encoding="utf-8")
                     p.chmod(0o600)
                 log.info("chat: channel %s's group moved to a new id (supergroup): followed", c.name)
 
@@ -815,7 +815,7 @@ def frames(video: Path, stem: Path, n: int) -> list[str]:
     """n pictures spread over a video (ffmpeg)."""
     try:
         dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
-                                    str(video)], capture_output=True, text=True, timeout=30).stdout.strip() or 0)
+                                    str(video)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30).stdout.strip() or 0)
     except (ValueError, OSError, subprocess.TimeoutExpired):
         dur = 0
     out = []

@@ -68,21 +68,21 @@ enabled = yes
 def test_write_motion_keeps_the_rest(tmp_path):
     from diane import saracfg
     ini = tmp_path / "cameras.ini"
-    ini.write_text(INI)
+    ini.write_text(INI, encoding="utf-8")
     os.chmod(ini, 0o600)
     assert saracfg.read_motion("lounge", str(ini))["--motion-ignore"] == ["0.5625,0,0.25,0.5556"]
     before, after, backup = saracfg.write_motion("lounge", ["0.5,0,0.3,0.5"], [], str(ini))
     assert before["--motion-ignore"] == ["0.5625,0,0.25,0.5556"]
-    text = ini.read_text()
+    text = ini.read_text(encoding="utf-8")
     assert "opts = --recent 5m --events --motion-ignore 0.5,0,0.3,0.5\n" in text
     assert text.replace("opts = --recent 5m --events --motion-ignore 0.5,0,0.3,0.5",
                         "opts = --motion-ignore 0.5625,0,0.25,0.5556 --recent 5m --events") == INI
-    assert backup.read_text() == INI
+    assert backup.read_text(encoding="utf-8") == INI
     if os.name != "nt":                         # Windows has no such bits (an ACL keeps who may read)
         assert stat.S_IMODE(os.stat(ini).st_mode) == 0o600 and stat.S_IMODE(os.stat(backup).st_mode) == 0o600
     # quotes in other options stay as written
     saracfg.write_motion("gate", [], ["0,0.3,1,0.7"], str(ini))
-    assert 'opts = --recent 5m --ffmpeg "-rtsp_transport tcp" --events --motion-area 0,0.3,1,0.7\n' in ini.read_text()
+    assert 'opts = --recent 5m --ffmpeg "-rtsp_transport tcp" --events --motion-area 0,0.3,1,0.7\n' in ini.read_text(encoding="utf-8")
     # a section without opts gets one
     saracfg.write_motion("yard", ["0,0,0.2,0.2"], [], str(ini))
     assert saracfg.read_motion("yard", str(ini))["--motion-ignore"] == ["0,0,0.2,0.2"]
@@ -94,10 +94,10 @@ def test_write_motion_keeps_the_rest(tmp_path):
 def test_write_motion_refuses(tmp_path):
     from diane import config, saracfg
     (config.DATA).mkdir(parents=True, exist_ok=True)
-    (config.DATA / "diane.toml").write_text('[site]\nnever_touch = ["stream"]\n')
+    (config.DATA / "diane.toml").write_text('[site]\nnever_touch = ["stream"]\n', encoding="utf-8")
     config.reload()
     ini = tmp_path / "cameras.ini"
-    ini.write_text(INI + "\n[stream]\nurl = rtsp://x\n")
+    ini.write_text(INI + "\n[stream]\nurl = rtsp://x\n", encoding="utf-8")
     with pytest.raises(PermissionError):
         saracfg.write_motion("stream", [], [], str(ini))
     with pytest.raises(ValueError):
@@ -108,7 +108,7 @@ def test_write_motion_refuses(tmp_path):
         saracfg.write_motion("lounge", [], ["0,0,0.2,0.2"], str(ini))      # watched area under 10 %
     with pytest.raises(KeyError):
         saracfg.write_motion("nosuch", [], [], str(ini))
-    assert ini.read_text() == INI + "\n[stream]\nurl = rtsp://x\n"
+    assert ini.read_text(encoding="utf-8") == INI + "\n[stream]\nurl = rtsp://x\n"
 
 
 def test_merge():
@@ -224,7 +224,7 @@ def test_episodes_ducks(tmp_path):
     assert [e["id"] for e in over] == [ep["id"]]
     assert plain_label(ep) == "오리 떼 (1 min, 4 events)"                      # Diane's words: the site's language
     from diane import config
-    (config.DATA / "diane.toml").write_text('[site]\nlanguage = "ko"\n')
+    (config.DATA / "diane.toml").write_text('[site]\nlanguage = "ko"\n', encoding="utf-8")
     config.reload()
     assert plain_label(ep) == "오리 떼 (1분, 이벤트 4건)"
     eps.close(ep, "오리 떼 30마리", "", 1, False, None, 0.0, "plain")
@@ -292,7 +292,7 @@ type = "command"
 command = ["true"]
 [nosuch]
 x = 1
-''')
+''', encoding="utf-8")
     s = config.reload()
     assert s.site_about == "A farm." and s.language_name == "Korean" and s.lang == "ko" and config.never() == {"stream"}
     assert s.observer == {"provider": "anthropic", "model": "claude-haiku-5-5", "effort": "medium"}
@@ -335,7 +335,7 @@ def test_media_keep_and_gallery(tmp_path, monkeypatch):
     kept = media.keep(led, ep, hint=ids[2])                      # the narrator's choice
     assert Path(kept["picture"]).read_bytes() == b"jpg2" and kept["look"] == ids[2]
     led.update("episodes", 1, media=json.dumps(kept))
-    page = report.gallery(led, time.strftime("%Y-%m-%d", time.localtime(t0))).read_text()
+    page = report.gallery(led, time.strftime("%Y-%m-%d", time.localtime(t0))).read_text(encoding="utf-8")
     assert "about 40 ducks" in page and "../media/" in page and "They ate." in page
     old = config.DATA / "pictures" / "2000-01-01"
     old.mkdir(parents=True)
@@ -361,9 +361,23 @@ supervisor_share = 0.5
 [supervisor]
 review_every_hours = 3.0
 sara_changes = "direct"
-''')
+''', encoding="utf-8")
     s = config.reload()
     assert s.observer["model"] == "old-small" and s.operator["model"] == "new-big"
     assert s.operator_share == 0.5 and s.review_every_hours == 3.0 and s.sara_changes == "direct"
     assert s.chat_role == s.operator
     assert "[models] triage is now observer" in caplog.text and "[supervisor] is now [operator]" in caplog.text
+
+
+def test_files_written_with_a_bom_are_read(tmp_path):
+    """PowerShell 5's `Set-Content -Encoding utf8` begins a file with a BOM: settings, the people list and a token
+    written so on Windows read as written (a BOM left in a token would make every Telegram call fail)."""
+    from diane import config, notify
+    config.DATA.mkdir(parents=True, exist_ok=True)
+    (config.DATA / "diane.toml").write_bytes('﻿[site]\nabout = "Un étang"\nlanguage = "fr"\n'.encode("utf-8"))
+    s = config.Settings.load()
+    assert s.site_about == "Un étang" and s.language == "fr"
+    token = tmp_path / "telegram.token"
+    token.write_bytes("﻿123:abc\n".encode("utf-8"))
+    token.chmod(0o600)
+    assert notify._secret_file(str(token), "token") == "123:abc"

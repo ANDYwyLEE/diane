@@ -53,7 +53,7 @@ def split_motion(opts: str) -> tuple[list[str], dict[str, list[str]]]:
 
 
 def read_motion(camera: str, ini: str | None = None) -> dict[str, list[str]]:
-    lines = Path(ini or config.current().ini_path).read_text().splitlines(keepends=True)
+    lines = Path(ini or config.current().ini_path).read_text(encoding="utf-8").splitlines(keepends=True)
     a, b = _section_bounds(lines, camera)
     for line in lines[a + 1:b]:
         m = _OPTS.match(line.rstrip("\n"))
@@ -83,7 +83,7 @@ def write_motion(camera: str, ignore: list, area: list, ini: str | None = None) 
     if why:
         raise ValueError(why)
     path = Path(ini or config.current().ini_path)
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     lines = text.splitlines(keepends=True)
     a, b = _section_bounds(lines, camera)
     new_motion = {"--motion-ignore": [region_text(parse_region(r)) for r in ignore],
@@ -112,7 +112,7 @@ def write_motion(camera: str, ignore: list, area: list, ini: str | None = None) 
     shutil.copy2(path, backup)
     os.chmod(backup, 0o600)
     tmp = path.with_name(path.name + ".diane-tmp")
-    tmp.write_text("".join(lines))
+    tmp.write_text("".join(lines), encoding="utf-8")
     os.chmod(tmp, os.stat(path).st_mode & 0o777)
     tmp.replace(path)
     return before, new_motion, backup

@@ -100,7 +100,7 @@ def env(tmp_path, monkeypatch):
     (tmp_path / "data").mkdir()
     (tmp_path / "data" / "diane.toml").write_text(
         f'[site]\nlanguage = "en"\n[chat]\nenabled = true\nowners = ["{OWNER}"]\nnames = ["Diane"]\n'
-        'usd_per_day = 1.0\nvoice = "local"\n')
+        'usd_per_day = 1.0\nvoice = "local"\n', encoding="utf-8")
     monkeypatch.setenv("DIANE_CONFIG", str(tmp_path / "data" / "diane.toml"))
     config.reload()
     from diane import sara
@@ -164,7 +164,7 @@ def test_a_question_looks_now_and_answers_from_the_picture_while_typing(stub, en
     assert json.loads(photo[0]["fields"][b"reply_parameters"])["message_id"] == 7
     assert model.seen[1][2] == "ChatReply" and len([p for p in model.seen[1][1] if p["type"] == "image"]) == 1
     assert led.spent_today_for(("chat",)) == pytest.approx(0.02)
-    sent = (env / "data" / "notify-sent.jsonl").read_text()
+    sent = (env / "data" / "notify-sent.jsonl").read_text(encoding="utf-8")
     assert '"look_now"' in sent and TOKEN not in sent
 
 
@@ -249,11 +249,11 @@ def test_free_commands_and_the_budget(stub):
 
 def test_a_group_that_becomes_a_supergroup_is_followed(stub, tmp_path):
     f = tmp_path / "chat"
-    f.write_text("-777\n")
+    f.write_text("-777\n", encoding="utf-8")
     lis, _, n = listener(stub, FakeModel(), chat_file=f)
     lis.take({"message_id": 1, "date": time.time(), "chat": {"id": -777, "type": "group"},
               "migrate_to_chat_id": -100777})
-    assert f.read_text() == "-100777\n" and n.channels[0].chat == "-100777"
+    assert f.read_text(encoding="utf-8") == "-100777\n" and n.channels[0].chat == "-100777"
 
 
 def test_a_channel_without_auto_hears_only_what_is_sent_to_it(stub):
@@ -271,9 +271,9 @@ def test_people_are_named_and_may_ask_in_private_but_not_correct(stub, env):
     from diane import config, policy
     people = env / "people.json"
     people.write_text(json.dumps({"ana": {"name": "Ana Test", "role": "reception",
-                                          "telegram": {"chat_id": MEMBER, "alias": "ana"}}}))
+                                          "telegram": {"chat_id": MEMBER, "alias": "ana"}}}), encoding="utf-8")
     toml = env / "data" / "diane.toml"
-    toml.write_text(toml.read_text() + f'people_file = "{people.as_posix()}"\n')
+    toml.write_text(toml.read_text(encoding="utf-8") + f'people_file = "{people.as_posix()}"\n', encoding="utf-8")
     config.reload()
     model = FakeModel(plan(reply="Only the owner can.", corrections=[{"episode": 0, "verdict": "", "note_camera": "*",
                                                                        "note": "x"}]))
@@ -304,7 +304,7 @@ def test_a_french_group_gets_french_words_and_today_in_french(stub, env):
     from diane import chat, config, notify
     from diane.ledger import Ledger
     toml = env / "data" / "diane.toml"
-    toml.write_text(toml.read_text().replace('language = "en"', 'language = "ko"'))
+    toml.write_text(toml.read_text(encoding="utf-8").replace('language = "en"', 'language = "ko"'), encoding="utf-8")
     config.reload()
     n = notify.Notifier({"channels": [{"type": "telegram", "name": "events", "api_base": stub.base, "chat_id": GROUP,
                                        "language": "fr"}]}, config.DATA, "ko")
@@ -329,7 +329,7 @@ def test_episodes_shown_in_a_french_group_carry_french_captions(stub, env):
     from diane import chat, config, notify
     from diane.ledger import Ledger
     toml = env / "data" / "diane.toml"
-    toml.write_text(toml.read_text().replace('language = "en"', 'language = "ko"'))
+    toml.write_text(toml.read_text(encoding="utf-8").replace('language = "en"', 'language = "ko"'), encoding="utf-8")
     config.reload()
     n = notify.Notifier({"channels": [{"type": "telegram", "name": "events", "api_base": stub.base, "chat_id": GROUP,
                                        "language": "fr"}]}, config.DATA, "ko")
@@ -370,7 +370,7 @@ def test_words_in_a_language_diane_does_not_ship_are_translated_once_and_kept(en
     monkeypatch.setattr(notify, "TEXTS", dict(notify.TEXTS))
     tr = WordsTranslator()
     assert words.ensure({"de", "en", "ko", "../x"}, tr) == ["de"] and tr.calls == 1
-    kept = json.loads((env / "data" / "words" / "de.json").read_text())
+    kept = json.loads((env / "data" / "words" / "de.json").read_text(encoding="utf-8"))
     assert kept["language"] == "de" and "chat_clip_failed" not in kept["words"]      # its {camera} was broken
     assert words.w("confirmed", "de") == "DE:confirmed"
     assert words.w("chat_clip_failed", "de", camera="pond") == "(The clip of pond could not be made.)"
@@ -378,13 +378,13 @@ def test_words_in_a_language_diane_does_not_ship_are_translated_once_and_kept(en
     assert words.ensure({"de"}, tr) == ["de"] and tr.calls == 2       # only the word it lacks is asked again
     assert words.ensure({"de"}, None) == [] and tr.calls == 2
     toml = env / "data" / "diane.toml"
-    toml.write_text(toml.read_text().replace('language = "en"', 'language = "de"'))
+    toml.write_text(toml.read_text(encoding="utf-8").replace('language = "en"', 'language = "de"'), encoding="utf-8")
     config.reload()
     assert config.current().lang == "de"
     ch = notify.Notifier({"channels": [{"type": "command", "name": "c", "command": ["true"]}]}, config.DATA,
                          "de").channels[0]
     assert ch.language == "de" and ch.lang == "de"
-    toml.write_text(toml.read_text().replace('language = "de"', 'language = "pl"'))
+    toml.write_text(toml.read_text(encoding="utf-8").replace('language = "de"', 'language = "pl"'), encoding="utf-8")
     config.reload()
     assert config.current().lang == "en" and config.current().language_name == "Polish"
 
@@ -394,9 +394,9 @@ def test_a_private_chat_speaks_the_persons_language_and_a_group_its_own(stub, en
     from diane.ledger import Ledger
     people = env / "people.json"
     people.write_text(json.dumps({"ana": {"name": "Ana Test", "role": "reception", "language": "fr",
-                                          "telegram": {"chat_id": MEMBER}}}))
+                                          "telegram": {"chat_id": MEMBER}}}), encoding="utf-8")
     toml = env / "data" / "diane.toml"
-    toml.write_text(toml.read_text().replace('language = "en"', 'language = "ko"') + f'people_file = "{people.as_posix()}"\n')
+    toml.write_text(toml.read_text(encoding="utf-8").replace('language = "en"', 'language = "ko"') + f'people_file = "{people.as_posix()}"\n', encoding="utf-8")
     config.reload()
     n = notify.Notifier({"channels": [{"type": "telegram", "name": "events", "api_base": stub.base, "chat_id": GROUP,
                                        "language": "fr"}]}, config.DATA, "ko")

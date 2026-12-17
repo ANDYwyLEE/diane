@@ -436,7 +436,7 @@ def _secret_file(path: str, what: str, private: bool = True) -> str:
     p = Path(path).expanduser()
     try:
         mode = p.stat().st_mode
-        value = p.read_text(encoding="utf-8").strip()
+        value = p.read_text(encoding="utf-8-sig").strip()
     except OSError as e:
         log.warning("notify: cannot read the %s file %s: %s", what, p, e.strerror or e)
         return ""

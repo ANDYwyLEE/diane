@@ -358,7 +358,7 @@ class Model:
         env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
         env.update(DISABLE_AUTOUPDATER="1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1")
         try:
-            p = subprocess.run(args, input=json.dumps(message) + "\n", capture_output=True, text=True, cwd=work,
+            p = subprocess.run(args, input=json.dumps(message) + "\n", capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=work,
                                env=env, timeout=self.timeout or 180)
         except subprocess.TimeoutExpired:
             raise self._fail(f"claude-code: no answer in {self.timeout or 180:.0f} s", Usage(), self.name) from None

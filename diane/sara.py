@@ -28,7 +28,7 @@ def _lines(out: str) -> list[dict]:
 
 def run(args: list[str], timeout: float = 60) -> list[dict]:
     """One Sara command with --json; its reply lines. A line with ok false raises SaraError."""
-    p = subprocess.run([config.current().sara_command, *args, "--json"], capture_output=True, text=True, timeout=timeout)
+    p = subprocess.run([config.current().sara_command, *args, "--json"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
     rows = _lines(p.stdout)
     for r in rows:
         if r.get("ok") is False:
@@ -46,7 +46,7 @@ def follow(kinds: str = "motion,sound,lost") -> Iterator[tuple[str, dict]]:
     """Every new event record of every camera that writes event files, as (camera, record), until Sara's
     follow ends (then the caller starts it again)."""
     p = subprocess.Popen([config.current().sara_command, "events", "--follow", "--kind", kinds, "--json"],
-                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", bufsize=1)
     try:
         for line in p.stdout:
             line = line.strip()
@@ -114,6 +114,6 @@ def restart(camera: str) -> None:
     """Restart one camera by its id, as it was launched (a headless camera stays headless)."""
     if camera in config.never():
         raise SaraError("refused", f"{camera} is never restarted by Diane")
-    p = subprocess.run([config.current().sara_command, "restart", camera], capture_output=True, text=True, timeout=120)
+    p = subprocess.run([config.current().sara_command, "restart", camera], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
     if p.returncode != 0:
         raise SaraError("failed", (p.stderr or p.stdout).strip()[-400:])

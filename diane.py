@@ -53,7 +53,7 @@ def cmd_status(a) -> None:
     n = led.q("SELECT COUNT(*) FROM incidents WHERE created>?", (t0,))[0][0]
     print(f"incidents today: {n}; spent today ${led.spent_today():.4f} of ${config.current().budget_usd_per_day:.2f}")
     try:
-        q = json.loads((config.DATA / "quota.json").read_text())
+        q = json.loads((config.DATA / "quota.json").read_text(encoding="utf-8"))
         print(f"Claude subscription (claude-code roles): fullest window {100 * (q.get('used') or 0):.0f}% as of "
               f"{time.strftime('%H:%M', time.localtime(q['at']))}; {q['calls']} questions since Diane started, "
               f"${q['list_usd']:.2f} at API list prices (not billed)")
@@ -214,14 +214,14 @@ def cmd_telegram_setup(a) -> None:
         sys.exit("no telegram channel in [notify] (see examples/diane.example.toml)")
     token = os.environ.get(ch.get("token_env", "DIANE_TELEGRAM_TOKEN"), "")
     if not token and ch.get("token_file"):
-        token = Path(ch["token_file"]).expanduser().read_text().strip()
+        token = Path(ch["token_file"]).expanduser().read_text(encoding="utf-8-sig").strip()
     if not token:
         sys.exit("no token: put the bot's token in token_file (chmod 600) or the token_env variable")
     api = ch.get("api_base", "https://api.telegram.org")
 
     def from_listener():                # Diane's chat listener holds the bot's updates: the chats it met
         try:
-            seen = json.loads((config.DATA / "chat-seen.json").read_text())
+            seen = json.loads((config.DATA / "chat-seen.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return []
         return [{"id": int(k), "type": v.get("type"), "t": v.get("t", 0)}
@@ -258,7 +258,7 @@ def cmd_telegram_setup(a) -> None:
     chat = chats[-1]
     target = Path(ch.get("chat_id_file", "~/.config/diane/telegram.chat")).expanduser()
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(str(chat["id"]) + "\n")
+    target.write_text(str(chat["id"]) + "\n", encoding="utf-8")
     target.chmod(0o600)
     print(f"saved the {chat['type']} chat's id to {target}; now: diane.py notify-test")
 

@@ -54,9 +54,9 @@ class Vision:
 
     def _start(self) -> None:
         config.DATA.mkdir(parents=True, exist_ok=True)
-        log = open(config.DATA / "vision.log", "a")
+        log = open(config.DATA / "vision.log", "a", encoding="utf-8")
         self.p = subprocess.Popen(self.args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
-                                  text=True, bufsize=1)
+                                  text=True, encoding="utf-8", errors="replace", bufsize=1)
         line = self.p.stdout.readline()
         if not line.startswith("{") or not json.loads(line).get("ready"):
             raise RuntimeError("the vision server did not start (data/vision.log)")

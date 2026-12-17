@@ -134,8 +134,7 @@ class Settings:
         s = cls()
         if not p.exists():
             return s
-        with open(p, "rb") as f:
-            raw = _renamed(tomllib.load(f))
+        raw = _renamed(tomllib.loads(Path(p).read_text(encoding="utf-8-sig")))    # a BOM: PowerShell 5's utf8
         known = {f.name for f in fields(cls)}
         chat_raw = None
         for section, values in raw.items():
@@ -176,7 +175,7 @@ class Settings:
         ids = {str(x).strip() for x in self.chat_owners if str(x).strip()}
         if self.chat_owners_file:
             try:
-                ids |= {ln.strip() for ln in Path(self.chat_owners_file).read_text().splitlines()
+                ids |= {ln.strip() for ln in Path(self.chat_owners_file).read_text(encoding="utf-8-sig").splitlines()
                         if ln.strip() and not ln.startswith("#")}
             except OSError as e:
                 log.warning("settings: cannot read [chat] owners_file: %s", e.strerror or e)
@@ -195,7 +194,7 @@ def people() -> dict[str, dict]:
     try:
         mtime = Path(f).stat().st_mtime
         if _people.get("mtime") != mtime:
-            raw = json.loads(Path(f).read_text(encoding="utf-8"))
+            raw = json.loads(Path(f).read_text(encoding="utf-8-sig"))
             out = {}
             for handle, p in (raw or {}).items():
                 tg = (p or {}).get("telegram") or {}
