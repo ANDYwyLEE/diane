@@ -40,6 +40,12 @@ Rules:
 - Night pictures are grey (infrared); a thing can be small and blurred: say what it most likely is and lower your
   confidence rather than guessing boldly.
 - Count what you can see (count). Name animals as precisely as the pictures allow.
+- The local object models' findings (given as text) are hints, not facts: they find many real things, but at night
+  they give wrong names (a cat called "rat", a planter called "potted plant", fixed objects called "toilet") and boxes
+  over the whole picture. A track that moves where the pictures show a thing supports it; the name comes from what
+  you see. A thing they did not find can still be there (small, far, dark).
+- A small bright blur that appears in one picture only, near the lens or against a wall, is usually an insect, a
+  spider or dust lit by the infrared lamp, not a bird.
 - escalate=true when severity is 3, or when you are unsure and it could be severity 2 or 3.
 - label and reason in Korean, short (label: a few words; reason: one sentence).
 """
@@ -99,9 +105,11 @@ def describe(camera: str, cam_info: dict, group: dict, policy_cam: dict, sheet: 
         content += [{"type": "text", "text": "Picture 1: stills across the event, each with its time in its corner, "
                                              "row by row."}, _image(sheet)]
     if zoom:
-        content += [{"type": "text", "text": "Picture 2: the region where the key pictures changed, cut out of the "
-                                             "camera's picture at that moment (the thing is inside, with a margin)."},
-                    _image(zoom)]
+        text = ("Picture 2: cut out of the camera's picture at the moment the motion was found, around the path of the "
+                "thing a local tracker followed." if group.get("zoom_from") == "track" else
+                "Picture 2: the region where the key pictures changed, cut out of the camera's picture at that moment "
+                "(a thing that moved would be inside; a light or shadow change also shows here).")
+        content += [{"type": "text", "text": text}, _image(zoom)]
     content.append({"type": "text", "text": "What happened in this event, and how much does it matter?"})
     return content
 

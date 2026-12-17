@@ -159,3 +159,34 @@ def test_track_summary_and_gate():
     assert anything_found([], [boar], "0,0.5,1,0.5", 0.35)
     assert not anything_found([], [boar], "0,0,0.3,0.3", 0.35)
     assert track_summary([], None, 50) == "no track in 50 frames"
+
+
+def test_track_zoom():
+    from diane.detector import track_zoom
+    cat = {"id": 3, "name": "cat", "frames": 23, "conf": 0.52, "first": [0.30, 0.60, 0.05, 0.04],
+           "last": [0.45, 0.58, 0.05, 0.04], "moved": 0.135, "path": [], "t0": 1, "t1": 4}
+    pot = {"id": 1, "name": "potted plant", "frames": 63, "conf": 0.47, "first": [0.73, 0.0, 0.11, 0.39],
+           "last": [0.73, 0.0, 0.11, 0.39], "moved": 0.0006, "path": [], "t0": 0, "t1": 8}
+    x, y, w, h = track_zoom([pot, cat])
+    assert x <= 0.30 and x + w >= 0.50 and y <= 0.58 and y + h >= 0.64 and w < 0.5
+    assert track_zoom([pot]) is None
+    x, y, w, h = track_zoom([dict(cat, first=[0.95, 0.95, 0.04, 0.04], last=[0.96, 0.96, 0.04, 0.04])])
+    assert x + w <= 1.0 and y + h <= 1.0
+
+
+def test_wants_verify(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from diane import config
+    from diane.watch import Diane
+    d = Diane.__new__(Diane)
+    d.s = config.Settings()
+    vis = {"site_in": [], "tracks_all": []}
+    V = lambda **k: SimpleNamespace(**{"severity": 2, "confidence": 0.4, "escalate": False, **k})
+    assert d.wants_verify(V(severity=3, confidence=0.1), vis, None) == "severity 3"
+    assert d.wants_verify(V(severity=1), vis, None) is None
+    assert d.wants_verify(V(confidence=0.7), vis, None) == "sure enough"
+    assert d.wants_verify(V(), vis, None) is None
+    boar = {"id": 1, "name": "wild boar", "frames": 30, "conf": 0.5, "first": [0.1, 0.6, 0.1, 0.1],
+            "last": [0.4, 0.6, 0.1, 0.1], "moved": 0.2, "path": [], "t0": 0, "t1": 3}
+    assert d.wants_verify(V(), {"site_in": [], "tracks_all": [boar]}, "0,0.5,1,0.5") == "local evidence"
+    assert d.wants_verify(V(severity=1, escalate=True, confidence=0.8), vis, None) == "sure enough"

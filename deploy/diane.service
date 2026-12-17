@@ -5,6 +5,7 @@ After=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=%h/diane
+Environment=PYTHONUNBUFFERED=1
 ExecStart=%h/diane/venv/bin/python %h/diane/diane.py run
 Restart=on-failure
 RestartSec=30

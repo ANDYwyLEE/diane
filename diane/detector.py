@@ -112,3 +112,24 @@ def anything_found(site_in: list[dict], tracks: list[dict], region: str | None, 
         return True
     return any(t["conf"] >= min_conf and t["moved"] >= MOVED and not whole(t["first"]) and track_in_region(t, region)
                for t in tracks)
+
+
+def track_zoom(tracks: list[dict], min_conf: float = 0.3) -> tuple[float, float, float, float] | None:
+    """Where the thing went: the longest moving track's first and last boxes together, with a margin, as a region
+    for the zoom picture (Sara's region is where the key pictures changed, which can be a light, not the thing)."""
+    best = None
+    for t in tracks:
+        if t["moved"] < MOVED or t["conf"] < min_conf or whole(t["first"]) or whole(t["last"]):
+            continue
+        if best is None or t["frames"] > best["frames"]:
+            best = t
+    if best is None:
+        return None
+    a, b = best["first"], best["last"]
+    x0, y0 = min(a[0], b[0]), min(a[1], b[1])
+    x1, y1 = max(a[0] + a[2], b[0] + b[2]), max(a[1] + a[3], b[1] + b[3])
+    w, h = max(x1 - x0, 0.12), max(y1 - y0, 0.12)
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    w, h = min(1.0, w * 1.4), min(1.0, h * 1.4)
+    x, y = min(max(0.0, cx - w / 2), 1.0 - w), min(max(0.0, cy - h / 2), 1.0 - h)
+    return round(x, 4), round(y, 4), round(w, 4), round(h, 4)

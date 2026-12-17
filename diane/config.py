@@ -28,11 +28,15 @@ class Settings:
     triage_effort: str = "low"
     supervisor_model: str = "claude-opus-5-5"
     supervisor_effort: str = "medium"
-    budget_usd_per_day: float = 5.0         # both models together; over it Diane only counts
-    review_every_hours: float = 3.0         # the supervisor's regular look at each camera
+    budget_usd_per_day: float = 6.0         # both models together; over it Diane only counts (Ultra's $200 a month)
+    opus_share: float = 0.7                 # the big model stops at this part of the day's budget; the small goes on
+    review_every_hours: float = 8.0         # the supervisor's regular look at each camera (the first after
+                                            # review_min_events verdicts)
     review_min_events: int = 5              # a camera with fewer triaged events since its last review is skipped
     verify_min_severity: int = 2            # triage severity from which the supervisor verifies
-    verify_per_camera_per_hour: int = 6
+    verify_per_camera_per_hour: int = 4
+    verify_per_hour: int = 8                # all cameras together
+    verify_min_confidence: float = 0.6      # below it a severity-2 verdict is verified only with local evidence
     sara_changes: str = "direct"            # direct: the supervisor edits cameras.ini and restarts; propose: report only
     sara_change_min_hours: float = 6.0      # at most one Sara change per camera in this time
     workers: int = 4

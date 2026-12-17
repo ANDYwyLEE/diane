@@ -14,7 +14,7 @@ from pathlib import Path
 import anthropic
 
 from . import config, report, sara, saracfg
-from .detector import DEFAULT_VOCAB, Vision, anything_found, split_by_region, summary, track_summary
+from .detector import DEFAULT_VOCAB, Vision, anything_found, split_by_region, summary, track_summary, track_zoom
 from .ledger import Ledger
 from .policy import Policy, parse_region
 from .supervisor import Supervisor
@@ -58,6 +58,26 @@ class Diane:
 
     def over_budget(self) -> bool:
         return self.ledger.spent_today() >= self.s.budget_usd_per_day
+
+    def opus_over_budget(self) -> bool:
+        """The big model stops at its share of the day's budget, so the first look goes on all day."""
+        return self.over_budget() or \
+            self.ledger.spent_today_by(self.s.supervisor_model) >= self.s.budget_usd_per_day * self.s.opus_share
+
+    def wants_verify(self, v, vis: dict, region: str | None) -> str | None:
+        """Why the big model should look again, or None. Severity 3 always; severity 2 (or a raised hand) when the
+        small model is fairly sure, or when the local models saw a thing in the region (a site detection or a track
+        that moves). Unsure verdicts without any such evidence were false in the first trials: they stay in the
+        morning report as unverified, for free."""
+        if v.severity >= 3:
+            return "severity 3"
+        if v.severity < self.s.verify_min_severity and not v.escalate:
+            return None
+        if v.confidence >= self.s.verify_min_confidence:
+            return "sure enough"
+        if anything_found(vis["site_in"], vis["tracks_all"], region, 0.3):
+            return "local evidence"
+        return None
 
     # -- events in
     def follow(self) -> None:
@@ -122,7 +142,7 @@ class Diane:
             self.ledger.update("events", lead, status="dropped", reason="vision: nothing in the region")
             self._record(None, lead, vis, "vision gate")
             return
-        sheet, zoom, more = self.pictures(cam, g, stem, vis["full"])
+        sheet, zoom, more = self.pictures(cam, g, stem, vis["full"], track_zoom(vis["tracks_all"]))
         vis["notes"] += more
         if sheet is None and zoom is None:
             self.ledger.update("events", lead, status="expired", reason="; ".join(vis["notes"])[:300])
@@ -154,9 +174,12 @@ class Diane:
                            "verdict": vid}, region=g["region"])
             except sara.SaraError as e:
                 log.warning("note %s: %s", cam, e)
-        if (v.severity >= self.s.verify_min_severity or v.escalate) and self.sup:
-            if self.ledger.verifies_last_hour(cam) < self.s.verify_per_camera_per_hour:
-                self.verify_q.put(vid)
+        why = self.wants_verify(v, vis, g["region"]) if self.sup else None
+        if why and (v.severity >= 3 or (self.ledger.verifies_last_hour(cam) < self.s.verify_per_camera_per_hour
+                                        and self.ledger.verifies_last_hour() < self.s.verify_per_hour)):
+            self.verify_q.put(vid)
+        elif v.severity >= self.s.verify_min_severity or v.escalate:
+            self.ledger.update("verdicts", vid, unverified=why or "no local evidence, unsure")
 
     def see(self, cam: str, g: dict, pc: dict, d: Path, stem: str) -> dict:
         """The middle tier: the site model on the full picture of the moment, both trackers on a clip of the
@@ -197,8 +220,10 @@ class Diane:
         vis["text"] = "\n".join(lines)
         return vis
 
-    def pictures(self, cam: str, g: dict, stem: str, full: Path | None) -> tuple[Path | None, Path | None, list[str]]:
-        """The sheet across the event from Sara, and the zoom cut locally out of the full still."""
+    def pictures(self, cam: str, g: dict, stem: str, full: Path | None,
+                 around: tuple | None = None) -> tuple[Path | None, Path | None, list[str]]:
+        """The sheet across the event from Sara, and the zoom cut locally out of the full still: around the thing a
+        tracker followed when there is one, else Sara's region."""
         d = pictures_dir(cam, g["t_from"])
         notes = []
         sheet = d / f"{stem}-sheet.jpg"
@@ -210,10 +235,12 @@ class Diane:
             notes.append(f"sheet: {e.code}")
             sheet = None
         zoom = None
-        if g["region"] and full is not None:
+        where = around or (parse_region(g["region"]) if g["region"] else None)
+        g["zoom_from"] = "track" if around else "region"
+        if where and full is not None:
             zoom = d / f"{stem}-zoom.jpg"
             try:
-                crop(full, parse_region(g["region"]), zoom)
+                crop(full, where, zoom)
             except Exception as e:
                 notes.append(f"zoom: {e}")
                 zoom = None
@@ -232,7 +259,8 @@ class Diane:
                 vid = self.verify_q.get(timeout=1)
             except queue.Empty:
                 continue
-            if self.over_budget():
+            if self.opus_over_budget():
+                self.ledger.update("verdicts", vid, unverified="over the big model's budget")
                 continue
             try:
                 row = self.ledger.q("SELECT * FROM verdicts WHERE id=?", (vid,))[0]
@@ -251,7 +279,7 @@ class Diane:
     # -- the supervisor's regular review
     def reviewer(self) -> None:
         while not self.stop.wait(60):
-            if not self.sup or self.over_budget():
+            if not self.sup or self.opus_over_budget():
                 continue
             for cam in self.review_due():
                 try:

@@ -1,4 +1,4 @@
-"""One real first look (Haiku) on events a dry run kept, through Diane's own code: try_triage.py DATA_DIR EVENT_ID ...
+"""One real first look (Haiku) on events a dry run kept, through Diane's own code: try_triage.py DATA_DIR EVENT_ID ..."""
 import json, sqlite3, sys
 from pathlib import Path
 sys.path.insert(0, str(Path.home() / "diane"))

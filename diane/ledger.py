@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS verdicts (
     event_id INTEGER NOT NULL, camera TEXT NOT NULL, model TEXT NOT NULL,
     t_from REAL, t_to REAL, region TEXT,
     real INTEGER, what TEXT, label TEXT, count INTEGER, severity INTEGER, confidence REAL,
-    reason TEXT, escalate INTEGER, sheet TEXT, zoom TEXT,
+    reason TEXT, escalate INTEGER, sheet TEXT, zoom TEXT, unverified TEXT,
     input_tokens INTEGER, output_tokens INTEGER, cost REAL, ms INTEGER, created REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS verdicts_cam ON verdicts(camera, created);
@@ -74,6 +74,9 @@ class Ledger:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
+        for table, col in (("verdicts", "unverified"), ("detections", "tracks")):   # columns added later
+            if col not in [r[1] for r in self.db.execute(f"PRAGMA table_info({table})")]:
+                self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} TEXT")
         self.lock = threading.Lock()
 
     def q(self, sql: str, args=()) -> list[sqlite3.Row]:
@@ -122,6 +125,11 @@ class Ledger:
     def last_review(self, camera: str) -> float | None:
         return self.q("SELECT MAX(created) FROM reviews WHERE camera=?", (camera,))[0][0]
 
-    def verifies_last_hour(self, camera: str) -> int:
+    def verifies_last_hour(self, camera: str | None = None) -> int:
+        if camera is None:
+            return self.q("SELECT COUNT(*) FROM incidents WHERE created>?", (time.time() - 3600,))[0][0]
         return self.q("SELECT COUNT(*) FROM incidents WHERE camera=? AND created>?",
                       (camera, time.time() - 3600))[0][0]
+
+    def spent_today_by(self, model: str) -> float:
+        return self.q("SELECT COALESCE(SUM(cost), 0) FROM spend WHERE day=? AND model=?", (day_of(), model))[0][0]

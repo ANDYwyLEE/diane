@@ -72,6 +72,14 @@ def morning(ledger, t_from: float, t_to: float) -> str:
         lines.append(f"- {hm(i['t_from'])} **{i['camera']}** {i['label']} (경중 {i['severity']}): {i['report']}")
         if pics.get("best"):
             lines.append(f"  ![]({pics['best']})")
+    unv = [v for v in vs if v["unverified"]]
+    if unv:
+        lines += ["", f"## 확인 안 된 첫눈 판단 {len(unv)}건 (Haiku가 경중 2 이상으로 봤으나 Opus를 부르지 않음)"]
+        for v in unv[:30]:
+            lines.append(f"- {hm(v['t_from'])} {v['camera']} {v['label']} (경중 {v['severity']}, 확신 {v['confidence']:.1f}): "
+                         f"{v['unverified']}" + (f" [{v['zoom'] or v['sheet']}]" if (v['zoom'] or v['sheet']) else ""))
+        if len(unv) > 30:
+            lines.append(f"- 외 {len(unv) - 30}건")
     ch = ledger.q("SELECT * FROM changes WHERE created BETWEEN ? AND ?", (t_from, t_to))
     if ch:
         lines += ["", "## 바뀐 설정"]
