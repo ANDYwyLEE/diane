@@ -212,12 +212,14 @@ def cmd_telegram_setup(a) -> None:
             chats = notify.telegram_chats(token, api)
         except RuntimeError as e:
             if "409" in str(e):         # the running Diane listens to this bot
-                chats = from_listener()
+                chats = []
             elif not a.wait:            # a passing network fault while waiting: try again; at once: say it
                 raise
             else:
                 print(f"({e}; trying again)", flush=True)
                 return []
+        known = {c["id"] for c in chats}  # a running Diane takes the updates first: the chats it met count too
+        chats = [c for c in from_listener() if c["id"] not in known] + chats
         return [c for c in chats if (c["type"] != "private") == a.group]
 
     chats = wanted()
