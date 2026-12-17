@@ -65,8 +65,9 @@ def looks(ledger, episode_id: int) -> list[dict]:
 
 
 def picture_of(look: dict) -> str | None:
-    """A look's best picture: the vision server's (boxes, inset), else the zoom, the full still, the sheet."""
-    for p in ((look.get("best") or {}).get("path"), look.get("zoom"), look.get("full"), look.get("sheet")):
+    """A look's best picture: the vision server's (boxes, inset), else the full still of the moment (the whole
+    scene: a zoom can be a light change's empty corner), the zoom, the sheet."""
+    for p in ((look.get("best") or {}).get("path"), look.get("full"), look.get("zoom"), look.get("sheet")):
         if p and Path(p).exists():
             return p
     return None

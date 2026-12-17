@@ -68,7 +68,8 @@ def review(ledger, cam: str, out: dict) -> None:
 
 GALLERY_CSS = """body{font:15px/1.45 system-ui,sans-serif;margin:0;background:#111;color:#eee}
 h1{font-size:20px;margin:16px}main{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:14px;padding:0 14px 20px}
-article{background:#1c1c1c;border-radius:8px;overflow:hidden}article img,article video{width:100%;display:block}
+article{background:#1c1c1c;border-radius:8px;overflow:hidden}
+article img{width:100%;aspect-ratio:16/9;object-fit:contain;background:#000;display:block}
 .t{padding:10px 12px}.h{font-weight:600}.m{color:#aaa;font-size:13px}.s1{border-top:3px solid #5a5}
 .s2{border-top:3px solid #da3}.s3{border-top:3px solid #e44}.v{display:flex;gap:6px;padding:0 12px 12px}
 .v a{color:#9cf;font-size:13px}p{margin:6px 0 0}"""
