@@ -27,6 +27,14 @@ def translate(model: llm.Model | None, texts: list[str], language: str, ledger=N
     """The texts in language (a code), or None when it cannot be done (no model, a refusal, a wrong count)."""
     if model is None or not texts:
         return None
+    for attempt in (1, 2):                   # a small model now and then hands the texts back as they were
+        out = _once(model, texts, language, ledger)
+        if out is not None or attempt == 2:
+            return out
+    return None
+
+
+def _once(model: llm.Model, texts: list[str], language: str, ledger=None) -> list[str] | None:
     body = f"Translate these {len(texts)} texts into {name(language)}:\n\n" + \
         "\n\n".join(f"<text {k + 1}>\n{t}\n</text {k + 1}>" for k, t in enumerate(texts))
     try:

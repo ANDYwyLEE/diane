@@ -270,8 +270,10 @@ class Asker:
         for cam, path, age in looks:
             out.photos.append((path, f"{cam} {_hm(now)}" + (f" ({age:.0f} s)" if age > 15 else ""),
                                {"camera": cam, "look_now": now}))
-        for eid in list(dict.fromkeys(plan.show_episodes))[:SHOW_MAX]:
-            self.show(eid, out)
+        eids = list(dict.fromkeys(plan.show_episodes))[:SHOW_MAX]
+        labels = self.labels_in(eids, lang)
+        for eid in eids:
+            self.show(eid, out, labels.get(int(eid)))
         for c in plan.clips[:1]:
             self.clip(c, cams, out, lang)
         if plan.corrections:
@@ -280,13 +282,26 @@ class Asker:
                 out.text = (out.text + "\n" if out.text else "") + done
         return out
 
-    def show(self, eid: int, out: Out) -> None:
+    def labels_in(self, eids: list[int], lang: str) -> dict[int, str]:
+        """The episodes' labels in the chat's language: the site's as they are, another one translated by the small
+        model in one question (left as they are when it cannot)."""
+        rows = [r for e in eids for r in self.ledger.q("SELECT id, label FROM episodes WHERE id=?", (int(e),))
+                if r["label"]]
+        out = {int(r["id"]): r["label"] for r in rows}
+        if rows and lang and lang != self.s.language:
+            done = translate.translate(self.translator, [r["label"] for r in rows], lang, self.ledger)
+            if done:
+                out = {int(r["id"]): t for r, t in zip(rows, done)}
+        return out
+
+    def show(self, eid: int, out: Out, label: str | None = None) -> None:
         r = self.ledger.q("SELECT camera, t_start, t_last, label, media FROM episodes WHERE id=?", (int(eid),))
         if not r or not r[0]["media"]:
             return
         r = r[0]
         m = json.loads(r["media"])
-        caption = f"{r['camera']} {_hm(r['t_start'])}-{_hm(r['t_last'] or r['t_start'])}: {r['label'] or ''}"
+        label = label if label is not None else (r["label"] or "")
+        caption = f"{r['camera']} {_hm(r['t_start'])}-{_hm(r['t_last'] or r['t_start'])}: {label}"
         ref = {"episode": int(eid), "camera": r["camera"]}
         if m.get("picture") and Path(m["picture"]).exists():
             out.photos.append((m["picture"], caption, ref))

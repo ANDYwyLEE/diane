@@ -323,3 +323,27 @@ def test_a_french_group_gets_french_words_and_today_in_french(stub, env):
     assert "Answer in French" in model.seen[0][0]
     lis.handle(OWNER, msg("뭐 있어?", chat=OWNER, kind="private"), "뭐 있어?")
     assert "Answer in Korean" in model.seen[1][0]
+
+
+def test_episodes_shown_in_a_french_group_carry_french_captions(stub, env):
+    from diane import chat, config, notify
+    from diane.ledger import Ledger
+    toml = env / "data" / "diane.toml"
+    toml.write_text(toml.read_text().replace('language = "en"', 'language = "ko"'))
+    config.reload()
+    n = notify.Notifier({"channels": [{"type": "telegram", "name": "events", "api_base": stub.base, "chat_id": GROUP,
+                                       "language": "fr"}]}, config.DATA, "ko")
+    led = Ledger()
+    pic = env / "data" / "p.jpg"
+    pic.write_bytes(b"\xff\xd8\xff\xe0pic\xff\xd9")
+    eid = led.insert("episodes", camera="dual_cam1", family="real", t_start=time.time() - 60, t_last=time.time(),
+                     events=1, looks=1, severity=2, status="closed", label="마당의 빨간 트랙터",
+                     media=json.dumps({"picture": str(pic)}), created=time.time())
+    tr = FakeTranslator()
+    lis = chat.Listener(n, chat.Asker(led, FakeModel(plan(reply="Voici.", show_episodes=[eid])), None,
+                                      translator=tr), None)
+    lis.me = {"id": BOT, "username": "diane_test_bot"}
+    lis.handle(GROUP, msg("Diane, montre le tracteur"), "montre le tracteur")
+    sent = [c for c in stub.calls if c["method"] == "sendPhoto"]
+    caption = sent[-1]["fields"][b"caption"].decode()
+    assert "fr0" in caption and "트랙터" not in caption and "French" in tr.asked[0]
