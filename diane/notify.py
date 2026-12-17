@@ -1,0 +1,701 @@
+"""Notifications: the owner hears of what Diane saw, with its picture and clip, on the channels he set up.
+
+A channel is Telegram (a bot of the owner's, through the Bot API) or a command: any program, given each item as one
+JSON object on its standard input, which is how ntfy, Slack, e-mail or a webhook with curl are plugged in. Another
+kind is a subclass of Channel entered in CHANNELS. Urgent things go at once, at any hour; the rest go at once outside
+quiet hours, wait inside them and come as one digest after digest_at. What waits, and the day each channel's digest
+last went, live in the state folder, so a restart loses nothing.
+
+This file uses the standard library only and nothing else of Diane's, so that it can be read, tested and replaced on
+its own. A bot token is in every Telegram URL: it never reaches a log line, an error or a return value.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import shlex
+import stat
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.request
+import uuid
+from collections import Counter
+from dataclasses import asdict, dataclass, fields
+from pathlib import Path
+from typing import Callable
+
+log = logging.getLogger("diane")
+
+API_BASE = "https://api.telegram.org"
+TOKEN_ENV = "DIANE_TELEGRAM_TOKEN"
+CAPTION_MAX = 1024              # Telegram's limits, counted in UTF-16 units as Telegram counts them
+TEXT_MAX = 4096
+PHOTO_MAX = 10 * 1024 * 1024    # the largest photo a bot may upload
+VIDEO_MAX = 50 * 1024 * 1024    # the largest file a bot may upload, also taken as the bound of one media group
+GROUP_MAX = 10                  # pictures in one media group
+LINE_MAX = 300                  # one digest line or picture caption
+HTTP_TIMEOUT_S = 60.0
+RETRY_DEFAULT_S = 2.0           # wait before the one retry when Telegram does not say how long
+RETRY_CAP_S = 30.0
+DIGEST_RETRY_S = 600            # a digest that failed is tried again ten minutes later, not at every tick
+COMMAND_TIMEOUT_S = 60.0
+
+TEXTS = {
+    "en": {"severity": "[severity {n}]", "urgent": "[URGENT]", "digest": "Overnight: {n} items",
+           "digest_one": "Overnight: 1 item", "more": "... and {n} more", "test": "Diane test message",
+           "test_text": "If you read this, the channel {name} works."},
+    "ko": {"severity": "[경중 {n}]", "urgent": "[긴급]", "digest": "밤사이 {n}건", "digest_one": "밤사이 1건",
+           "more": "... 외 {n}건", "test": "Diane 알림 시험", "test_text": "이 메시지가 보이면 {name} 채널이 작동합니다."},
+}
+
+
+@dataclass
+class Item:
+    kind: str                       # "episode" | "incident" | "test"
+    camera: str
+    title: str                      # one line (the label), in the owner's language
+    text: str = ""                  # two or three sentences (the report)
+    severity: int = 0               # 0..3
+    t_start: float = 0.0            # epoch seconds
+    t_end: float = 0.0
+    picture: str | None = None      # JPEG path
+    video: str | None = None        # MP4 path
+    urgent: bool = False            # the owner must hear of it now
+    link: str | None = None         # a local report path or a URL
+
+
+class NotifyError(Exception):
+    """A channel could not deliver; the message is the short reason shown after "error: "."""
+
+
+class Disabled(Exception):
+    """A channel the owner's settings leave unusable (no token, no chat, no command)."""
+
+
+# --- words and shapes ------------------------------------------------------------------------------------------
+
+
+def _texts(lang: str) -> dict[str, str]:
+    return TEXTS.get(_lang(lang), TEXTS["en"])
+
+
+def _lang(lang: str | None) -> str:
+    code = re.split(r"[-_.]", str(lang or "en"))[0].lower()
+    return code if code in TEXTS else "en"
+
+
+def _units(s: str) -> int:
+    """Length as Telegram counts it (UTF-16 units: a character outside the BMP counts twice)."""
+    return len(s) + sum(1 for c in s if ord(c) > 0xFFFF)
+
+
+def cut(text: str, limit: int) -> str:
+    """text, or as much of it as fits in limit, ended at a line or word break and marked with an ellipsis."""
+    if _units(text) <= limit:
+        return text
+    room, n, end = limit - 1, 0, 0
+    for i, c in enumerate(text):
+        n += 2 if ord(c) > 0xFFFF else 1
+        if n > room:
+            end = i
+            break
+    part = text[:end]
+    brk = max(part.rfind("\n"), part.rfind(" "))
+    if brk >= len(part) * 0.6:                   # at a break, unless that throws away much of what fits
+        part = part[:brk]
+    return part.rstrip() + "…"
+
+
+def _hm(t: float) -> str:
+    return time.strftime("%H:%M", time.localtime(t))
+
+
+def _day(t: float) -> str:
+    return time.strftime("%Y-%m-%d", time.localtime(t))
+
+
+def _minute(t: float) -> int:
+    lt = time.localtime(t)
+    return lt.tm_hour * 60 + lt.tm_min
+
+
+def _minutes(hm) -> int | None:
+    """Minutes after midnight of "HH:MM" (or "HH"); None when it is not a time of day."""
+    m = re.fullmatch(r"\s*(\d{1,2})(?::(\d{2}))?\s*", str(hm))
+    if not m:
+        return None
+    h, mi = int(m[1]), int(m[2] or 0)
+    if mi > 59 or h > 24 or (h == 24 and mi):
+        return None
+    return (h * 60 + mi) % 1440
+
+
+def parse_span(text) -> tuple[int, int] | None:
+    """Quiet hours "23:00-07:00" as (start, end) minutes; None when unset, unreadable or empty."""
+    if not text:
+        return None
+    parts = re.split(r"[-–~]", str(text))
+    span = (_minutes(parts[0]), _minutes(parts[1])) if len(parts) == 2 else (None, None)
+    if None in span:
+        log.warning("notify: quiet_hours %r is not like 23:00-07:00: no quiet hours", text)
+        return None
+    return None if span[0] == span[1] else span
+
+
+def in_span(span: tuple[int, int] | None, minute: int) -> bool:
+    if not span:
+        return False
+    a, b = span
+    return a <= minute < b if a < b else minute >= a or minute < b      # a span over midnight
+
+
+def _span(item: Item) -> str:
+    if not item.t_start:
+        return ""
+    a = _hm(item.t_start)
+    b = _hm(item.t_end) if item.t_end and item.t_end > item.t_start else a
+    return a if a == b else f"{a}~{b}"
+
+
+def head(item: Item, lang: str) -> str:
+    """The first line: "[긴급] [경중 2] backyard_etang 07:57~08:31"."""
+    t = _texts(lang)
+    parts = [t["urgent"]] if item.urgent else []
+    parts.append(t["severity"].format(n=item.severity))
+    parts += [p for p in (item.camera, _span(item)) if p]
+    return " ".join(parts)
+
+
+def message(item: Item, lang: str) -> str:
+    """The whole message: the head line, the title, the text, and the link when it is a URL."""
+    if item.kind == "test":
+        lines = [item.title, item.text]
+    else:
+        link = item.link if item.link and re.match(r"https?://", item.link) else ""
+        lines = [head(item, lang), item.title, item.text, link]
+    return "\n".join(x for x in lines if x)
+
+
+def _when(t: float, now: float) -> str:
+    if not t:
+        return ""
+    return _hm(t) if abs(now - t) < 86400 else time.strftime("%m-%d %H:%M", time.localtime(t))
+
+
+def line(item: Item, lang: str, now: float) -> str:
+    """One held item in a digest: "07:57 backyard_etang [경중 2] title"."""
+    t = _texts(lang)
+    parts = [_when(item.t_start, now), item.camera] + ([t["urgent"]] if item.urgent else [])
+    parts += [t["severity"].format(n=item.severity), item.title]
+    return cut(" ".join(p for p in parts if p), LINE_MAX)
+
+
+def digest_text(items: list[Item], lang: str, now: float) -> tuple[str, str]:
+    """(header, whole text) of a digest: the header, then one line per item by time, within TEXT_MAX."""
+    t = _texts(lang)
+    title = t["digest_one"] if len(items) == 1 else t["digest"].format(n=len(items))
+    lines = [line(it, lang, now) for it in sorted(items, key=lambda i: i.t_start)]
+    text = title
+    for k, ln in enumerate(lines):
+        rest = len(lines) - k
+        more = "\n" + t["more"].format(n=rest - 1) if rest > 1 else ""
+        if _units(text + "\n" + ln + more) > TEXT_MAX:
+            text += "\n" + t["more"].format(n=rest)
+            break
+        text += "\n" + ln
+    return title, text
+
+
+def _payload(item: Item, now: float | None = None) -> dict:
+    """The item as the command channel gets it."""
+    t = item.t_start or (time.time() if now is None else now)
+    return {"kind": item.kind, "camera": item.camera, "title": item.title, "text": item.text,
+            "severity": item.severity, "t_start": item.t_start, "t_end": item.t_end,
+            "time": time.strftime("%Y-%m-%d %H:%M", time.localtime(t)), "picture": item.picture,
+            "video": item.video, "urgent": item.urgent, "link": item.link}
+
+
+def _item(d: dict) -> Item:
+    names = {f.name for f in fields(Item)}
+    return Item(**{k: v for k, v in d.items() if k in names})
+
+
+def _usable(path: str | None, limit: int, what: str) -> Path | None:
+    """The file to upload, or None when there is none, it is gone, or it is over Telegram's limit."""
+    if not path:
+        return None
+    p = Path(path).expanduser()
+    try:
+        size = p.stat().st_size
+    except OSError:
+        log.warning("notify: the %s %s is not there: sent without it", what, p)
+        return None
+    if size > limit:
+        log.info("notify: the %s %s is %.1f MB, over Telegram's %.0f MB: sent without it", what, p, size / 2**20,
+                 limit / 2**20)
+        return None
+    return p
+
+
+# --- Telegram's Bot API --------------------------------------------------------------------------------------------
+
+
+def _masker(token: str) -> Callable[[str], str]:
+    quoted = urllib.request.quote(token, safe="") if token else ""
+
+    def mask(s: str) -> str:
+        if token:
+            s = s.replace(token, "<token>")
+            if quoted != token:
+                s = s.replace(quoted, "<token>")
+        return s
+    return mask
+
+
+def _multipart(fields_: dict[str, str], files: dict[str, tuple[str, str, bytes]]) -> tuple[bytes, str]:
+    boundary = "diane-" + uuid.uuid4().hex
+    out: list[bytes] = []
+    for name, value in fields_.items():
+        out += [f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n'.encode(),
+                str(value).encode("utf-8"), b"\r\n"]
+    for name, (filename, ctype, data) in files.items():
+        out += [f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"; filename="{filename}"\r\n'
+                f"Content-Type: {ctype}\r\n\r\n".encode(), data, b"\r\n"]
+    out.append(f"--{boundary}--\r\n".encode())
+    return b"".join(out), f"multipart/form-data; boundary={boundary}"
+
+
+def _filename(p: Path, default: str) -> str:
+    name = re.sub(r"[^A-Za-z0-9._-]", "_", p.name)
+    return name if name.strip("._") else default
+
+
+def _post(url: str, body: bytes, ctype: str, timeout: float, method: str,
+          mask: Callable[[str], str]) -> tuple[int, str | None, bytes]:
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": ctype, "User-Agent": "diane-notify"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, None, r.read()
+    except urllib.error.HTTPError as e:
+        try:
+            raw = e.read()
+        except OSError:
+            raw = b""
+        finally:
+            e.close()
+        return e.code, (e.headers.get("Retry-After") if e.headers else None), raw
+    except Exception as e:                      # the URL holds the token: the reason is masked, the chain dropped
+        reason = getattr(e, "reason", None) or e
+        raise NotifyError(mask(f"{method}: {reason}")[:200]) from None
+
+
+def _api(api_base: str, token: str, method: str, *, payload: dict | None = None, fields_: dict | None = None,
+         files: dict | None = None, timeout: float = HTTP_TIMEOUT_S,
+         sleep: Callable[[float], None] = time.sleep):
+    """One Bot API call; its result, or NotifyError. A 429 or 5xx is tried once more, after Telegram's
+    retry_after (at most RETRY_CAP_S)."""
+    mask = _masker(token)
+    url = f"{api_base.rstrip('/')}/bot{token}/{method}"
+    if files is not None:
+        body, ctype = _multipart(fields_ or {}, files)
+    else:
+        body, ctype = json.dumps(payload or {}, ensure_ascii=False).encode("utf-8"), "application/json"
+    for attempt in (0, 1):
+        status, after, raw = _post(url, body, ctype, timeout, method, mask)
+        try:
+            answer = json.loads(raw)
+        except ValueError:
+            answer = None
+        if not isinstance(answer, dict):
+            answer = None
+        if 200 <= status < 300 and answer and answer.get("ok"):
+            return answer.get("result")
+        if attempt == 0 and (status == 429 or status >= 500):
+            wait = ((answer or {}).get("parameters") or {}).get("retry_after") or after or RETRY_DEFAULT_S
+            try:
+                wait = min(max(float(wait), 0.0), RETRY_CAP_S)
+            except (TypeError, ValueError):
+                wait = RETRY_DEFAULT_S
+            log.info("notify: Telegram answered %s to %s: once more in %.0f s", status, method, wait)
+            sleep(wait)
+            continue
+        if answer:
+            reason = f"{method}: {answer.get('error_code', status)} {answer.get('description') or ''}".rstrip()
+        else:
+            reason = f"{method}: HTTP {status}"
+        raise NotifyError(mask(reason)[:200])
+
+
+def telegram_chats(token: str, api_base: str = API_BASE) -> list[dict]:
+    """The chats that wrote to the bot lately (getUpdates), for a setup command to save the chat id without
+    showing it: [{"id", "type" ("private", "group", ...), "title" (a group's title, None for a person)}].
+    Raises RuntimeError with a reason that never holds the token."""
+    try:
+        updates = _api(api_base, token, "getUpdates", payload={}, timeout=30.0) or []
+    except NotifyError as e:
+        raise RuntimeError(str(e)) from None
+    chats: dict = {}
+    for u in updates:
+        msgs = [u.get(k) for k in ("message", "edited_message", "channel_post", "edited_channel_post",
+                                   "my_chat_member", "chat_member", "chat_join_request")]
+        msgs.append((u.get("callback_query") or {}).get("message"))
+        for m in msgs:
+            chat = (m or {}).get("chat") if isinstance(m, dict) else None
+            if chat and "id" in chat and chat["id"] not in chats:
+                kind = chat.get("type")
+                chats[chat["id"]] = {"id": chat["id"], "type": kind,
+                                     "title": chat.get("title") if kind != "private" else None}
+    return list(chats.values())
+
+
+# --- channels ------------------------------------------------------------------------------------------------------
+
+
+class Channel:
+    """One way to reach the owner. A new kind subclasses this (deliver and deliver_digest raise on failure) and is
+    entered in CHANNELS under the type its settings give."""
+    kind = ""
+    sleep: Callable[[float], None] = staticmethod(time.sleep)
+
+    def __init__(self, name: str, cfg: dict, lang: str):
+        self.name, self.cfg, self.lang = name, cfg, _lang(lang)
+        self.min_severity = int(cfg.get("min_severity", 2))
+        self.urgent = bool(cfg.get("urgent", True))
+
+    def __repr__(self) -> str:
+        return f"<{type(self).__name__} {self.name}>"
+
+    def mask(self, text: str) -> str:
+        """text with the channel's secrets taken out."""
+        return text
+
+    def deliver(self, item: Item) -> None:
+        raise NotImplementedError
+
+    def deliver_digest(self, items: list[Item], now: float) -> None:
+        raise NotImplementedError
+
+    def deliver_test(self) -> None:
+        t = _texts(self.lang)
+        self.deliver(Item(kind="test", camera="", title=t["test"], text=t["test_text"].format(name=self.name),
+                          t_start=time.time()))
+
+
+_warned: set[str] = set()
+
+
+def _secret_file(path: str, what: str, private: bool = True) -> str:
+    p = Path(path).expanduser()
+    try:
+        mode = p.stat().st_mode
+        value = p.read_text(encoding="utf-8").strip()
+    except OSError as e:
+        log.warning("notify: cannot read the %s file %s: %s", what, p, e.strerror or e)
+        return ""
+    if private and mode & (stat.S_IRGRP | stat.S_IROTH) and str(p) not in _warned:
+        _warned.add(str(p))
+        log.warning("notify: the %s file %s is readable by others than its owner (chmod 600 it)", what, p)
+    return value
+
+
+class TelegramChannel(Channel):
+    """A Telegram bot writing to one chat: the picture with the report as its caption, then the clip."""
+    kind = "telegram"
+
+    def __init__(self, name: str, cfg: dict, lang: str):
+        super().__init__(name, cfg, lang)
+        self.api_base = str(cfg.get("api_base") or API_BASE).rstrip("/")
+        self.video = bool(cfg.get("video", True))
+        self.timeout = float(cfg.get("timeout", HTTP_TIMEOUT_S))
+        env = cfg.get("token_env", TOKEN_ENV)
+        token = os.environ.get(env, "").strip() if env else ""
+        if not token and cfg.get("token_file"):
+            token = _secret_file(cfg["token_file"], "token")
+        if not token:
+            raise Disabled(f"no bot token (set {env or TOKEN_ENV} or token_file)")
+        chat = str(cfg.get("chat_id") or "").strip()
+        if not chat and cfg.get("chat_id_file"):
+            chat = _secret_file(cfg["chat_id_file"], "chat id", private=False)
+        if not chat:
+            raise Disabled("no chat id (set chat_id or chat_id_file)")
+        self._token, self._chat = token, chat
+        self.mask = _masker(token)
+
+    def _call(self, method: str, **kw):
+        return _api(self.api_base, self._token, method, timeout=self.timeout, sleep=self.sleep, **kw)
+
+    def _text(self, text: str) -> None:
+        self._call("sendMessage", payload={"chat_id": self._chat, "text": cut(text, TEXT_MAX)})
+
+    def _file(self, method: str, field: str, path: Path, ctype: str, default: str, **extra: str) -> None:
+        self._call(method, fields_={"chat_id": self._chat, **extra},
+                   files={field: (_filename(path, default), ctype, path.read_bytes())})
+
+    def deliver(self, item: Item) -> None:
+        text = message(item, self.lang)
+        photo = _usable(item.picture, PHOTO_MAX, "picture")
+        if photo:
+            caption = cut(text, CAPTION_MAX)
+            self._file("sendPhoto", "photo", photo, "image/jpeg", "picture.jpg", caption=caption)
+            if caption != text:
+                self._text(item.text or text)
+        else:
+            self._text(text)
+        clip = _usable(item.video, VIDEO_MAX, "clip") if self.video else None
+        if clip:
+            self._file("sendVideo", "video", clip, "video/mp4", "clip.mp4", caption=cut(head(item, self.lang),
+                       CAPTION_MAX), supports_streaming="true")
+
+    def deliver_digest(self, items: list[Item], now: float) -> None:
+        _, text = digest_text(items, self.lang, now)
+        self._text(text)
+        pics, total = [], 0
+        for it in sorted(items, key=lambda i: (-i.severity, i.t_start)):
+            p = _usable(it.picture, PHOTO_MAX, "picture")
+            if p and total + p.stat().st_size <= VIDEO_MAX:
+                pics.append((it, p))
+                total += p.stat().st_size
+            if len(pics) == GROUP_MAX:
+                break
+        if len(pics) == 1:                       # a media group needs two at least
+            it, p = pics[0]
+            self._file("sendPhoto", "photo", p, "image/jpeg", "picture.jpg", caption=line(it, self.lang, now))
+        elif pics:
+            media = [{"type": "photo", "media": f"attach://p{k}", "caption": line(it, self.lang, now)}
+                     for k, (it, _) in enumerate(pics)]
+            files = {f"p{k}": (_filename(p, f"p{k}.jpg"), "image/jpeg", p.read_bytes()) for k, (_, p) in
+                     enumerate(pics)}
+            self._call("sendMediaGroup", fields_={"chat_id": self._chat, "media": json.dumps(media,
+                       ensure_ascii=False)}, files=files)
+
+
+class CommandChannel(Channel):
+    """Any program: it gets one JSON object on standard input; a non-zero exit or a timeout is an error."""
+    kind = "command"
+
+    def __init__(self, name: str, cfg: dict, lang: str):
+        super().__init__(name, cfg, lang)
+        cmd = cfg.get("command")
+        cmd = shlex.split(cmd) if isinstance(cmd, str) else [str(c) for c in cmd or []]
+        if not cmd:
+            raise Disabled("no command")
+        self.command = [os.path.expanduser(cmd[0])] + cmd[1:]
+        self.timeout = float(cfg.get("timeout", COMMAND_TIMEOUT_S))
+
+    def _run(self, payload: dict) -> None:
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        try:
+            p = subprocess.run(self.command, input=data, capture_output=True, timeout=self.timeout)
+        except subprocess.TimeoutExpired:
+            raise NotifyError(f"timed out after {self.timeout:g} s") from None
+        except OSError as e:
+            raise NotifyError(f"cannot run {Path(self.command[0]).name}: {e.strerror or e}") from None
+        if p.returncode:
+            tail = p.stderr.decode("utf-8", "replace").strip().splitlines()
+            raise NotifyError(f"exit {p.returncode}" + (f": {tail[-1][:120]}" if tail else ""))
+
+    def deliver(self, item: Item) -> None:
+        self._run(_payload(item))
+
+    def deliver_digest(self, items: list[Item], now: float) -> None:
+        title, text = digest_text(items, self.lang, now)
+        self._run({"kind": "digest", "title": title, "text": text,
+                   "time": time.strftime("%Y-%m-%d %H:%M", time.localtime(now)),
+                   "items": [_payload(it, now) for it in sorted(items, key=lambda i: i.t_start)]})
+
+
+CHANNELS: dict[str, type[Channel]] = {"telegram": TelegramChannel, "command": CommandChannel}
+
+
+# --- the notifier --------------------------------------------------------------------------------------------------
+
+
+class Notifier:
+    """The owner's [notify] table at work: which channel hears of an item now, which holds it for the digest."""
+
+    def __init__(self, cfg: dict | None, state_dir: Path, lang: str = "en", *,
+                 sleep: Callable[[float], None] = time.sleep):
+        cfg = cfg or {}
+        self.lang = _lang(lang)
+        self.quiet = parse_span(cfg.get("quiet_hours"))
+        at = cfg.get("digest_at")
+        self.digest_at = _minutes(at) if at else None
+        if at and self.digest_at is None:
+            log.warning("notify: digest_at %r is not like 07:30: the end of quiet hours instead", at)
+        if self.digest_at is None:                  # unset: when quiet hours end (no quiet hours: at any tick)
+            self.digest_at = self.quiet[1] if self.quiet else 0
+        self.state_dir = Path(state_dir).expanduser()
+        self.held_path = self.state_dir / "notify-held.jsonl"
+        self.digest_path = self.state_dir / "notify-digest.json"
+        self._lock = threading.Lock()
+        self._tick_lock = threading.Lock()
+        self.channels: list[Channel] = []
+        names: set[str] = set()
+        for k, c in enumerate(cfg.get("channels") or []):
+            if not isinstance(c, dict) or c.get("enabled", True) is False:
+                continue
+            kind = str(c.get("type") or "").lower()
+            name = str(c.get("name") or kind or f"channel{k + 1}")
+            if name in names:
+                name = f"{name}-{k + 1}"
+            cls = CHANNELS.get(kind)
+            if not cls:
+                log.warning("notify: channel %s has an unknown type %r: left out", name, kind)
+                continue
+            try:
+                ch = cls(name, c, self.lang)
+            except Disabled as e:
+                log.warning("notify: channel %s is disabled: %s", name, e)
+                continue
+            except (TypeError, ValueError) as e:
+                log.warning("notify: channel %s has a setting that cannot be read (%s): left out", name, e)
+                continue
+            ch.sleep = sleep
+            names.add(name)
+            self.channels.append(ch)
+
+    def quiet_at(self, now: float) -> bool:
+        return in_span(self.quiet, _minute(now))
+
+    def send(self, item: Item, now: float | None = None) -> dict[str, str]:
+        """Each channel's answer for this item: "sent", "held", "skipped" or "error: <reason>". Never raises."""
+        now = time.time() if now is None else now
+        out: dict[str, str] = {}
+        for ch in self.channels:
+            try:
+                if item.urgent and ch.urgent:
+                    out[ch.name] = self._deliver(ch, ch.deliver, item)
+                elif int(item.severity) < ch.min_severity:
+                    out[ch.name] = "skipped"
+                elif self.quiet_at(now):
+                    out[ch.name] = self._hold(ch, item, now)
+                else:
+                    out[ch.name] = self._deliver(ch, ch.deliver, item)
+            except Exception as e:
+                out[ch.name] = "error: " + ch.mask(f"{type(e).__name__}: {e}")[:200]
+        return out
+
+    def tick(self, now: float | None = None) -> dict[str, str]:
+        """Once a day, when digest_at has passed and quiet hours are over, each channel's held items go as one
+        digest and are cleared. The channels that had one to send, with their answer."""
+        now = time.time() if now is None else now
+        if self.quiet_at(now) or _minute(now) < self.digest_at:
+            return {}
+        if not self._tick_lock.acquire(blocking=False):
+            return {}
+        try:
+            held = self._read_held()
+            if not held:
+                return {}
+            today, state, out = _day(now), self._read_state(), {}
+            for ch in self.channels:
+                mine = [(raw, it) for raw, name, it in held if name == ch.name]
+                st = state.get(ch.name) or {}
+                if not mine or st.get("day") == today or now - float(st.get("failed_at") or 0) < DIGEST_RETRY_S:
+                    continue
+                out[ch.name] = self._deliver(ch, ch.deliver_digest, [it for _, it in mine], now)
+                if out[ch.name] == "sent":
+                    state[ch.name] = {"day": today}
+                    self._unhold([raw for raw, _ in mine])
+                    log.info("notify %s: digest of %d items sent", ch.name, len(mine))
+                else:
+                    state[ch.name] = {**st, "failed_at": now}
+            if out:
+                self._write_state(state)
+            return out
+        except Exception as e:
+            log.warning("notify: the digest failed: %s", self._mask_all(f"{type(e).__name__}: {e}")[:200])
+            return {}
+        finally:
+            self._tick_lock.release()
+
+    def test(self) -> dict[str, str]:
+        """A short test message on every channel."""
+        return {ch.name: self._deliver(ch, ch.deliver_test) for ch in self.channels}
+
+    def held(self) -> dict[str, list[Item]]:
+        """The items waiting for the digest, by channel name."""
+        out: dict[str, list[Item]] = {}
+        for _, name, it in self._read_held():
+            out.setdefault(name, []).append(it)
+        return out
+
+    def _mask_all(self, text: str) -> str:
+        for ch in self.channels:
+            text = ch.mask(text)
+        return text
+
+    def _deliver(self, ch: Channel, fn: Callable, *args) -> str:
+        try:
+            fn(*args)
+            return "sent"
+        except NotifyError as e:
+            reason = ch.mask(str(e))
+        except Exception as e:
+            reason = ch.mask(f"{type(e).__name__}: {e}")[:200]
+        log.warning("notify %s: %s", ch.name, reason)
+        return "error: " + reason
+
+    def _hold(self, ch: Channel, item: Item, now: float) -> str:
+        rec = json.dumps({"channel": ch.name, "held_at": now, "item": asdict(item)}, ensure_ascii=False)
+        try:
+            with self._lock:
+                self.state_dir.mkdir(parents=True, exist_ok=True)
+                with open(self.held_path, "a", encoding="utf-8") as f:
+                    f.write(rec + "\n")
+        except OSError as e:
+            return f"error: cannot hold it: {e.strerror or e}"
+        return "held"
+
+    def _read_held(self) -> list[tuple[str, str, Item]]:
+        with self._lock:
+            try:
+                raws = self.held_path.read_text(encoding="utf-8").splitlines()
+            except FileNotFoundError:
+                return []
+        out = []
+        for raw in raws:
+            if not raw.strip():
+                continue
+            try:
+                rec = json.loads(raw)
+                out.append((raw, str(rec["channel"]), _item(rec["item"])))
+            except (ValueError, KeyError, TypeError):
+                log.warning("notify: a line of %s cannot be read: left there", self.held_path.name)
+        return out
+
+    def _unhold(self, raws: list[str]) -> None:
+        """Take these lines out of the held file (lines added meanwhile stay)."""
+        gone = Counter(raws)
+        with self._lock:
+            try:
+                lines = self.held_path.read_text(encoding="utf-8").splitlines()
+            except FileNotFoundError:
+                return
+            keep = []
+            for ln in lines:
+                if gone[ln] > 0:
+                    gone[ln] -= 1
+                elif ln.strip():
+                    keep.append(ln)
+            tmp = self.held_path.with_suffix(".tmp")
+            tmp.write_text("".join(ln + "\n" for ln in keep), encoding="utf-8")
+            os.replace(tmp, self.held_path)
+
+    def _read_state(self) -> dict:
+        try:
+            state = json.loads(self.digest_path.read_text(encoding="utf-8"))
+            return state if isinstance(state, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _write_state(self, state: dict) -> None:
+        with self._lock:
+            self.state_dir.mkdir(parents=True, exist_ok=True)
+            tmp = self.digest_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
+            os.replace(tmp, self.digest_path)

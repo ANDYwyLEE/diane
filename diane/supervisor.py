@@ -8,14 +8,11 @@ from collections import Counter
 from pathlib import Path
 from typing import Literal
 
-import anthropic
 from pydantic import BaseModel
 
-from . import config, sara
-from .policy import DEFAULT_SEVERITY, SITE_ORDERS, owner_text
+from . import config, llm, sara
+from .policy import owner_text, severity_guide, site_orders
 from .triage import _image, pictures_dir
-
-FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 
 class Region(BaseModel):
@@ -31,23 +28,24 @@ class Region(BaseModel):
 class Verification(BaseModel):
     confirmed: bool       # the first look was right that something real and of this weight happened
     severity: int         # 0 to 3, final
-    label: str            # Korean, short
+    label: str            # short, in the site's language
     ongoing: bool         # still going on in the newest picture
     notify_now: bool      # tell the owner at once (only for what cannot wait for the morning report)
-    report: str           # Korean, two or three sentences for the owner: what, when, where, how many, what next
+    report: str           # two or three sentences for the owner: what, when, where, how many, what next
     best_picture: Literal["sheet", "zoom", "now"]
 
 
 class EpisodeSummary(BaseModel):
-    label: str          # one line, Korean, what happened as a person would say it: "오리 떼 약 40마리가 밀을 먹으러 모임"
+    label: str          # one line, what happened as a person would say it: "about 40 ducks came to eat wheat"
     count: int          # how many of the main thing at most (0 when it is not countable)
     severity: int       # 0 to 3 for the episode as a whole, by the guide
-    report: str         # two or three sentences, Korean: what, how many, from when to when, anything unusual
+    report: str         # two or three sentences: what, how many, from when to when, anything unusual
     notify_now: bool    # the owner must hear of it now (it is going on, or it was urgent); else the morning report
+    best_look: int      # the number of the look that shows the episode best (1 = the first listed; 0: none)
 
 
 class CameraReview(BaseModel):
-    summary: str                          # Korean, for the morning report: what the camera saw, what was false
+    summary: str                          # for the morning report: what the camera saw, what was false
     ignore: list[Region]                  # Diane's free filter: the full new list
     watch: list[Region]                   # empty: everywhere
     min_seconds: float
@@ -59,12 +57,12 @@ class CameraReview(BaseModel):
     vocab: list[str]                      # words the open model looks for at this camera (English); empty: default
     vision_gate: Literal["on", "off"]     # leave out motion where no local model finds a thing in the region
     vision_min_conf: float
-    instructions: str                     # for the small model about this camera (English or Korean, short)
+    instructions: str                     # for the small model about this camera (short)
     severity: str                         # this camera's severity guide; empty keeps the default
     change_sara: bool                     # change Sara's own motion regions for this camera
     sara_motion_ignore: list[Region]      # when change_sara: the full new list
     sara_motion_area: list[Region]        # when change_sara: the full new list (empty: the whole picture)
-    reason: str                           # why these changes (English or Korean, short)
+    reason: str                           # why these changes (short)
 
 
 VERIFY_SYSTEM = """\
@@ -72,7 +70,7 @@ You are Diane's second look. A fast small model looked at one motion event from 
 raised it. You get its verdict, its pictures and a longer look around the event (a sheet from before the event to
 now, and a still of now). Decide whether it was right, how much it matters (severity 0-3, the guide below), whether
 it is still going on, and whether the owner must be told at once (notify_now) or it waits for the morning report.
-Be literal: only what the pictures show. Write label and report in Korean.
+Be literal: only what the pictures show. Write label and report in the language the site's notes name.
 
 Things on or just in front of the lens fool both models at night: the infrared lamp makes an insect, a spider, its
 thread or a raindrop glow white and huge, blurred, often cut by the picture's edge, not standing on the ground; thin
@@ -84,10 +82,12 @@ place, or shows in more than one picture; severity 3 and notify_now need that.
 EPISODE_SYSTEM = """\
 You are Diane's narrator. Sara, the camera software, raises motion again and again while one thing goes on; Diane
 has grouped such events into an episode and a fast small model looked at some of them. You get its looks and a
-sheet of stills across the whole episode. Say what happened in one line, the way a person would tell it ("오리 떼 약
-40마리가 30분 동안 밀을 먹으러 모임", "손님 1명이 프런트에서 5분 기다림", "고양이 한 마리가 연못가를 지나감"),
+sheet of stills across the whole episode. Say what happened in one line, the way a person would tell it ("about 40
+ducks came to eat wheat for 30 minutes", "a guest waited at the desk for 5 minutes", "a cat walked along the pond"),
 with a fair count, and judge the episode as a whole by the severity guide. Be literal: what the pictures and looks
-support. If the looks disagree, the pictures decide. Write label and report in Korean.
+support. If the looks disagree, the pictures decide; where the big model looked again, its second look stands.
+Name in best_look the look whose moment shows the episode best (the most of the main thing, clearly seen): its
+picture and clip are what the owner will see. Write label and report in the language the site's notes name.
 """
 
 REVIEW_SYSTEM = """\
@@ -102,10 +102,9 @@ What you can set:
    cannot hear, it judges a still), `max_per_10min`, and the episode settings: Diane groups what goes on for a
    while (a flock feeding, rain, wind, a guest waiting) into one episode; `episode_gap_s` is the quiet that ends one,
    `episode_sample_s` how often the small model looks again inside a real one (the events between are counted).
-2. The local object models (free, on this computer), run on every event before the small model: noa's site model
-   (YOLOv9c: COCO classes plus tractor, fox, badger, roe deer, wild boar, donkey, rabbit, raccoon, animal) on the
-   full picture, and two trackers on a clip of the event: YOLO26x (COCO) and YOLOE-26x, which looks for the words
-   in `vocab` (set this camera's subjects, in English: e.g. "mallard", "goose", "heron", "nutria", "wheat bin"). With
+2. The local object models (free, on this computer), run on every event before the small model: {site_model} on
+   the full picture, and two trackers on a clip of the event: YOLO26x (COCO) and YOLOE-26x, which looks for the
+   words in `vocab` (set this camera's subjects, in English: e.g. "mallard", "goose", "heron", "wheat bin"). With
    `vision_gate` on, motion where none of them finds a thing in the event's region at `vision_min_conf` (a site
    detection, or a track that moves) is left out without the small model. Turn it on only where the verdicts show
    the local models find this camera's real things (they are weak on small animals in night pictures).
@@ -121,33 +120,26 @@ around the changed cells (a cell is 1/16 of the width and 1/9 of the height) wid
 place where the things this site wants watched appear (a road or path people and animals take, the duck fence, a
 door). An ignore list that would hide real events is worse than false ones. When the numbers are too few to judge,
 change nothing (give the current values back) and say so in reason.
-Write summary in Korean.
+Write summary in the language the site's notes name.
 """
 
 
 class Supervisor:
-    def __init__(self, client: anthropic.Anthropic, settings, ledger, policy):
-        self.client = client
+    def __init__(self, model: llm.Model, settings, ledger, policy):
+        self.model = model
         self.s = settings
         self.ledger = ledger
         self.policy = policy
 
     def _ask(self, purpose: str, system: str, content: list, fmt):
-        resp = self.client.beta.messages.parse(
-            model=self.s.supervisor_model,
-            max_tokens=16000,
-            betas=[FALLBACK_BETA],
-            fallbacks="default",
-            system=[{"type": "text", "text": system + "\n" + SITE_ORDERS}],
-            messages=[{"role": "user", "content": content}],
-            output_config={"effort": self.s.supervisor_effort},
-            output_format=fmt,
-        )
-        cost = config.cost_usd(self.s.supervisor_model, resp.usage)
-        self.ledger.add_spend(self.s.supervisor_model, purpose, resp.usage, cost)
-        if resp.stop_reason == "refusal" or resp.parsed_output is None:
-            raise RuntimeError(f"no answer (stop_reason {resp.stop_reason})")
-        return resp.parsed_output, cost
+        """The big model (any provider: diane/llm.py); what it cost goes to the ledger, also when it fails."""
+        try:
+            r = self.model.ask(system + "\n" + site_orders(), content, fmt)
+        except llm.AskError as e:
+            self.ledger.add_spend(e.model or self.model.name, purpose, e.usage, e.cost)
+            raise
+        self.ledger.add_spend(r.model, purpose, r.usage, r.cost)
+        return r.parsed, r.cost
 
     # -- second look at one raised event
     def verify(self, verdict_row, cam_info: dict) -> int:
@@ -164,7 +156,7 @@ class Supervisor:
             f"{time.strftime('%H:%M:%S', time.localtime(v['t_to']))}; now {time.strftime('%H:%M:%S', time.localtime(now))}",
             f"First look: real={bool(v['real'])}, what={v['what']}, label={v['label']}, count={v['count']}, "
             f"severity={v['severity']}, confidence={v['confidence']}, reason={v['reason']}",
-            "", "Severity guide:", pc.get("severity") or DEFAULT_SEVERITY,
+            "", "Severity guide:", severity_guide(pc),
             *([owner_text(cam)] if owner_text(cam) else []),
             *(["What to know about this camera:", pc["instructions"]] if pc.get("instructions") else []),
         ])})
@@ -199,7 +191,7 @@ class Supervisor:
     def tell(self, ep: dict, cam_info: dict) -> tuple[EpisodeSummary, float, str | None]:
         cam = ep["camera"]
         pc = self.policy.camera(cam)
-        looks = self.ledger.q("SELECT v.t_from, v.label, v.what, v.count, v.severity, v.confidence, v.reason, v.zoom, "
+        looks = self.ledger.q("SELECT v.id, v.t_from, v.label, v.what, v.count, v.severity, v.confidence, v.reason, v.zoom, "
                               "v.sheet, i.confirmed AS i_confirmed, i.severity AS i_severity, i.label AS i_label "
                               "FROM verdicts v LEFT JOIN incidents i ON i.verdict_id = v.id WHERE v.episode_id=? "
                               "ORDER BY v.t_from", (ep["id"],))
@@ -210,13 +202,14 @@ class Supervisor:
             f"({(ep['t_last'] - ep['t_start']) / 60:.1f} min); {ep['events']} motion events, {ep['looks']} of them "
             f"looked at by the small model (the others were counted while the episode went on); things the local "
             f"models saw moving: {', '.join(sorted(ep['seen'])) or 'none'}.",
-            "", "Severity guide:", pc.get("severity") or DEFAULT_SEVERITY,
+            "", "Severity guide:", severity_guide(pc),
             *([owner_text(cam)] if owner_text(cam) else []),
             *(["What to know about this camera:", pc["instructions"]] if pc.get("instructions") else []),
-            "", "The small model's looks (time, label, what, count, severity, confidence, reason):",
+            "", "The small model's looks (number, time, label, what, count, severity, confidence, reason):",
         ]
-        for v in looks[-30:]:
-            lines.append(f"- {time.strftime('%H:%M:%S', time.localtime(v['t_from']))} {v['label']} {v['what']} "
+        shown = looks[-30:]
+        for n, v in enumerate(shown, 1):
+            lines.append(f"{n}. {time.strftime('%H:%M:%S', time.localtime(v['t_from']))} {v['label']} {v['what']} "
                          f"n{v['count']} s{v['severity']} c{v['confidence']:.2f} {v['reason']}"
                          + (f" [your second look: {'confirmed' if v['i_confirmed'] else 'rejected'}, "
                             f"s{v['i_severity']}, {v['i_label']}]" if v["i_severity"] is not None else ""))
@@ -235,6 +228,7 @@ class Supervisor:
         content.append({"type": "text", "text": "Tell this episode in one line, as a person would say what happened."})
         out, cost = self._ask("episode", EPISODE_SYSTEM, content, EpisodeSummary)
         out.severity = max(0, min(3, int(out.severity)))
+        out.best_look = shown[out.best_look - 1]["id"] if 1 <= out.best_look <= len(shown) else 0   # a verdict id
         return out, cost, str(sheet) if sheet else None
 
     # -- regular review of one camera
@@ -284,7 +278,9 @@ class Supervisor:
             content += [{"type": "text", "text": "The whole picture now:"}, _image(stillnow)]
         except sara.SaraError:
             pass
-        out, cost = self._ask("review", REVIEW_SYSTEM, content, CameraReview)
+        site_model = (f"the site's own model ({self.s.site_model_about or 'trained for this site'})" if self.s.site_model
+                      else "the general model (YOLO26x, COCO)")
+        out, cost = self._ask("review", REVIEW_SYSTEM.replace("{site_model}", site_model), content, CameraReview)
         self.ledger.insert("reviews", camera=cam, created=time.time(), since=since, events=len(evs),
                            summary=out.summary, output=out.model_dump_json(), cost=cost)
         return out.model_dump()

@@ -1,4 +1,5 @@
-anthropic>=2.22
 pydantic>=2
 pillow
-# the detector runs under noa's own Python (~/noa/python3.14: ultralytics, torch with CUDA)
+# Claude, the default provider (an OpenAI-compatible server needs nothing more)
+anthropic>=2.22
+# the local object models run apart, in venv-detect (requirements-detect.txt)

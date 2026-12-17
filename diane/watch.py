@@ -11,11 +11,9 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-import anthropic
-
-from . import config, report, sara, saracfg
+from . import config, llm, media, notify, report, sara, saracfg
 from .episodes import Episodes, plain_label
-from .detector import DEFAULT_VOCAB, Vision, anything_found, split_by_region, summary, track_summary, track_zoom
+from .detector import Vision, anything_found, default_vocab, split_by_region, summary, track_summary, track_zoom
 from .ledger import Ledger
 from .policy import Policy, parse_region
 from .supervisor import Supervisor
@@ -26,15 +24,18 @@ log = logging.getLogger("diane")
 
 class Diane:
     def __init__(self, dry: bool = False):
-        self.s = config.Settings.load()
+        self.s = config.current()
         self.ledger = Ledger()
         self.policy = Policy.load()
         self.dry = dry                     # dry: no model calls (pictures, detector and ledger only)
-        self.client = None if dry else anthropic.Anthropic()
+        self.triage = None if dry else llm.Model(self.s.triage)          # any provider: diane/llm.py
         self.vision = Vision()
         self.episodes = Episodes(self.ledger)
         self.storm_reviewed: set[int] = set()
-        self.sup = Supervisor(self.client, self.s, self.ledger, self.policy) if self.client else None
+        self.sup = None if dry else Supervisor(llm.Model(self.s.supervisor), self.s, self.ledger, self.policy)
+        self.notifier = notify.Notifier({"quiet_hours": self.s.quiet_hours, **self.s.notify}, config.DATA, self.s.lang)
+        self.pruned_day = ""
+        self.alerted: set[int] = set()     # episodes whose urgent alert went out with a second look
         self.pending: dict[str, list[dict]] = defaultdict(list)   # camera -> events waiting to be looked at
         self.pending_lock = threading.Lock()
         self.ready: queue.Queue[str] = queue.Queue()               # cameras with something waiting
@@ -46,7 +47,7 @@ class Diane:
 
     # -- helpers
     def watched(self, cam: str | None) -> bool:
-        if not cam or cam in config.NEVER:
+        if not cam or cam in config.never():
             return False
         return not self.s.cameras or cam in self.s.cameras
 
@@ -64,8 +65,8 @@ class Diane:
 
     def opus_over_budget(self) -> bool:
         """The big model stops at its share of the day's budget, so the first look goes on all day."""
-        return self.over_budget() or \
-            self.ledger.spent_today_by(self.s.supervisor_model) >= self.s.budget_usd_per_day * self.s.opus_share
+        return self.over_budget() or self.ledger.spent_today_for(("verify", "episode", "review")) >= \
+            self.s.budget_usd_per_day * self.s.supervisor_share
 
     def wants_verify(self, v, vis: dict, region: str | None) -> str | None:
         """Why the big model should look again, or None. Severity 3 always; severity 2 (or a raised hand) when the
@@ -157,6 +158,7 @@ class Diane:
         vis["notes"] += more
         if sheet is None and zoom is None:
             self.ledger.update("events", lead, status="expired", reason="; ".join(vis["notes"])[:300])
+            media.drop_clip(vis.get("clip"))
             return
         if self.dry or self.over_budget():
             status = "dry" if self.dry else "over_budget"
@@ -165,17 +167,21 @@ class Diane:
             return
         content = describe(cam, self.info(cam), g, pc, sheet, zoom)
         content.insert(1, {"type": "text", "text": vis["text"]})
-        v, usage, ms = judge(self.client, self.s.triage_model, self.s.triage_effort, content)
-        cost = config.cost_usd(self.s.triage_model, usage)
-        self.ledger.add_spend(self.s.triage_model, "triage", usage, cost)
+        try:
+            v, r = judge(self.triage, content)
+        except llm.AskError as e:
+            self.ledger.add_spend(e.model or self.triage.name, "triage", e.usage, e.cost)
+            raise
+        usage, ms, cost = r.usage, r.ms, r.cost
+        self.ledger.add_spend(r.model, "triage", usage, cost)
         vid = self.ledger.insert(
-            "verdicts", event_id=lead, camera=cam, model=self.s.triage_model, t_from=g["t_from"], t_to=g["t_to"],
+            "verdicts", event_id=lead, camera=cam, model=r.model, t_from=g["t_from"], t_to=g["t_to"],
             region=g["region"], real=int(v.real), what=v.what, label=v.label, count=v.count, severity=v.severity,
             confidence=v.confidence, reason=v.reason, escalate=int(v.escalate), sheet=str(sheet or ""),
             zoom=str(zoom or ""), input_tokens=usage.input_tokens, output_tokens=usage.output_tokens, cost=cost,
             ms=ms, created=time.time())
         self.ledger.update("events", lead, status="triaged")
-        self._record(vid, lead, vis, "")
+        self._record(vid, lead, vis, "", keep_clip=v.real)
         log.info("%s %s: %s s%d c%.2f %s (%d ms, $%.4f)", cam, time.strftime("%H:%M:%S", time.localtime(g["t_from"])),
                  v.label, v.severity, v.confidence, "real" if v.real else "false", ms, cost)
         ep, new_ep = self.episodes.add_look(cam, g, v, vis, vid, pc)
@@ -197,16 +203,18 @@ class Diane:
             self.ledger.update("verdicts", vid, unverified=why or "no local evidence, unsure")
 
     def see(self, cam: str, g: dict, pc: dict, d: Path, stem: str) -> dict:
-        """The middle tier: the site model on the full picture of the moment, both trackers on a clip of the
-        event. Free (raptor's GPU); what it found goes to the small model as evidence, and to the vision gate."""
+        """The middle tier: the site model (or the general one) on the full picture of the moment, both trackers on
+        a clip of the event, and the clip's best picture of its main thing. Free (a local GPU); what it found goes
+        to the small model as evidence and to the vision gate; the clip and the best picture are kept to show."""
         vis = {"full": None, "site_in": [], "site_out": [], "general": None, "open": None, "tracks_all": [],
-               "notes": [], "text": ""}
+               "notes": [], "text": "", "clip": None, "best": None}
         at = g["region_at"] or (g["t_from"] + g["t_to"]) / 2
         full = d / f"{stem}-full.jpg"
         try:
             sara.look_still(cam, at, full, width=1920)
             vis["full"] = full
-            vis["site_in"], vis["site_out"] = split_by_region(self.vision.detect(full, "site"), g["region"])
+            if self.vision.enabled:
+                vis["site_in"], vis["site_out"] = split_by_region(self.vision.detect(full, "site"), g["region"])
         except sara.SaraError as e:
             vis["notes"].append(f"full still: {e.code}")
         except Exception as e:
@@ -214,18 +222,26 @@ class Diane:
         clip = d / f"{stem}-clip.mp4"
         try:
             sara.clip(cam, g["t_from"] - 2, g["t_to"] + 2, clip, fps=10, width=1280)
-            vocab = pc.get("vocab") or DEFAULT_VOCAB
-            vis["general"] = self.vision.track(clip, "general")
-            vis["open"] = self.vision.track(clip, "open", vocab)
-            vis["tracks_all"] = vis["general"]["tracks"] + vis["open"]["tracks"]
+            vis["clip"] = clip
+            if self.vision.enabled:
+                vocab = pc.get("vocab") or default_vocab()
+                vis["general"] = self.vision.track(clip, "general", best_image=d / f"{stem}-best-g.jpg")
+                vis["open"] = self.vision.track(clip, "open", vocab, best_image=d / f"{stem}-best-o.jpg")
+                vis["tracks_all"] = vis["general"]["tracks"] + vis["open"]["tracks"]
+                vis["best"] = self._best(vis)
         except sara.SaraError as e:
             vis["notes"].append(f"clip: {e.code}")
         except Exception as e:
             vis["notes"].append(f"trackers: {e}")
+        if not self.vision.enabled:
+            vis["text"] = "Local object models: not on this computer."
+            return vis
         lines = ["Local object models (free, on this computer; good by day, weaker on small things in night pictures):"]
         if vis["full"] is not None:
-            lines.append(f"- site model (YOLOv9c trained on COCO and this site's animals), full picture at the moment the "
-                         f"motion was found: inside the region: {summary(vis['site_in'])}; elsewhere: {summary(vis['site_out'])}")
+            name = (f"site model ({self.s.site_model_about or 'trained for this site'})" if self.s.site_model
+                    else "YOLO26x (COCO)")
+            lines.append(f"- {name}, full picture at the moment the motion was found: inside the region: "
+                         f"{summary(vis['site_in'])}; elsewhere: {summary(vis['site_out'])}")
         for key, name in (("general", "YOLO26x (COCO)"), ("open", "YOLOE-26x looking for this camera's words")):
             if vis[key] is not None:
                 lines.append(f"- {name}, tracking a clip from 2 s before to 2 s after the event: "
@@ -234,6 +250,19 @@ class Diane:
             lines.append(f"- missing: {'; '.join(vis['notes'])}")
         vis["text"] = "\n".join(lines)
         return vis
+
+    @staticmethod
+    def _best(vis: dict) -> dict | None:
+        """Of the two trackers' best pictures, the one of a thing that moved (a flock, else the surer), the other
+        deleted."""
+        cands = [b for b in ((vis["general"] or {}).get("best"), (vis["open"] or {}).get("best")) if b]
+        if not cands:
+            return None
+        best = max(cands, key=lambda b: (b.get("crowd") or 0, b.get("conf") or 0))
+        for b in cands:
+            if b is not best:
+                Path(b["path"]).unlink(missing_ok=True)
+        return best
 
     def pictures(self, cam: str, g: dict, stem: str, full: Path | None,
                  around: tuple | None = None) -> tuple[Path | None, Path | None, list[str]]:
@@ -261,10 +290,16 @@ class Diane:
                 zoom = None
         return sheet, zoom, notes
 
-    def _record(self, vid: int | None, event_id: int, vis: dict, note: str) -> None:
+    def _record(self, vid: int | None, event_id: int, vis: dict, note: str, keep_clip: bool = False) -> None:
+        """What the local models found, the best picture and (for a real look) the clip; a clip nobody will show
+        is deleted (media.drop_clip)."""
+        if not keep_clip:
+            media.drop_clip(vis.get("clip"))
         self.ledger.insert("detections", verdict_id=vid, event_id=event_id, full=str(vis["full"] or ""),
                            inside=json.dumps(vis["site_in"]), outside=json.dumps(vis["site_out"]),
                            tracks=json.dumps({"general": vis["general"], "open": vis["open"]}),
+                           best=json.dumps(vis["best"]) if vis.get("best") else None,
+                           clip=str(vis["clip"]) if keep_clip and vis.get("clip") else None,
                            note=note or None, created=time.time())
 
     # -- the second look
@@ -285,12 +320,28 @@ class Diane:
                          bool(inc["confirmed"]), bool(inc["notify_now"]))
                 report.incident(self.ledger, inc)
                 self.mend_episode(row["episode_id"])
+                if inc["confirmed"] and inc["notify_now"]:
+                    self.alert(row, inc)
                 if inc["confirmed"] and inc["severity"] >= 1:
                     sara.note(row["camera"], "diane", "diane-second-look", row["t_from"], row["t_to"], inc["label"],
                               {"severity": inc["severity"], "incident": iid, "notify_now": bool(inc["notify_now"])},
                               region=row["region"] or None)
             except Exception as e:
                 log.exception("verify %s: %s", vid, e)
+
+    def alert(self, row, inc) -> None:
+        """The big model says the owner must hear of it now: the look's best picture and its clip, on every channel
+        at any hour. Its episode is then told without a second alarm."""
+        det = self.ledger.q("SELECT best, clip FROM detections WHERE verdict_id=?", (row["id"],))
+        best = json.loads(det[0]["best"]).get("path") if det and det[0]["best"] else None
+        picture = best if best and Path(best).exists() else json.loads(inc["pictures"] or "{}").get("best")
+        clip = det[0]["clip"] if det and det[0]["clip"] and Path(det[0]["clip"]).exists() else None
+        out = self.notifier.send(notify.Item(kind="incident", camera=row["camera"], title=inc["label"],
+                                             text=inc["report"], severity=inc["severity"], t_start=row["t_from"],
+                                             t_end=row["t_to"], picture=picture, video=clip, urgent=True))
+        if row["episode_id"]:
+            self.alerted.add(int(row["episode_id"]))
+        log.info("alert %s %s: %s", row["camera"], inc["label"], out or "no channel")
 
     def mend_episode(self, eid) -> None:
         """The second look stands over the first look it checked: in the open episode, or in one already told
@@ -371,7 +422,7 @@ class Diane:
         applied = 0
         if self.s.sara_changes != "direct":
             error = "proposed only: the owner has not allowed direct changes"
-        elif cam in config.NEVER:
+        elif cam in config.never():
             error = "never changed by Diane"
         elif last and time.time() - last < self.s.sara_change_min_hours * 3600:
             error = f"the last Sara change of this camera was less than {self.s.sara_change_min_hours} h ago"
@@ -401,16 +452,25 @@ class Diane:
                 except Exception as e:
                     log.exception("episode %s: %s", ep["id"], e)
             self.storms()
+            try:
+                self.notifier.tick()                         # the morning digest of what was held overnight
+                today = time.strftime("%Y-%m-%d")
+                if today != self.pruned_day:
+                    self.pruned_day = today
+                    media.prune()
+            except Exception as e:
+                log.exception("closer: %s", e)
 
     def tell(self, ep: dict) -> None:
         cam = ep["camera"]
         sev = self.ledger.episode_severity(ep["id"])        # the second looks stand over the first looks they checked
-        label, rep, sev, notify, sheet, cost, by = (plain_label(ep), "", ep["severity"] if sev is None else sev,
-                                                    False, None, 0.0, "plain")
+        label, rep, sev, urgent, sheet, cost, by, hint = (plain_label(ep), "", ep["severity"] if sev is None else sev,
+                                                          False, None, 0.0, "plain", None)
         lasted = ep["t_last"] - ep["t_start"]
         if ep["family"] == "real" and (ep["looks"] >= 2 or lasted >= 60) and self.sup and not self.opus_over_budget():
             out, cost, sheet = self.sup.tell(ep, self.info(cam))
-            label, rep, sev, notify, by = out.label, out.report, out.severity, out.notify_now, self.s.supervisor_model
+            label, rep, sev, urgent, by = out.label, out.report, out.severity, out.notify_now, self.sup.model.name
+            hint = out.best_look or None
         elif ep["family"] == "real":
             v = self.ledger.q("SELECT label, reason FROM verdicts WHERE id=?", (ep["first_verdict"],))
             if v and ep["looks"] == 1:
@@ -418,20 +478,37 @@ class Diane:
                 inc = self.ledger.second_look(ep["first_verdict"])
                 if inc is not None:
                     label, rep = inc["label"], inc["report"]
-        self.episodes.close(ep, label, rep, sev, notify, sheet, cost, by)
+        self.episodes.close(ep, label, rep, sev, urgent, sheet, cost, by)
         log.info("episode %s %s %s~%s: %s (s%d, %d events, %d looks%s)", ep["id"], cam,
                  time.strftime("%H:%M", time.localtime(ep["t_start"])), time.strftime("%H:%M", time.localtime(ep["t_last"])),
                  label, sev, ep["events"], ep["looks"], f", ${cost:.3f}" if cost else "")
         if ep["family"] != "real":
             return
-        report.episode(ep, label, rep, sev, notify, sheet)
+        kept = {}
+        try:
+            kept = media.keep(self.ledger, ep, hint, sheet)
+            self.ledger.update("episodes", ep["id"], media=json.dumps(kept))
+        except Exception as e:
+            log.exception("media ep%s: %s", ep["id"], e)
+        report.episode(ep, label, rep, sev, urgent, kept)
+        try:
+            report.gallery(self.ledger, time.strftime("%Y-%m-%d", time.localtime(ep["t_start"])))
+        except Exception as e:
+            log.exception("gallery: %s", e)
         if sev >= 1:
             try:
                 sara.note(cam, "diane", "diane-episode", ep["t_start"], ep["t_last"], label,
                           {"episode": ep["id"], "severity": sev, "events": ep["events"], "looks": ep["looks"],
-                           "count": ep["max_count"], "report": rep})
+                           "count": ep["max_count"], "report": rep, **{k: v for k, v in kept.items() if k != "look"}})
             except sara.SaraError as e:
                 log.warning("episode note %s: %s", cam, e)
+        video = kept.get("timelapse") if lasted >= self.s.timelapse_from_s and kept.get("timelapse") else kept.get("clip")
+        out = self.notifier.send(notify.Item(kind="episode", camera=cam, title=label, text=rep, severity=sev,
+                                             t_start=ep["t_start"], t_end=ep["t_last"], picture=kept.get("picture"),
+                                             video=video, urgent=urgent and ep["id"] not in self.alerted))
+        self.alerted.discard(ep["id"])
+        if any(v != "skipped" for v in out.values()):
+            log.info("episode %s sent: %s", ep["id"], out)
 
     def storms(self) -> None:
         """A camera that keeps raising false motion (wind, rain, a light) gets the supervisor's look now, not at its
@@ -460,8 +537,11 @@ class Diane:
                     threading.Thread(target=self.closer, name="episodes", daemon=True)]
         for t in threads:
             t.start()
-        log.info("Diane runs: %s, budget $%.2f a day, spent today $%.4f", "dry (no models)" if self.dry else
-                 f"{self.s.triage_model} + {self.s.supervisor_model}", self.s.budget_usd_per_day, self.ledger.spent_today())
+        log.info("Diane runs: %s, budget $%.2f a day, spent today $%.4f; vision %s; channels %s",
+                 "dry (no models)" if self.dry else
+                 f"{self.triage.provider}:{self.triage.name} + {self.sup.model.provider}:{self.sup.model.name}",
+                 self.s.budget_usd_per_day, self.ledger.spent_today(), "on" if self.vision.enabled else "off",
+                 [c.name for c in self.notifier.channels] or "none (data/alerts.jsonl only)")
         try:
             while not self.stop.wait(1):
                 pass

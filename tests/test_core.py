@@ -91,11 +91,14 @@ def test_write_motion_keeps_the_rest(tmp_path):
 
 
 def test_write_motion_refuses(tmp_path):
-    from diane import saracfg
+    from diane import config, saracfg
+    (config.DATA).mkdir(parents=True, exist_ok=True)
+    (config.DATA / "diane.toml").write_text('[site]\nnever_touch = ["stream"]\n')
+    config.reload()
     ini = tmp_path / "cameras.ini"
-    ini.write_text(INI + "\n[cavanon]\nurl = rtsp://x\n")
+    ini.write_text(INI + "\n[stream]\nurl = rtsp://x\n")
     with pytest.raises(PermissionError):
-        saracfg.write_motion("cavanon", [], [], str(ini))
+        saracfg.write_motion("stream", [], [], str(ini))
     with pytest.raises(ValueError):
         saracfg.write_motion("lounge", ["0,0,0.9,0.9"], [], str(ini))      # more than 60 % ignored
     with pytest.raises(ValueError):
@@ -104,7 +107,7 @@ def test_write_motion_refuses(tmp_path):
         saracfg.write_motion("lounge", [], ["0,0,0.2,0.2"], str(ini))      # watched area under 10 %
     with pytest.raises(KeyError):
         saracfg.write_motion("nosuch", [], [], str(ini))
-    assert ini.read_text() == INI + "\n[cavanon]\nurl = rtsp://x\n"
+    assert ini.read_text() == INI + "\n[stream]\nurl = rtsp://x\n"
 
 
 def test_merge():
@@ -121,16 +124,15 @@ def test_merge():
 
 
 def test_ledger_and_cost():
-    from types import SimpleNamespace
-    from diane import config
+    from diane import llm
     from diane.ledger import Ledger
     led = Ledger(":memory:")
     eid = led.add_event("cam", {"kind": "motion", "state": "end", "from": {"t": 1.0}, "to": {"t": 3.0},
                                 "seconds": 2, "region": "0,0,1,1", "region_at": {"t": 2.0}}, "queued")
     row = led.q("SELECT * FROM events WHERE id=?", (eid,))[0]
     assert (row["t_from"], row["t_to"], row["region_at"]) == (1.0, 3.0, 2.0)
-    u = SimpleNamespace(input_tokens=3000, output_tokens=300, cache_read_input_tokens=0, cache_creation_input_tokens=0)
-    c = config.cost_usd("claude-haiku-5-5", u)
+    u = llm.Usage(input_tokens=3000, output_tokens=300)
+    c = llm.cost("claude-haiku-5-5", u)
     assert c == pytest.approx(0.00045)
     led.add_spend("claude-haiku-5-5", "triage", u, c)
     assert led.spent_today() == pytest.approx(0.00045)
@@ -138,9 +140,9 @@ def test_ledger_and_cost():
 
 def test_schemas_are_strict_enough():
     """Structured outputs take a JSON schema made from these models: they must build."""
-    from diane.supervisor import CameraReview, Verification
+    from diane.supervisor import CameraReview, EpisodeSummary, Verification
     from diane.triage import Verdict
-    for m in (Verdict, Verification, CameraReview):
+    for m in (Verdict, Verification, CameraReview, EpisodeSummary):
         s = m.model_json_schema()
         assert s["type"] == "object" and set(s["required"]) == set(s["properties"])
 
@@ -219,7 +221,11 @@ def test_episodes_ducks(tmp_path):
     assert eps.due(now=t0 + 100) == []
     over = eps.due(now=t0 + 72 + 301)
     assert [e["id"] for e in over] == [ep["id"]]
-    assert "오리 떼" in plain_label(ep) and "이벤트 4건" in plain_label(ep)
+    assert plain_label(ep) == "오리 떼 (1 min, 4 events)"                      # Diane's words: the site's language
+    from diane import config
+    (config.DATA / "diane.toml").write_text('[site]\nlanguage = "ko"\n')
+    config.reload()
+    assert plain_label(ep) == "오리 떼 (1분, 이벤트 4건)"
     eps.close(ep, "오리 떼 30마리", "", 1, False, None, 0.0, "plain")
     assert led.q("SELECT status, label FROM episodes")[0]["status"] == "closed"
     assert Episodes(led).open == {}                                         # nothing open after a restart
@@ -253,3 +259,83 @@ def test_second_look_stands_over_the_first(tmp_path):
     assert led.second_look(vid2)["label"] == "기각"
     eps.due(now=t0 + 62 + 301)
     assert eps.second_look(ep["id"]) is None                                # over: the caller mends the row
+
+
+def test_settings_file():
+    """Generic defaults; the owner's file sets the site; a table of another provider replaces the default model."""
+    from diane import config
+    s = config.Settings.load()
+    assert s.language == "en" and s.never_touch == [] and s.sara_changes == "propose"
+    assert s.triage["model"] == "claude-haiku-5-5" and s.supervisor["fallbacks"] is True
+    config.DATA.mkdir(parents=True, exist_ok=True)
+    (config.DATA / "diane.toml").write_text('''
+[site]
+about = "A farm."
+language = "ko"
+never_touch = ["stream"]
+[models.triage]
+effort = "medium"
+[models.supervisor]
+provider = "openai"
+model = "qwen2.5vl:32b"
+base_url = "http://localhost:11434/v1"
+[budget]
+usd_per_day = 2.5
+[vision]
+device = "1"
+site_model = "~/m.pt"
+[notify]
+quiet_hours = "22:00-06:00"
+[[notify.channels]]
+type = "command"
+command = ["true"]
+[nosuch]
+x = 1
+''')
+    s = config.reload()
+    assert s.site_about == "A farm." and s.language_name == "Korean" and s.lang == "ko" and config.never() == {"stream"}
+    assert s.triage == {"provider": "anthropic", "model": "claude-haiku-5-5", "effort": "medium"}
+    assert s.supervisor == {"provider": "openai", "model": "qwen2.5vl:32b", "base_url": "http://localhost:11434/v1"}
+    assert s.budget_usd_per_day == 2.5 and s.vision_device == "1" and not s.site_model.startswith("~")
+    assert s.notify["channels"][0]["type"] == "command"
+    from diane.policy import site_orders, severity_guide, GENERIC_SEVERITY
+    assert "A farm." in site_orders() and "Korean" in site_orders()
+    assert severity_guide({}) == GENERIC_SEVERITY and severity_guide({"severity": "x"}) == "x"
+
+
+def test_media_keep_and_gallery(tmp_path, monkeypatch):
+    """A real episode's keepsake: the best picture of the look the narrator named, its clip; the day's page."""
+    import json
+    import time
+    from diane import config, media, report
+    from diane.ledger import Ledger
+    led = Ledger(tmp_path / "l.sqlite3")
+    pics = tmp_path / "p"
+    pics.mkdir()
+    t0 = time.time() - 600
+    ids = []
+    for i, (sev, count) in enumerate([(1, 3), (1, 40), (1, 5)]):
+        best = pics / f"b{i}.jpg"
+        best.write_bytes(b"jpg%d" % i)
+        clip = pics / f"c{i}.mp4"
+        clip.write_bytes(b"mp4%d" % i)
+        vid = led.insert("verdicts", event_id=i, camera="pond", model="m", t_from=t0 + i * 60, t_to=t0 + i * 60 + 5,
+                         severity=sev, count=count, confidence=0.8, label=f"ducks {count}", episode_id=1,
+                         created=t0)
+        led.insert("detections", verdict_id=vid, event_id=i, best=json.dumps({"path": str(best)}), clip=str(clip),
+                   created=t0)
+        ids.append(vid)
+    led.insert("episodes", camera="pond", family="real", t_start=t0, t_last=t0 + 125, events=9, looks=3,
+               severity=1, status="closed", label="about 40 ducks", report="They ate.", created=t0)
+    ep = dict(led.q("SELECT * FROM episodes WHERE id=1")[0])
+    kept = media.keep(led, ep)                                   # no hint: the most counted
+    assert Path(kept["picture"]).read_bytes() == b"jpg1" and Path(kept["clip"]).read_bytes() == b"mp41"
+    assert "timelapse" not in kept                               # 2 minutes: too short for one
+    kept = media.keep(led, ep, hint=ids[2])                      # the narrator's choice
+    assert Path(kept["picture"]).read_bytes() == b"jpg2" and kept["look"] == ids[2]
+    led.update("episodes", 1, media=json.dumps(kept))
+    page = report.gallery(led, time.strftime("%Y-%m-%d", time.localtime(t0))).read_text()
+    assert "about 40 ducks" in page and "../media/" in page and "They ate." in page
+    old = config.DATA / "pictures" / "2000-01-01"
+    old.mkdir(parents=True)
+    assert media.prune() == {"pictures": ["2000-01-01"]} and not old.exists()

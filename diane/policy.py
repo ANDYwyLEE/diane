@@ -8,35 +8,34 @@ from dataclasses import dataclass
 
 from . import config
 
-# The owner's standing orders, in his words where he gave them (2026-12-16 night). The supervisor may add to
-# the cameras' policies but does not rewrite this text; the owner does.
-SITE_ORDERS = """\
-Site: a château in France run as a hotel (reception, restaurant, lounge, salon, offices), with a gate on the road,
-gardens, a back pond with ducks and geese, a large pond, poultry houses.
-What the owner wants watched:
-- Security, always: people or vehicles where they should not be, above all at night; a camera that stops working.
-- The gate at night: animals pass (cats, foxes, wild boars, badgers, dogs, hawks, crows, rabbits, squirrels,
-  pigeons). Wild boars at night are common here but of interest: note them for the morning report, do not wake
-  anyone for them.
-- The back pond: ducks and geese; mornings and evenings 50 to 80 mallards come from the large pond to eat wheat;
-  they behave differently when the wheat bin is empty. A predator near the duck fence matters (last winter a fallen
-  tree broke the fence and dozens of ducks, most of the females, went missing).
-- The large pond: wild ducks, nutria, cormorants, herons.
-- Indoors: guests and staff in public rooms by day are routine; a person indoors where no one should be at night is
-  not. The cats live here.
-Reports: at night (23:00-07:00) only what is urgent is told at once; everything of interest waits for the morning
-report, with one or two good pictures.
+# What every site gets until its owner describes it in the settings file ([site] about, severity).
+GENERIC_ABOUT = """\
+The owner has not described this site yet. Watch for people and vehicles where they should not be, above all at
+night; animals; smoke or fire; someone tampering with a camera; a camera that stops working.
 """
 
-DEFAULT_SEVERITY = """\
-0 = nothing real moved: light or IR switching, shadows, headlight glare, rain or snow, insects or spiders near the
-    lens, leaves and branches, screens and lamps, compression noise.
-1 = real but routine: the cats, birds, staff or guests going about by day, a car passing on the road.
-2 = of interest for the morning report: wild animals (boar, fox, badger, deer, nutria, heron, cormorant, hawk), many
-    ducks arriving, unusual activity, a person or vehicle at an unusual hour where people are rare.
-3 = urgent, tell now: an intruder or a person where no one should be at night, a predator at the duck fence, smoke
-    or fire, someone tampering with a camera.
+GENERIC_SEVERITY = """\
+0 = nothing real moved: light or infrared switching, shadows, headlight glare, rain or snow, insects or spiders near
+    the lens, leaves and branches, screens and lamps, compression noise.
+1 = real but routine: people, vehicles and animals that belong to the place and the hour.
+2 = of interest for the report: wild animals, unusual activity, a person or vehicle at an hour or in a place where
+    they are rare.
+3 = urgent, tell now: an intruder or a person where no one should be at night, smoke or fire, someone tampering with
+    a camera.
 """
+
+
+def site_orders() -> str:
+    """The site as its owner describes it, with the hours and the language; part of every model's instructions."""
+    s = config.current()
+    return (f"About this site (the owner's words):\n{(s.site_about or GENERIC_ABOUT).strip()}\n"
+            f"Quiet hours (only what is urgent is told at once): {s.quiet_hours or 'none'}.\n"
+            f"Write every label, reason, summary and report in {s.language_name}.\n")
+
+
+def severity_guide(policy_cam: dict | None = None) -> str:
+    """A camera's own guide (set by the supervisor), else the site's, else the generic one."""
+    return (policy_cam or {}).get("severity") or config.current().severity or GENERIC_SEVERITY
 
 
 def parse_region(s: str | list | tuple | None) -> tuple[float, float, float, float] | None:
@@ -170,7 +169,6 @@ _owner = {"mtime": None, "data": {}}
 
 
 def owner_path():
-    from . import config
     return config.DATA / "owner.json"
 
 
@@ -192,7 +190,7 @@ def owner_notes(cam: str) -> list[str]:
 
 def owner_text(cam: str) -> str:
     notes = owner_notes(cam)
-    return ("The owner's notes about this camera (facts in his words; they override what you would guess):\n"
+    return ("The owner's notes about this camera (facts in the owner's words; they override what you would guess):\n"
             + "\n".join(f"- {n}" for n in notes)) if notes else ""
 
 

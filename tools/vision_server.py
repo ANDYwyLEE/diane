@@ -2,19 +2,22 @@
 input, a JSON answer per line on standard output). Runs under Diane's own venv-detect (newest Ultralytics, torch
 with CUDA). Models are loaded on first use and stay:
 
-  site     noa's YOLOv9c: COCO's 80 classes and this site's tractor, fox, badger, roe deer, wild boar, donkey,
-           rabbit, raccoon, animal
+  site     an optional detector trained for the site (--site-model), run on full stills
   general  YOLO26x, Ultralytics' newest base model (COCO's 80 classes): detection and tracking
   open     YOLOE-26x, open vocabulary: finds and tracks the words it is given (each camera's own list)
 
 Requests:
   {"op": "detect", "model": M, "image": PATH, "vocab": [...]}       -> {"ok", "detections": [...], "ms"}
-  {"op": "track", "model": M, "video": PATH, "vocab": [...]}        -> {"ok", "tracks": [...], "frames", "ms"}
+  {"op": "track", "model": M, "video": PATH, "vocab": [...], "best_image": PATH (optional)}
+                                                                    -> {"ok", "tracks": [...], "frames", "best", "ms"}
 A detection: {"name", "conf", "box": [x, y, w, h] as fractions}. A track: {"id", "name", "frames", "conf" (mean),
 "first", "last" (boxes), "moved" (centre's travel as a fraction of the picture's diagonal), "path" (up to 6
-centres), "t0", "t1" (seconds into the video)}.
+centres), "t0", "t1" (seconds into the video), "best": {"t", "box", "conf"} (where it is largest and surest)}.
+With best_image the clip's best picture of its main thing (the longest track that moves, else the surest) is
+written there with every track's box drawn, and "best" says which: {"path", "track", "name", "t", "box", "conf"}.
 
-    vision_server.py [--device D] [--conf C] [--imgsz N]
+    vision_server.py [--device auto|cpu|0|1] [--conf C] [--imgsz N] [--site-model PATH] [--general-model PATH]
+                     [--open-model PATH]
 """
 import argparse
 import json
@@ -25,11 +28,9 @@ import time
 from pathlib import Path
 
 HOME = Path(__file__).resolve().parent.parent
-MODELS = {
-    "site": os.environ.get("DIANE_NOA_MODEL", str(Path.home() / "noa" / "models" / "yolov9c_noa.pt")),
-    "general": "yolo26x.pt",
-    "open": "yoloe-26x-seg.pt",
-}
+MODELS = {"site": None, "general": "yolo26x.pt", "open": "yoloe-26x-seg.pt"}
+MOVED = 0.02   # as diane/detector.py: a track whose centre travels less stood still
+WHOLE = 0.8    # a box over more of the picture is the picture itself (night noise)
 
 
 class Eyes:
@@ -42,6 +43,8 @@ class Eyes:
         from ultralytics import YOLO, YOLOE
         if key not in self.models:
             path = MODELS[key]
+            if not path:
+                raise ValueError(f"no {key} model is set")
             self.models[key] = YOLOE(path) if key == "open" else YOLO(path)
         m = self.models[key]
         if key == "open":
@@ -88,40 +91,140 @@ class Eyes:
                 if d["id"] is None:
                     continue
                 t = tracks.setdefault(d["id"], {"id": d["id"], "names": {}, "frames": 0, "confs": [],
-                                                "boxes": [], "t": []})
+                                                "boxes": [], "t": [], "fi": [], "best": None})
                 t["names"][d["name"]] = t["names"].get(d["name"], 0) + 1
                 t["frames"] += 1
                 t["confs"].append(d["conf"])
                 t["boxes"].append(d["box"])
                 t["t"].append(frames / fps)
+                t["fi"].append(frames)
+                score = d["conf"] * math.sqrt(max(d["box"][2] * d["box"][3], 1e-6))
+                if (t["best"] is None or score > t["best"][0]) and d["box"][2] * d["box"][3] <= WHOLE:
+                    t["best"] = (score, frames, d["box"], d["conf"])
             frames += 1
         out = []
         for t in tracks.values():
             b0, b1 = t["boxes"][0], t["boxes"][-1]
             c = [(b[0] + b[2] / 2, b[1] + b[3] / 2) for b in t["boxes"]]
-            moved = math.dist(c[0], c[-1]) / math.sqrt(2)
+            t["moved"] = moved = math.dist(c[0], c[-1]) / math.sqrt(2)
             step = max(1, len(c) // 6)
+            best = t["best"]
             out.append({"id": t["id"], "name": max(t["names"], key=t["names"].get), "frames": t["frames"],
                         "conf": round(sum(t["confs"]) / len(t["confs"]), 3), "first": b0, "last": b1,
                         "moved": round(moved, 4), "path": [[round(x, 3), round(y, 3)] for x, y in c[::step][:6]],
-                        "t0": round(t["t"][0], 2), "t1": round(t["t"][-1], 2)})
+                        "t0": round(t["t"][0], 2), "t1": round(t["t"][-1], 2),
+                        "best": {"t": round(best[1] / fps, 2), "box": best[2], "conf": best[3]} if best else None})
         out.sort(key=lambda t: (-t["frames"], -t["conf"]))
-        return {"tracks": out, "frames": frames}
+        res = {"tracks": out, "frames": frames, "best": None}
+        if req.get("best_image"):
+            res["best"] = self._best_picture(req["video"], req["best_image"], tracks, out, fps)
+        return res
+
+    @staticmethod
+    def _frame(video, index):
+        """Picture number index of the video (read through: exact, and these clips are short)."""
+        import cv2
+        cap = cv2.VideoCapture(str(video))
+        try:
+            img = None
+            for _ in range(index + 1):
+                ok, img = cap.read()
+                if not ok:
+                    return None
+            return img
+        finally:
+            cap.release()
+
+    def _best_picture(self, video, path, tracks, out, fps):
+        """The best picture of what moved in the clip. One or a few things: the main one (the longest track that
+        moves) where it is largest and surest, its box bright, the others' thin (no names: a local model's name can
+        be wrong, the caption says what it is), and an enlarged inset of it when it is small. Many things (a flock):
+        the moment the most are in sight, as it is. None when nothing moved (furniture, a parked car)."""
+        import cv2
+        moving = [t for t in out if t["best"] and t["frames"] >= 3 and t["moved"] >= MOVED
+                  and t["first"][2] * t["first"][3] <= WHOLE]
+        if not moving:
+            return None
+        ids = {t["id"] for t in moving}
+        if len(moving) >= 4:
+            counts = {}
+            for tid in ids:
+                for fi, b in zip(tracks[tid]["fi"], tracks[tid]["boxes"]):
+                    if b[2] * b[3] <= WHOLE:
+                        counts[fi] = counts.get(fi, 0) + 1
+            fi, n = max(counts.items(), key=lambda kv: (kv[1], -kv[0]))
+            if n >= 4:
+                img = self._frame(video, fi)
+                if img is None:
+                    return None
+                cv2.imwrite(str(path), img, [cv2.IMWRITE_JPEG_QUALITY, 90])
+                return {"path": str(path), "track": None, "name": moving[0]["name"], "t": round(fi / fps, 2),
+                        "box": None, "conf": None, "crowd": n}
+        main = moving[0]
+        fi = tracks[main["id"]]["best"][1]
+        clean = self._frame(video, fi)
+        if clean is None:
+            return None
+        img = clean.copy()
+        h, w = img.shape[:2]
+        th = max(2, w // 400)
+        boxes = []
+        for tid in ids:
+            t = tracks[tid]
+            if fi in t["fi"]:
+                b = t["boxes"][t["fi"].index(fi)]
+                boxes.append(b)
+                if tid != main["id"]:
+                    cv2.rectangle(img, (int(b[0] * w), int(b[1] * h)), (int((b[0] + b[2]) * w), int((b[1] + b[3]) * h)),
+                                  (200, 200, 200), max(1, th // 2))
+        x, y, bw, bh = main["best"]["box"]
+        cv2.rectangle(img, (int(x * w), int(y * h)), (int((x + bw) * w), int((y + bh) * h)), (0, 215, 255), th)
+        if bw * bh < 0.02:
+            # a small thing: a square around it, three times its size (at least a tenth of the width), enlarged into
+            # the corner that hides the fewest boxes
+            side = max(bw * w, bh * h) * 3
+            side = min(max(side, w * 0.1), h * 0.9)
+            cx, cy = (x + bw / 2) * w, (y + bh / 2) * h
+            x0 = int(min(max(cx - side / 2, 0), w - side))
+            y0 = int(min(max(cy - side / 2, 0), h - side))
+            size = int(min(w, h) * 0.45)
+            pad = th * 4
+            corners = [(ix, iy) for ix in (pad, w - size - pad) for iy in (pad, h - size - pad)]
+
+            def hidden(c):
+                ix, iy = c
+                over = sum(1 for b in boxes + [[x0 / w, y0 / h, side / w, side / h]]
+                           if b[0] * w < ix + size and (b[0] + b[2]) * w > ix and b[1] * h < iy + size
+                           and (b[1] + b[3]) * h > iy)
+                return over, -((ix + size / 2 - cx) ** 2 + (iy + size / 2 - cy) ** 2)
+
+            ix, iy = min(corners, key=hidden)
+            crop = clean[y0:y0 + int(side), x0:x0 + int(side)]
+            img[iy:iy + size, ix:ix + size] = cv2.resize(crop, (size, size), interpolation=cv2.INTER_CUBIC)
+            cv2.rectangle(img, (ix, iy), (ix + size, iy + size), (0, 215, 255), th)
+            cv2.rectangle(img, (x0, y0), (x0 + int(side), y0 + int(side)), (0, 215, 255), max(1, th // 2))
+        cv2.imwrite(str(path), img, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        return {"path": str(path), "track": main["id"], "name": main["name"], "t": round(fi / fps, 2),
+                "box": main["best"]["box"], "conf": main["best"]["conf"]}
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--device", default="1")
+    ap.add_argument("--device", default="auto")
     ap.add_argument("--conf", type=float, default=0.20)
     ap.add_argument("--imgsz", type=int, default=0)
+    ap.add_argument("--site-model", default="")
+    ap.add_argument("--general-model", default=MODELS["general"])
+    ap.add_argument("--open-model", default=MODELS["open"])
     a = ap.parse_args()
+    MODELS.update(site=os.path.expanduser(a.site_model) or None, general=a.general_model, open=a.open_model)
     (HOME / "models").mkdir(exist_ok=True)
     os.chdir(HOME / "models")              # Ultralytics downloads its weights into the working folder
     # Answers go to the real standard output; whatever else prints there (download bars, notes) goes to stderr.
     answers = os.fdopen(os.dup(1), "w", buffering=1)
     os.dup2(2, 1)
     sys.stdout = sys.stderr
-    eyes = Eyes(a.device, a.conf, a.imgsz)
+    eyes = Eyes(None if a.device == "auto" else a.device, a.conf, a.imgsz)
 
     def say(obj):
         answers.write(json.dumps(obj) + "\n")

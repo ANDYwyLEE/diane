@@ -83,7 +83,8 @@ class Ledger:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
-        for table, col in (("verdicts", "unverified"), ("detections", "tracks"), ("verdicts", "episode_id")):   # columns added later
+        for table, col in (("verdicts", "unverified"), ("detections", "tracks"), ("verdicts", "episode_id"),
+                           ("detections", "best"), ("detections", "clip"), ("episodes", "media")):   # added later
             if col not in [r[1] for r in self.db.execute(f"PRAGMA table_info({table})")]:
                 self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} TEXT")
         self.lock = threading.Lock()
@@ -154,3 +155,9 @@ class Ledger:
 
     def spent_today_by(self, model: str) -> float:
         return self.q("SELECT COALESCE(SUM(cost), 0) FROM spend WHERE day=? AND model=?", (day_of(), model))[0][0]
+
+    def spent_today_for(self, purposes: tuple[str, ...]) -> float:
+        """Today's spend on these purposes (the big model's: verify, episode, review), whichever model answered."""
+        marks = ",".join("?" for _ in purposes)
+        return self.q(f"SELECT COALESCE(SUM(cost), 0) FROM spend WHERE day=? AND purpose IN ({marks})",
+                      (day_of(), *purposes))[0][0]

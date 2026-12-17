@@ -53,7 +53,7 @@ def split_motion(opts: str) -> tuple[list[str], dict[str, list[str]]]:
 
 
 def read_motion(camera: str, ini: str | None = None) -> dict[str, list[str]]:
-    lines = Path(ini or config.SARA_INI).read_text().splitlines(keepends=True)
+    lines = Path(ini or config.current().ini_path).read_text().splitlines(keepends=True)
     a, b = _section_bounds(lines, camera)
     for line in lines[a + 1:b]:
         m = _OPTS.match(line.rstrip("\n"))
@@ -77,12 +77,12 @@ def check(ignore: list, area: list) -> str | None:
 def write_motion(camera: str, ignore: list, area: list, ini: str | None = None) -> tuple[dict, dict, Path]:
     """Sets the camera's motion options to exactly these regions; the rest of the file stays byte for byte.
     Returns (before, after, backup file)."""
-    if camera in config.NEVER:
+    if camera in config.never():
         raise PermissionError(f"{camera} is never changed by Diane")
     why = check(ignore, area)
     if why:
         raise ValueError(why)
-    path = Path(ini or config.SARA_INI)
+    path = Path(ini or config.current().ini_path)
     text = path.read_text()
     lines = text.splitlines(keepends=True)
     a, b = _section_bounds(lines, camera)

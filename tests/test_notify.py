@@ -1,0 +1,418 @@
+"""diane/notify.py against a stub Telegram on 127.0.0.1 and a stub command; nothing leaves the machine."""
+import json
+import logging
+import re
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from diane import notify                                            # noqa: E402
+from diane.notify import Item, Notifier, cut, in_span, parse_span, telegram_chats   # noqa: E402
+
+TOKEN = "123456:TEST-secret_token-abcdef"
+
+
+def at(h: int, m: int = 0, day: int = 17) -> float:
+    """Local time on a December day of 2026, as epoch seconds (whatever the machine's zone)."""
+    return time.mktime((2026, 12, day, h, m, 0, 0, 0, -1))
+
+
+def parse_multipart(body: bytes, ctype: str) -> tuple[dict, dict]:
+    boundary = ctype.split("boundary=", 1)[1].encode()
+    fields, files = {}, {}
+    for part in body.split(b"--" + boundary)[1:]:
+        if part.startswith(b"--"):
+            break
+        headers, _, data = part[2:].partition(b"\r\n\r\n")
+        data = data[:-2]
+        hdr = headers.decode()
+        name = re.search(r'; name="([^"]*)"', hdr)[1]
+        fn = re.search(r'filename="([^"]*)"', hdr)
+        if fn:
+            files[name] = {"filename": fn[1], "data": data, "type": re.search(r"Content-Type: (\S+)", hdr)[1]}
+        else:
+            fields[name] = data.decode()
+    return fields, files
+
+
+class Stub:
+    """A Telegram Bot API that records every call; plan() scripts its answers per method."""
+
+    def __init__(self):
+        self.calls: list[dict] = []
+        self.plans: dict[str, list] = {}
+        stub = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *a):                              # the request line holds the token
+                pass
+
+            def do_POST(self):
+                m = re.fullmatch(r"/bot([^/]+)/(\w+)", self.path)
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                ctype = self.headers.get("Content-Type", "")
+                call = {"token": m[1], "method": m[2], "fields": {}, "files": {}, "json": None}
+                if ctype.startswith("multipart/form-data"):
+                    call["fields"], call["files"] = parse_multipart(body, ctype)
+                elif body:
+                    call["json"] = json.loads(body)
+                stub.calls.append(call)
+                plan = stub.plans.get(m[2])
+                if plan:
+                    status, answer = plan.pop(0)
+                else:
+                    status, answer = 200, {"ok": True, "result": [] if m[2] == "getUpdates" else {"message_id": 1}}
+                raw = answer if isinstance(answer, bytes) else json.dumps(answer).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True)
+        self.thread.start()
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def plan(self, method: str, *answers) -> None:
+        self.plans.setdefault(method, []).extend(answers)
+
+    def methods(self) -> list[str]:
+        return [c["method"] for c in self.calls]
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.fixture(autouse=True)
+def no_proxy(monkeypatch):
+    for k in ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("no_proxy", "*")
+    monkeypatch.delenv(notify.TOKEN_ENV, raising=False)
+
+
+@pytest.fixture
+def stub():
+    s = Stub()
+    yield s
+    s.close()
+
+
+@pytest.fixture
+def token(monkeypatch):
+    monkeypatch.setenv(notify.TOKEN_ENV, TOKEN)
+
+
+def tg(stub, **kw) -> dict:
+    return {"type": "telegram", "name": "owner", "chat_id": "4242", "api_base": stub.base, **kw}
+
+
+def pic(tmp_path, name: str, data: bytes | None = None) -> str:
+    p = tmp_path / name
+    p.write_bytes(data or b"\xff\xd8\xff\xe0" + name.encode() + b"\r\n--x\r\n\x00\xff\xd9")
+    return str(p)
+
+
+NIGHT = {"quiet_hours": "23:00-07:00", "digest_at": "07:30"}
+
+
+def test_urgent_at_night_goes_at_once_with_picture_and_clip(tmp_path, stub, token):
+    jpg = pic(tmp_path, "fox.jpg")
+    mp4 = tmp_path / "fox.mp4"
+    mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42" + bytes(range(256)))
+    n = Notifier({**NIGHT, "channels": [tg(stub, min_severity=3)]}, tmp_path / "state", "ko")
+    item = Item("incident", "gate", "여우", "여우가 문 앞을 지나감", severity=1, t_start=at(2, 10), t_end=at(2, 12),
+                picture=jpg, video=str(mp4), urgent=True)
+    assert n.send(item, now=at(2, 13)) == {"owner": "sent"}
+    assert stub.methods() == ["sendPhoto", "sendVideo"]
+    photo, video = stub.calls
+    assert photo["token"] == TOKEN
+    assert photo["fields"]["chat_id"] == "4242"
+    assert photo["fields"]["caption"] == "[긴급] [경중 1] gate 02:10~02:12\n여우\n여우가 문 앞을 지나감"
+    assert photo["files"]["photo"]["data"] == Path(jpg).read_bytes()
+    assert photo["files"]["photo"]["type"] == "image/jpeg"
+    assert video["fields"]["chat_id"] == "4242"
+    assert video["fields"]["supports_streaming"] == "true"
+    assert video["fields"]["caption"] == "[긴급] [경중 1] gate 02:10~02:12"
+    assert video["files"]["video"]["data"] == mp4.read_bytes()
+    assert not (tmp_path / "state" / "notify-held.jsonl").exists()
+
+
+def test_held_at_night_then_one_digest_once_a_day(tmp_path, stub, token):
+    state = tmp_path / "state"
+    a, b = pic(tmp_path, "ducks.jpg"), pic(tmp_path, "deer.jpg")
+    n = Notifier({**NIGHT, "channels": [tg(stub)]}, state, "en")
+    items = [Item("episode", "etang", "About 40 mallards ate wheat", "Long text.", severity=2, t_start=at(1, 0),
+                  t_end=at(1, 34), picture=a),
+             Item("episode", "lawn", "A roe deer crossed the lawn", severity=3, t_start=at(3, 0), picture=b),
+             Item("episode", "gate", "A cat", severity=2, t_start=at(4, 0))]
+    for it in items:
+        assert n.send(it, now=it.t_start + 60) == {"owner": "held"}
+    assert stub.calls == []
+    assert len((state / "notify-held.jsonl").read_text().splitlines()) == 3
+
+    n2 = Notifier({**NIGHT, "channels": [tg(stub)]}, state, "en")         # a restart keeps them
+    assert [i.title for i in n2.held()["owner"]] == [i.title for i in items]
+    assert n2.tick(now=at(6, 50)) == {}                                    # quiet hours
+    assert n2.tick(now=at(7, 10)) == {}                                    # before digest_at
+    assert stub.calls == []
+    assert n2.tick(now=at(7, 31)) == {"owner": "sent"}
+    assert stub.methods() == ["sendMessage", "sendMediaGroup"]
+    msg, group = stub.calls
+    lines = msg["json"]["text"].splitlines()
+    assert msg["json"]["chat_id"] == "4242"
+    assert lines[0] == "Overnight: 3 items"
+    assert lines[1] == "01:00 etang [severity 2] About 40 mallards ate wheat"
+    assert lines[2] == "03:00 lawn [severity 3] A roe deer crossed the lawn"
+    assert lines[3] == "04:00 gate [severity 2] A cat"
+    media = json.loads(group["fields"]["media"])
+    assert group["fields"]["chat_id"] == "4242"
+    assert [m["media"] for m in media] == ["attach://p0", "attach://p1"]
+    assert media[0]["caption"].startswith("03:00 lawn")                      # the most severe first
+    assert group["files"]["p0"]["data"] == Path(b).read_bytes()
+    assert group["files"]["p1"]["data"] == Path(a).read_bytes()
+    assert n2.held() == {}
+
+    assert n2.tick(now=at(8, 0)) == {}
+    n3 = Notifier({"quiet_hours": "08:00-09:00", "digest_at": "07:30", "channels": [tg(stub)]}, state)
+    assert n3.send(Item("episode", "gate", "A dog", severity=2, t_start=at(8, 30)), now=at(8, 30)) == {"owner": "held"}
+    assert n3.tick(now=at(9, 30)) == {}                                    # the digest went today already
+    assert len(stub.calls) == 2
+    assert n3.tick(now=at(9, 30, day=18)) == {"owner": "sent"}
+    assert stub.calls[-1]["json"]["text"].startswith("Overnight: 1 item\n")
+    assert len(stub.calls) == 3                                            # no picture, no media group
+
+
+def test_one_picture_in_a_digest_is_a_photo(tmp_path, stub, token):
+    n = Notifier({**NIGHT, "channels": [tg(stub)]}, tmp_path / "state", "ko")
+    n.send(Item("episode", "etang", "청둥오리", severity=2, t_start=at(2), picture=pic(tmp_path, "d.jpg")), now=at(2))
+    assert n.tick(now=at(8)) == {"owner": "sent"}
+    assert stub.methods() == ["sendMessage", "sendPhoto"]
+    assert stub.calls[0]["json"]["text"] == "밤사이 1건\n02:00 etang [경중 2] 청둥오리"
+    assert stub.calls[1]["fields"]["caption"] == "02:00 etang [경중 2] 청둥오리"
+
+
+def test_below_min_severity_is_skipped(tmp_path, stub, token):
+    n = Notifier({**NIGHT, "channels": [tg(stub)]}, tmp_path / "state")
+    it = Item("episode", "etang", "Ducks", severity=1, t_start=at(12))
+    assert n.send(it, now=at(12)) == {"owner": "skipped"}
+    assert n.send(it, now=at(2)) == {"owner": "skipped"}
+    assert stub.calls == [] and n.held() == {}
+    assert n.send(Item("episode", "etang", "Ducks", severity=2, t_start=at(12)), now=at(12)) == {"owner": "sent"}
+
+
+def test_long_text_gives_a_short_caption_then_the_text(tmp_path, stub, token):
+    text = " ".join(f"word{k}" for k in range(400))
+    n = Notifier({"channels": [tg(stub)]}, tmp_path / "state")
+    it = Item("episode", "etang", "Ducks", text, severity=2, t_start=at(7, 57), t_end=at(8, 31),
+              picture=pic(tmp_path, "d.jpg"))
+    assert n.send(it, now=at(8, 32)) == {"owner": "sent"}
+    assert stub.methods() == ["sendPhoto", "sendMessage"]
+    caption = stub.calls[0]["fields"]["caption"]
+    assert len(caption) <= 1024 and caption.endswith("…")
+    assert caption.startswith("[severity 2] etang 07:57~08:31\nDucks\nword0 word1")
+    assert re.search(r"word\d+…$", caption)                                # cut at a word break
+    assert stub.calls[1]["json"]["text"] == text
+
+
+def test_cut_counts_like_telegram():
+    assert cut("abc", 3) == "abc"
+    assert cut("one two three", 9) == "one two…"
+    assert cut("x" * 20, 10) == "x" * 9 + "…"
+    s = "\U0001F986" * 10                                                  # outside the BMP: two units each
+    assert cut(s, 10) == "\U0001F986" * 4 + "…"
+
+
+def test_files_over_the_limits_are_left_out(tmp_path, stub, token, monkeypatch):
+    big = tmp_path / "big.mp4"
+    with open(big, "wb") as f:
+        f.truncate(51 * 1024 * 1024)                                       # sparse: nothing written
+    n = Notifier({"channels": [tg(stub)]}, tmp_path / "state")
+    it = Item("episode", "etang", "Ducks", severity=2, t_start=at(12), picture=pic(tmp_path, "d.jpg"), video=str(big))
+    assert n.send(it, now=at(12)) == {"owner": "sent"}
+    assert stub.methods() == ["sendPhoto"]
+
+    monkeypatch.setattr(notify, "PHOTO_MAX", 10)
+    stub.calls.clear()
+    assert n.send(it, now=at(12)) == {"owner": "sent"}
+    assert stub.methods() == ["sendMessage"]
+    assert stub.calls[0]["json"]["text"] == "[severity 2] etang 12:00\nDucks"
+
+    stub.calls.clear()
+    n = Notifier({"channels": [tg(stub, video=False)]}, tmp_path / "state")
+    small = tmp_path / "small.mp4"
+    small.write_bytes(b"mp4")
+    assert n.send(Item("episode", "etang", "Ducks", severity=2, video=str(small)), now=at(12)) == {"owner": "sent"}
+    assert stub.methods() == ["sendMessage"]
+
+
+def test_errors_never_show_the_token(tmp_path, stub, token, caplog):
+    caplog.set_level(logging.DEBUG, logger="diane")
+    sleeps = []
+    n = Notifier({"channels": [tg(stub)]}, tmp_path / "state", sleep=sleeps.append)
+    it = Item("incident", "gate", "Someone", severity=3, t_start=at(12))
+    stub.plan("sendMessage", (400, {"ok": False, "error_code": 400, "description": "Bad Request: chat not found"}))
+    r = n.send(it, now=at(12))["owner"]
+    assert r == "error: sendMessage: 400 Bad Request: chat not found"
+    assert sleeps == []
+
+    stub.plan("sendMessage", (500, b"oops"), (500, b"oops"))
+    r2 = n.send(it, now=at(12))["owner"]
+    assert r2 == "error: sendMessage: HTTP 500"
+    assert sleeps == [notify.RETRY_DEFAULT_S] and len(stub.calls) == 3
+
+    stub.plan("sendMessage", (200, {"ok": False, "description": "odd"}))
+    assert n.send(it, now=at(12))["owner"].startswith("error: sendMessage:")
+
+    gone = Notifier({"channels": [tg(stub, api_base="http://127.0.0.1:9")]}, tmp_path / "state")
+    r3 = gone.send(it, now=at(12))["owner"]
+    assert r3.startswith("error: sendMessage: ")
+    bad = Notifier({"channels": [tg(stub, api_base="http://127.0.0.1:9/a b")]}, tmp_path / "state")
+    r4 = bad.send(it, now=at(12))["owner"]                                 # http.client quotes the URL in its message
+    assert r4.startswith("error: ") and "<token>" in r4
+    assert n.test()["owner"] == "sent"
+    for text in (r, r2, r3, r4, caplog.text, repr(n.channels)):
+        assert TOKEN not in text and TOKEN.split(":")[1] not in text
+    assert "chat not found" in caplog.text
+
+
+def test_429_is_tried_once_more_after_retry_after(tmp_path, stub, token):
+    sleeps = []
+    n = Notifier({"channels": [tg(stub)]}, tmp_path / "state", sleep=sleeps.append)
+    it = Item("incident", "gate", "Someone", severity=3)
+    slow = {"ok": False, "error_code": 429, "description": "Too Many Requests: retry after 3",
+            "parameters": {"retry_after": 3}}
+    stub.plan("sendMessage", (429, slow))
+    assert n.send(it) == {"owner": "sent"}
+    assert sleeps == [3] and stub.methods() == ["sendMessage", "sendMessage"]
+
+    stub.plan("sendMessage", (429, {**slow, "parameters": {"retry_after": 100}}), (429, slow))
+    assert n.send(it)["owner"].startswith("error: sendMessage: 429 Too Many Requests")
+    assert sleeps == [3, notify.RETRY_CAP_S]                               # capped, and only once
+
+
+HOOK = """\
+import sys
+data = sys.stdin.buffer.read()
+with open(sys.argv[1], "ab") as f:
+    f.write(data + b"\\n")
+if len(sys.argv) > 2:
+    print("boom", file=sys.stderr)
+    sys.exit(int(sys.argv[2]))
+"""
+
+
+def test_command_channel_gets_json(tmp_path):
+    hook = tmp_path / "hook.py"
+    hook.write_text(HOOK)
+    out = tmp_path / "out.jsonl"
+    cfg = {**NIGHT, "channels": [{"type": "command", "name": "hook", "command": [sys.executable, str(hook), str(out)],
+                                  "min_severity": 1}]}
+    n = Notifier(cfg, tmp_path / "state", "ko")
+    it = Item("episode", "etang", "청둥오리 떼", "밀을 먹음", severity=2, t_start=at(7, 57), t_end=at(8, 31),
+              picture="/x/p.jpg", video="/x/v.mp4", link="/x/report.md")
+    assert n.send(it, now=at(8, 32)) == {"hook": "sent"}
+    got = json.loads(out.read_text().splitlines()[0])
+    assert got == {"kind": "episode", "camera": "etang", "title": "청둥오리 떼", "text": "밀을 먹음", "severity": 2,
+                   "t_start": at(7, 57), "t_end": at(8, 31), "time": "2026-12-17 07:57", "picture": "/x/p.jpg",
+                   "video": "/x/v.mp4", "urgent": False, "link": "/x/report.md"}
+
+    assert n.send(Item("episode", "gate", "고양이", severity=1, t_start=at(2)), now=at(2)) == {"hook": "held"}
+    assert n.tick(now=at(7, 45)) == {"hook": "sent"}
+    dig = json.loads(out.read_text().splitlines()[1])
+    assert dig["kind"] == "digest" and dig["title"] == "밤사이 1건"
+    assert [i["title"] for i in dig["items"]] == ["고양이"] and dig["items"][0]["time"] == "2026-12-17 02:00"
+    assert n.test() == {"hook": "sent"}
+    assert json.loads(out.read_text().splitlines()[2])["kind"] == "test"
+
+    cfg["channels"][0]["command"] = [sys.executable, str(hook), str(out), "3"]
+    assert Notifier(cfg, tmp_path / "state").send(it, now=at(12)) == {"hook": "error: exit 3: boom"}
+    cfg["channels"][0].update(command=[sys.executable, "-c", "import time; time.sleep(5)"], timeout=0.3)
+    assert Notifier(cfg, tmp_path / "state").send(it, now=at(12)) == {"hook": "error: timed out after 0.3 s"}
+    cfg["channels"][0].update(command=[str(tmp_path / "missing")])
+    assert Notifier(cfg, tmp_path / "state").send(it, now=at(12))["hook"].startswith("error: cannot run missing")
+
+
+def test_channel_without_token_or_chat_is_disabled(tmp_path, stub, caplog):
+    caplog.set_level(logging.WARNING, logger="diane")
+    n = Notifier({"channels": [tg(stub)]}, tmp_path / "state")
+    assert n.channels == [] and "owner is disabled: no bot token" in caplog.text
+    assert n.send(Item("incident", "gate", "x", severity=3, urgent=True)) == {}
+    assert n.test() == {} and stub.calls == []
+
+    caplog.clear()
+    assert Notifier({"channels": [tg(stub, enabled=False)]}, tmp_path / "state").channels == []
+    assert Notifier({}, tmp_path / "state").channels == []
+    assert caplog.text == ""
+
+    secret = tmp_path / "telegram.token"
+    secret.write_text(TOKEN + "\n")
+    secret.chmod(0o644)
+    chat = tmp_path / "telegram.chat"
+    chat.write_text("777\n")
+    cfg = {"channels": [tg(stub, chat_id=None, chat_id_file=str(chat), token_file=str(secret))]}
+    n = Notifier(cfg, tmp_path / "state")
+    assert "readable by others" in caplog.text
+    assert n.test() == {"owner": "sent"}
+    assert stub.calls[0]["token"] == TOKEN and stub.calls[0]["json"]["chat_id"] == "777"
+    assert stub.calls[0]["json"]["text"] == "Diane test message\nIf you read this, the channel owner works."
+
+    caplog.clear()
+    secret2 = tmp_path / "private.token"
+    secret2.write_text(TOKEN)
+    secret2.chmod(0o600)
+    assert Notifier({"channels": [tg(stub, token_file=str(secret2))]}, tmp_path / "state").channels
+    assert Notifier({"channels": [tg(stub, chat_id=None, token_file=str(secret2))]}, tmp_path / "s").channels == []
+    assert "readable" not in caplog.text and "no chat id" in caplog.text
+    assert TOKEN not in caplog.text
+
+
+def test_quiet_hours_across_midnight(tmp_path):
+    span = parse_span("23:00-07:00")
+    assert span == (23 * 60, 7 * 60)
+    assert [in_span(span, h * 60) for h in (22, 23, 0, 3, 6, 7, 12)] == [False, True, True, True, True, False, False]
+    assert in_span(span, 6 * 60 + 59) and not in_span(span, 22 * 60 + 59)
+    day = parse_span("12:00 - 14:00")
+    assert in_span(day, 13 * 60) and not in_span(day, 14 * 60) and not in_span(day, 11 * 60)
+    assert parse_span(None) is None and parse_span("07:00-07:00") is None and parse_span("late") is None
+    n = Notifier({"quiet_hours": "23:00-07:00"}, tmp_path)
+    assert n.quiet_at(at(23, 30)) and n.quiet_at(at(0, 10)) and not n.quiet_at(at(7)) and not n.quiet_at(at(15))
+    assert n.digest_at == 7 * 60                                           # unset: when quiet hours end
+    assert not Notifier({}, tmp_path).quiet_at(at(3))
+
+
+def test_failed_digest_keeps_its_items(tmp_path, stub, token):
+    n = Notifier({**NIGHT, "channels": [tg(stub)]}, tmp_path / "state")
+    n.send(Item("episode", "etang", "Ducks", severity=2, t_start=at(2)), now=at(2))
+    stub.plan("sendMessage", (400, {"ok": False, "error_code": 400, "description": "Bad Request"}))
+    assert n.tick(now=at(7, 31)) == {"owner": "error: sendMessage: 400 Bad Request"}
+    assert len(n.held()["owner"]) == 1
+    assert n.tick(now=at(7, 32)) == {}                                     # not at every tick
+    assert n.tick(now=at(7, 42)) == {"owner": "sent"}
+    assert n.held() == {}
+
+
+def test_telegram_chats(stub):
+    stub.plan("getUpdates", (200, {"ok": True, "result": [
+        {"update_id": 1, "message": {"chat": {"id": 11, "type": "private", "first_name": "A"}, "text": "/start"}},
+        {"update_id": 2, "message": {"chat": {"id": 11, "type": "private", "first_name": "A"}, "text": "hi"}},
+        {"update_id": 3, "my_chat_member": {"chat": {"id": -100, "type": "supergroup", "title": "Farm"}}},
+    ]}))
+    assert telegram_chats(TOKEN, stub.base) == [{"id": 11, "type": "private", "title": None},
+                                                {"id": -100, "type": "supergroup", "title": "Farm"}]
+    assert stub.calls[0]["method"] == "getUpdates" and stub.calls[0]["token"] == TOKEN
+    stub.plan("getUpdates", (401, {"ok": False, "error_code": 401, "description": "Unauthorized"}))
+    with pytest.raises(RuntimeError) as e:
+        telegram_chats(TOKEN, stub.base)
+    assert str(e.value) == "getUpdates: 401 Unauthorized"
+    with pytest.raises(RuntimeError) as e:
+        telegram_chats(TOKEN, "http://127.0.0.1:9/a b")
+    assert TOKEN not in str(e.value) and "<token>" in str(e.value)

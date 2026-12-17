@@ -1,0 +1,461 @@
+"""diane.llm against a stub Chat Completions server on 127.0.0.1 and a fake Anthropic client: no real provider."""
+import base64
+import json
+import socket
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Literal
+
+import pytest
+from pydantic import BaseModel, Field
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from diane import llm  # noqa: E402
+
+KEY = "sk-test-not-a-real-key-123456"
+
+
+# Look-alikes of Diane's schemas (triage.Verdict, supervisor.Region / CameraReview), so these tests stand alone.
+class Verdict(BaseModel):
+    real: bool
+    what: Literal["person", "animal", "light_change", "nothing_visible", "other"]
+    label: str
+    count: int
+    severity: int
+    confidence: float
+    reason: str
+    escalate: bool
+
+
+class Region(BaseModel):
+    x: float
+    y: float
+    w: float
+    h: float
+
+
+class Review(BaseModel):
+    summary: str
+    ignore: list[Region]
+    sizes_only: Literal["look", "drop"]
+    focus: Region = Field(description="where to look first")
+    note: str | None = None
+
+
+VERDICT = {"real": True, "what": "animal", "label": "고양이 1마리", "count": 1, "severity": 1,
+           "confidence": 0.8, "reason": "연못가를 지나감", "escalate": False}
+
+
+def completion(content, finish="stop", model="local-model", usage=None, refusal=None) -> dict:
+    msg = {"role": "assistant", "content": content}
+    if refusal:
+        msg["refusal"] = refusal
+    return {"id": "x", "object": "chat.completion", "model": model,
+            "choices": [{"index": 0, "finish_reason": finish, "message": msg}],
+            "usage": usage or {"prompt_tokens": 100, "completion_tokens": 20}}
+
+
+class Stub:
+    """A Chat Completions server answering from a list: (status, dict or bytes)."""
+
+    def __init__(self, answers: list):
+        self.answers = list(answers)
+        self.requests: list[dict] = []
+        stub = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                stub.requests.append({"path": self.path, "headers": dict(self.headers),
+                                      "body": json.loads(self.rfile.read(n))})
+                status, out = stub.answers.pop(0) if stub.answers else (500, b"no more answers")
+                raw = out if isinstance(out, bytes) else json.dumps(out).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def log_message(self, *a):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/v1"
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.fixture
+def stub():
+    made = []
+
+    def make(*answers):
+        s = Stub(list(answers))
+        made.append(s)
+        return s
+    yield make
+    for s in made:
+        s.close()
+
+
+@pytest.fixture
+def pics(tmp_path):
+    jpg = tmp_path / "sheet.jpg"
+    jpg.write_bytes(b"\xff\xd8\xff jpeg bytes")
+    png = tmp_path / "zoom.PNG"
+    png.write_bytes(b"\x89PNG png bytes")
+    return jpg, png
+
+
+def openai_model(s: Stub, **cfg) -> llm.Model:
+    return llm.Model({"provider": "openai", "model": "local-model", "base_url": s.url + "/", **cfg})
+
+
+# -- schema
+
+def _walk(node):
+    if isinstance(node, dict):
+        yield node
+        for v in node.values():
+            yield from _walk(v)
+    elif isinstance(node, list):
+        for v in node:
+            yield from _walk(v)
+
+
+def _assert_strict(s: dict):
+    for node in _walk(s):
+        if "properties" in node:
+            assert node["additionalProperties"] is False
+            assert node["required"] == list(node["properties"])
+        if "$ref" in node:
+            assert len(node) == 1, node     # strict mode refuses siblings beside a $ref
+        assert node.get("default", 0) is not None
+
+
+def test_strict_schema_lookalikes():
+    s = llm.strict_schema(Verdict)
+    _assert_strict(s)
+    assert s["properties"]["what"]["enum"] == ["person", "animal", "light_change", "nothing_visible", "other"]
+    assert s["required"] == list(Verdict.model_fields)
+
+    r = llm.strict_schema(Review)
+    _assert_strict(r)
+    assert r["$defs"]["Region"]["additionalProperties"] is False
+    assert r["$defs"]["Region"]["required"] == ["x", "y", "w", "h"]
+    assert r["properties"]["ignore"]["items"] == {"$ref": "#/$defs/Region"}        # $defs / $ref kept
+    assert r["properties"]["focus"]["required"] == ["x", "y", "w", "h"]            # $ref with a sibling inlined
+    assert r["properties"]["focus"]["description"] == "where to look first"
+    assert r["properties"]["sizes_only"]["enum"] == ["look", "drop"]
+    assert "note" in r["required"]
+    assert "default" not in r["properties"]["note"]
+    # the pydantic schema itself is not changed
+    assert "additionalProperties" not in Review.model_json_schema()
+
+
+def test_strict_schema_of_diane_schemas():
+    try:
+        from diane.supervisor import CameraReview, EpisodeSummary, Verification
+        from diane.triage import Verdict as RealVerdict
+    except Exception as e:      # the other modules may be mid-change
+        pytest.skip(f"diane's schemas do not import now: {e}")
+    for schema in (RealVerdict, Verification, EpisodeSummary, CameraReview):
+        _assert_strict(llm.strict_schema(schema))
+
+
+def test_parts():
+    assert llm.text("hi") == {"type": "text", "text": "hi"}
+    assert llm.image(Path("/a/b.jpg")) == {"type": "image", "path": "/a/b.jpg"}
+
+
+# -- OpenAI-compatible
+
+def test_openai_body_schema_mode(stub, pics, monkeypatch):
+    jpg, png = pics
+    monkeypatch.setenv("DIANE_TEST_KEY", KEY)
+    usage = {"prompt_tokens": 1000, "completion_tokens": 50, "prompt_tokens_details": {"cached_tokens": 400}}
+    s = stub((200, completion(json.dumps(VERDICT), model="served-model", usage=usage)))
+    m = openai_model(s, api_key_env="DIANE_TEST_KEY", price=[1.0, 2.0])
+    r = m.ask("You are a filter.", [llm.text("Camera: x"), llm.image(jpg), llm.image(png)], Verdict)
+
+    assert isinstance(r.parsed, Verdict) and r.parsed.label == "고양이 1마리"
+    assert r.model == "served-model"
+    assert r.usage == llm.Usage(input_tokens=600, output_tokens=50, cache_read_input_tokens=400)
+    assert r.cost == pytest.approx((600 * 1.0 + 400 * 0.1 + 50 * 2.0) / 1e6)
+    assert r.ms >= 0
+
+    (req,) = s.requests
+    assert req["path"] == "/v1/chat/completions"
+    assert req["headers"]["Authorization"] == f"Bearer {KEY}"
+    b = req["body"]
+    assert b["model"] == "local-model"
+    assert b["max_tokens"] == 4096 and "max_completion_tokens" not in b
+    assert b["messages"][0] == {"role": "system", "content": "You are a filter."}
+    user = b["messages"][1]
+    assert user["role"] == "user"
+    assert user["content"][0] == {"type": "text", "text": "Camera: x"}
+    assert user["content"][1]["image_url"]["url"] == \
+        "data:image/jpeg;base64," + base64.standard_b64encode(jpg.read_bytes()).decode()
+    assert user["content"][2]["image_url"]["url"].startswith("data:image/png;base64,")
+    rf = b["response_format"]
+    assert rf["type"] == "json_schema"
+    assert rf["json_schema"]["name"] == "Verdict" and rf["json_schema"]["strict"] is True
+    assert rf["json_schema"]["schema"] == llm.strict_schema(Verdict)
+    assert "reasoning_effort" not in b and "temperature" not in b
+
+
+def test_openai_no_key_no_authorization(stub, monkeypatch):
+    monkeypatch.delenv("DIANE_UNSET_KEY", raising=False)
+    s = stub((200, completion(json.dumps(VERDICT))), (200, completion(json.dumps(VERDICT))))
+    openai_model(s, api_key_env="DIANE_UNSET_KEY").ask("sys", [llm.text("q")], Verdict)
+    openai_model(s).ask("sys", [llm.text("q")], Verdict)
+    assert all("Authorization" not in r["headers"] for r in s.requests)
+
+
+@pytest.mark.parametrize("mode", ["object", "prompt"])
+def test_openai_schema_in_prompt(stub, mode):
+    s = stub((200, completion(json.dumps(VERDICT))))
+    m = openai_model(s, json_mode=mode, max_tokens=512, max_tokens_field="max_completion_tokens",
+                     reasoning_effort="low", temperature=0.2, extra={"seed": 7, "top_p": 0.9})
+    m.ask("You are a filter.", [llm.text("q")], Verdict)
+    b = s.requests[0]["body"]
+    system = b["messages"][0]["content"]
+    assert system.startswith("You are a filter.") and "JSON schema" in system
+    assert json.dumps(llm.strict_schema(Verdict), ensure_ascii=False) in system
+    if mode == "object":
+        assert b["response_format"] == {"type": "json_object"}
+    else:
+        assert "response_format" not in b
+    assert b["max_completion_tokens"] == 512 and "max_tokens" not in b
+    assert b["reasoning_effort"] == "low" and b["temperature"] == 0.2
+    assert b["seed"] == 7 and b["top_p"] == 0.9
+
+
+@pytest.mark.parametrize("answer", [
+    "```json\n" + json.dumps(VERDICT) + "\n```",
+    "```\n" + json.dumps(VERDICT) + "\n```",
+    "<think>a cat, I think</think>\nHere it is: " + json.dumps(VERDICT, ensure_ascii=False) + " Done.",
+])
+def test_openai_wrapped_answer_parses(stub, answer):
+    s = stub((200, completion(answer)))
+    assert openai_model(s).ask("sys", [llm.text("q")], Verdict).parsed.count == 1
+
+
+def test_openai_retry_once(stub):
+    bad = dict(VERDICT)
+    del bad["severity"]
+    s = stub((200, completion(json.dumps(bad))), (200, completion(json.dumps(VERDICT))))
+    r = openai_model(s).ask("sys", [llm.text("q")], Verdict)
+    assert r.parsed.severity == 1
+    assert r.usage.input_tokens == 200 and r.usage.output_tokens == 40      # both calls counted
+    first, second = (q["body"]["messages"] for q in s.requests)
+    assert len(first) == 2 and len(second) == 4
+    assert second[2] == {"role": "assistant", "content": json.dumps(bad)}
+    assert second[3]["role"] == "user" and "severity" in second[3]["content"]
+    assert "only the JSON object" in second[3]["content"]
+
+
+def test_openai_two_bad_answers_raise(stub):
+    s = stub((200, completion("not json at all")), (200, completion('{"real": "maybe"}')))
+    with pytest.raises(RuntimeError, match="after a retry") as e:
+        openai_model(s, price=[1.0, 1.0]).ask("sys", [llm.text("q")], Verdict)
+    assert len(s.requests) == 2
+    assert isinstance(e.value, llm.AskError)
+    assert e.value.usage.input_tokens == 200 and e.value.cost == pytest.approx(240 / 1e6)
+
+
+def test_openai_http_error_hides_key(stub, monkeypatch):
+    monkeypatch.setenv("DIANE_TEST_KEY", KEY)
+    s = stub((500, f"internal error for key {KEY}".encode()))
+    with pytest.raises(RuntimeError) as e:
+        openai_model(s, api_key_env="DIANE_TEST_KEY", retries=0).ask("sys", [llm.text("q")], Verdict)
+    msg = str(e.value)
+    assert "500" in msg and "internal error" in msg
+    assert KEY not in msg and KEY not in repr(e.value)
+    assert len(s.requests) == 1
+
+
+def test_openai_retries_passing_fault(stub, monkeypatch):
+    slept = []
+    monkeypatch.setattr(llm, "_sleep", slept.append)
+    s = stub((503, b"loading model"), (200, completion(json.dumps(VERDICT))))
+    assert openai_model(s).ask("sys", [llm.text("q")], Verdict).parsed.real
+    assert len(s.requests) == 2 and slept == [0.5]
+    s = stub((400, b"bad request"))
+    with pytest.raises(RuntimeError, match="HTTP 400"):
+        openai_model(s).ask("sys", [llm.text("q")], Verdict)
+    assert len(s.requests) == 1       # a client error is not asked again
+
+
+def test_openai_cannot_reach(monkeypatch):
+    monkeypatch.setattr(llm, "_sleep", lambda s: None)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    m = llm.Model({"provider": "openai", "model": "m", "base_url": f"http://127.0.0.1:{port}/v1"})
+    with pytest.raises(RuntimeError, match="cannot reach"):
+        m.ask("sys", [llm.text("q")], Verdict)
+
+
+@pytest.mark.parametrize("answer, match", [
+    (completion("", finish="content_filter"), "content_filter"),
+    (completion(None, refusal="I can't help with that."), "refused"),
+    (completion("   ", finish="length"), "empty answer"),
+    ({"error": {"message": "model not found"}}, "model not found"),
+])
+def test_openai_no_answer_raises(stub, answer, match):
+    s = stub((200, answer))
+    with pytest.raises(RuntimeError, match=match):
+        openai_model(s).ask("sys", [llm.text("q")], Verdict)
+    assert len(s.requests) == 1
+
+
+# -- cost
+
+def test_cost():
+    u = llm.Usage(input_tokens=1_000_000, output_tokens=1_000_000, cache_read_input_tokens=1_000_000,
+                  cache_creation_input_tokens=1_000_000)
+    assert llm.cost("claude-haiku-5-5", u) == pytest.approx(0.10 + 0.50 + 0.01 + 0.125)
+    assert llm.cost("claude-opus-5-5", llm.Usage(input_tokens=2_000_000)) == pytest.approx(8.0)
+    assert llm.cost("claude-opus-5-5-20261201", llm.Usage(output_tokens=1_000_000)) == pytest.approx(20.0)
+    assert llm.cost("claude-haiku-5-5", u, price=(1.0, 2.0)) == pytest.approx(1.0 + 2.0 + 0.1 + 1.25)
+    assert llm.cost("claude-haiku-5-5", u, price=[1.0, 2.0]) == pytest.approx(4.35)
+    assert llm.cost("qwen3-vl:8b", u) == 0.0
+    assert llm.cost("qwen3-vl:8b", llm.Usage(input_tokens=500_000), price=(0.2, 0.0)) == pytest.approx(0.1)
+
+
+def test_local_model_is_free(stub):
+    s = stub((200, completion(json.dumps(VERDICT), model="qwen3-vl:8b")))
+    r = llm.Model({"provider": "openai", "model": "qwen3-vl:8b", "base_url": s.url}).ask(
+        "sys", [llm.text("q")], Verdict)
+    assert r.cost == 0.0 and r.model == "qwen3-vl:8b"
+
+
+def test_settings_checked():
+    with pytest.raises(ValueError):
+        llm.Model({"provider": "gemini", "model": "x"})
+    with pytest.raises(ValueError):
+        llm.Model({"provider": "openai"})
+    with pytest.raises(ValueError):
+        llm.Model({"provider": "openai", "model": "x", "json_mode": "xml"})
+    with pytest.raises(ValueError):
+        llm.Model({"provider": "openai", "model": "x", "max_tokens_field": "tokens"})
+    m = llm.Model({"model": "claude-haiku-5-5"})
+    assert m.provider == "anthropic" and m.name == "claude-haiku-5-5" and m.max_tokens == 4096
+
+
+# -- Anthropic, with a fake client
+
+class FakeMessages:
+    def __init__(self, resp):
+        self.resp = resp
+        self.calls: list[dict] = []
+
+    def parse(self, **kw):
+        self.calls.append(kw)
+        return self.resp
+
+
+def fake_client(resp):
+    return SimpleNamespace(messages=FakeMessages(resp), beta=SimpleNamespace(messages=FakeMessages(resp)))
+
+
+def anthropic_resp(parsed, model="claude-haiku-5-5", stop="end_turn", **usage):
+    u = {"input_tokens": 1000, "output_tokens": 100, "cache_read_input_tokens": None, **usage}
+    return SimpleNamespace(stop_reason=stop, parsed_output=parsed, model=model, usage=SimpleNamespace(**u))
+
+
+def test_anthropic_blocks_and_effort(pics):
+    jpg, png = pics
+    v = Verdict(**VERDICT)
+    c = fake_client(anthropic_resp(v))
+    m = llm.Model({"model": "claude-haiku-5-5", "effort": "low"}, client=c)
+    r = m.ask("You are a filter.", [llm.text("Camera: x"), llm.image(jpg), llm.image(png)], Verdict)
+
+    assert r.parsed is v and r.model == "claude-haiku-5-5"
+    assert r.usage == llm.Usage(input_tokens=1000, output_tokens=100)
+    assert r.cost == pytest.approx((1000 * 0.10 + 100 * 0.50) / 1e6)
+    assert c.beta.messages.calls == []
+    (kw,) = c.messages.calls
+    assert kw["model"] == "claude-haiku-5-5" and kw["max_tokens"] == 4096
+    assert kw["system"] == [{"type": "text", "text": "You are a filter."}]
+    assert kw["output_config"] == {"effort": "low"}
+    assert kw["output_format"] is Verdict
+    assert "timeout" not in kw          # the SDK's own unless the settings give one
+    (msg,) = kw["messages"]
+    assert msg["role"] == "user"
+    text_block, jpg_block, png_block = msg["content"]
+    assert text_block == {"type": "text", "text": "Camera: x"}
+    assert jpg_block == {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                                     "data": base64.standard_b64encode(jpg.read_bytes()).decode()}}
+    assert png_block["source"]["media_type"] == "image/png"
+
+
+def test_anthropic_no_effort_and_timeout():
+    c = fake_client(anthropic_resp(Verdict(**VERDICT)))
+    llm.Model({"model": "claude-haiku-5-5", "timeout": 30, "max_tokens": 1000}, client=c).ask(
+        "sys", [llm.text("q")], Verdict)
+    (kw,) = c.messages.calls
+    assert "output_config" not in kw and kw["timeout"] == 30 and kw["max_tokens"] == 1000
+
+
+def test_anthropic_fallbacks_cost_by_answering_model():
+    out = Verdict(**VERDICT)
+    c = fake_client(anthropic_resp(out, model="claude-opus-4-8", cache_creation_input_tokens=1000))
+    m = llm.Model({"model": "claude-opus-5-5", "effort": "medium", "fallbacks": True, "max_tokens": 16000,
+                   "price": [4.0, 20.0]}, client=c)
+    r = m.ask("sys", [llm.text("q")], Verdict)
+    assert c.messages.calls == []
+    (kw,) = c.beta.messages.calls
+    assert kw["betas"] == ["server-side-fallback-2026-07-01"] and kw["fallbacks"] == "default"
+    assert kw["model"] == "claude-opus-5-5" and kw["max_tokens"] == 16000
+    assert kw["output_config"] == {"effort": "medium"} and kw["output_format"] is Verdict
+    assert r.model == "claude-opus-4-8"
+    assert r.cost == pytest.approx((1000 * 5.0 + 1000 * 5.0 * 1.25 + 100 * 25.0) / 1e6)
+    assert r.usage.cache_creation_input_tokens == 1000 and r.usage.cache_read_input_tokens == 0
+
+
+def test_anthropic_own_price_for_own_model():
+    c = fake_client(anthropic_resp(Verdict(**VERDICT), model="claude-haiku-5-5"))
+    r = llm.Model({"model": "claude-haiku-5-5", "price": [1.0, 1.0]}, client=c).ask("s", [llm.text("q")], Verdict)
+    assert r.cost == pytest.approx(1100 / 1e6)
+
+
+@pytest.mark.parametrize("resp", [
+    anthropic_resp(None, stop="refusal"),
+    anthropic_resp(Verdict(**VERDICT), stop="refusal"),
+    anthropic_resp(None, stop="max_tokens"),
+])
+def test_anthropic_no_answer_raises(resp):
+    m = llm.Model({"model": "claude-haiku-5-5"}, client=fake_client(resp))
+    with pytest.raises(RuntimeError, match="no answer") as e:
+        m.ask("sys", [llm.text("q")], Verdict)
+    assert e.value.usage.input_tokens == 1000 and e.value.cost > 0
+
+
+def test_anthropic_client_made_lazily(monkeypatch):
+    import anthropic
+    made = []
+
+    def factory():
+        made.append(1)
+        return fake_client(anthropic_resp(Verdict(**VERDICT)))
+    monkeypatch.setattr(anthropic, "Anthropic", factory)
+    m = llm.Model({"model": "claude-haiku-5-5"})
+    assert made == []
+    m.ask("sys", [llm.text("q")], Verdict)
+    m.ask("sys", [llm.text("q")], Verdict)
+    assert made == [1]
+
+
+def test_unknown_part_refused():
+    m = llm.Model({"model": "claude-haiku-5-5"}, client=fake_client(anthropic_resp(Verdict(**VERDICT))))
+    with pytest.raises(ValueError):
+        m.ask("sys", [{"type": "audio", "path": "x.wav"}], Verdict)

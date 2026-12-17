@@ -27,7 +27,7 @@ def _lines(out: str) -> list[dict]:
 
 def run(args: list[str], timeout: float = 60) -> list[dict]:
     """One Sara command with --json; its reply lines. A line with ok false raises SaraError."""
-    p = subprocess.run([config.SARA, *args, "--json"], capture_output=True, text=True, timeout=timeout)
+    p = subprocess.run([config.current().sara_command, *args, "--json"], capture_output=True, text=True, timeout=timeout)
     rows = _lines(p.stdout)
     for r in rows:
         if r.get("ok") is False:
@@ -44,7 +44,7 @@ def cameras() -> dict[str, dict]:
 def follow(kinds: str = "motion,sound,lost") -> Iterator[tuple[str, dict]]:
     """Every new event record of every camera that writes event files, as (camera, record), until Sara's
     follow ends (then the caller starts it again)."""
-    p = subprocess.Popen([config.SARA, "events", "--follow", "--kind", kinds, "--json"],
+    p = subprocess.Popen([config.current().sara_command, "events", "--follow", "--kind", kinds, "--json"],
                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
     try:
         for line in p.stdout:
@@ -79,9 +79,17 @@ def look_still(camera: str, at: float | str, path: Path, zoom: str | None = None
     return run(args)[0]
 
 
-def clip(camera: str, t_from: float, t_to: float, path: Path, fps: float = 10, width: int = 1280) -> dict:
-    return run(["clip", camera, "--from", f"{t_from:.3f}", "--to", f"{t_to:.3f}", "--as", "video", "--fps",
-                str(fps), "--width", str(width), "-o", str(path)], timeout=120)[0]
+def clip(camera: str, t_from: float, t_to: float, path: Path, fps: float = 10, width: int = 1280,
+         as_: str = "video", speed: float = 1) -> dict:
+    """An MP4 (H.264) of a stretch: every picture at most fps a second (video), or the key pictures alone (keys:
+    one every 1 to 4 s, the cheap way to see minutes), played speed times as fast. Sara makes at most 15 minutes."""
+    args = ["clip", camera, "--from", f"{t_from:.3f}", "--to", f"{t_to:.3f}", "--as", as_, "--width", str(width),
+            "-o", str(path)]
+    if as_ == "video":
+        args += ["--fps", str(fps)]
+    if speed != 1:
+        args += ["--speed", f"{max(1.0, min(1000.0, speed)):.4g}"]
+    return run(args, timeout=180)[0]
 
 
 def note(camera: str, kind: str, by: str, t_from: float, t_to: float, text: str, data: dict,
@@ -95,8 +103,8 @@ def note(camera: str, kind: str, by: str, t_from: float, t_to: float, text: str,
 
 def restart(camera: str) -> None:
     """Restart one camera by its id, as it was launched (a headless camera stays headless)."""
-    if camera in config.NEVER:
+    if camera in config.never():
         raise SaraError("refused", f"{camera} is never restarted by Diane")
-    p = subprocess.run([config.SARA, "restart", camera], capture_output=True, text=True, timeout=120)
+    p = subprocess.run([config.current().sara_command, "restart", camera], capture_output=True, text=True, timeout=120)
     if p.returncode != 0:
         raise SaraError("failed", (p.stderr or p.stdout).strip()[-400:])

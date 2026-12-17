@@ -1,16 +1,14 @@
 """The first look: a small model judges one motion event (or a burst of them) from Sara's pictures."""
 from __future__ import annotations
 
-import base64
 import time
 from pathlib import Path
 from typing import Literal
 
-import anthropic
 from pydantic import BaseModel
 
-from . import config, sara
-from .policy import DEFAULT_SEVERITY, SITE_ORDERS, owner_text, parse_region, region_text
+from . import config, llm, sara
+from .policy import owner_text, parse_region, region_text, severity_guide, site_orders
 
 WHAT = Literal["person", "vehicle", "animal", "bird", "cat_or_dog", "light_change", "shadow", "weather",
                "insect_or_spider", "plants_wind", "screen_or_lamp", "camera_problem", "nothing_visible", "other"]
@@ -19,11 +17,11 @@ WHAT = Literal["person", "vehicle", "animal", "bird", "cat_or_dog", "light_chang
 class Verdict(BaseModel):
     real: bool          # something that matters to a person moved or appeared (not light, shadow, noise)
     what: WHAT
-    label: str          # short, Korean: "멧돼지 3마리", "직원 1명", "조명 변화"
+    label: str          # short, in the site's language: "3 wild boars", "1 staff member", "light change"
     count: int          # how many of the thing (0 when nothing real)
     severity: int       # 0 to 3, by the severity guide
     confidence: float   # 0 to 1
-    reason: str         # one short sentence, Korean: what in the pictures says so
+    reason: str         # one short sentence, in the site's language: what in the pictures says so
     escalate: bool      # true when the bigger model should look (unsure and it could matter, or severity 3)
 
 
@@ -51,13 +49,11 @@ Rules:
 - A person or an animal stands on the ground at a size that fits the place (feet or paws on the ground, smaller far
   away), and usually shows in more than one picture. Severity 3 for a person needs that.
 - escalate=true when severity is 3, or when you are unsure and it could be severity 2 or 3.
-- label and reason in Korean, short (label: a few words; reason: one sentence).
+- label and reason short (label: a few words; reason: one sentence), in the language the site's notes name.
 """
 
 
-def _image(path: Path) -> dict:
-    return {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
-                                        "data": base64.standard_b64encode(path.read_bytes()).decode()}}
+_image = llm.image          # a picture for any provider (diane/llm.py turns it into that provider's form)
 
 
 def pictures_dir(camera: str, t: float) -> Path:
@@ -100,7 +96,7 @@ def describe(camera: str, cam_info: dict, group: dict, policy_cam: dict, sheet: 
         f"key pictures that changed: {group['key_pictures']}; region {group.get('region') or 'none (sizes alone)'}.",
         "",
         "Severity guide for this camera:",
-        policy_cam.get("severity") or DEFAULT_SEVERITY,
+        severity_guide(policy_cam),
     ]
     if owner_text(camera):
         lines += [owner_text(camera)]
@@ -120,25 +116,15 @@ def describe(camera: str, cam_info: dict, group: dict, policy_cam: dict, sheet: 
     return content
 
 
-def judge(client: anthropic.Anthropic, model: str, effort: str, content: list) -> tuple[Verdict, object, int]:
-    t = time.monotonic()
-    resp = client.messages.parse(
-        model=model,
-        max_tokens=4096,
-        system=[{"type": "text", "text": SYSTEM + "\n" + SITE_ORDERS}],
-        messages=[{"role": "user", "content": content}],
-        output_config={"effort": effort},
-        output_format=Verdict,
-    )
-    ms = int((time.monotonic() - t) * 1000)
-    if resp.stop_reason == "refusal" or resp.parsed_output is None:
-        raise RuntimeError(f"no verdict (stop_reason {resp.stop_reason})")
-    v = resp.parsed_output
+def judge(model: llm.Model, content: list) -> tuple[Verdict, llm.Reply]:
+    """The small model's verdict on one event (any provider: diane/llm.py)."""
+    reply = model.ask(SYSTEM + "\n" + site_orders(), content, Verdict)
+    v = reply.parsed
     v.severity = max(0, min(3, int(v.severity)))
     v.confidence = max(0.0, min(1.0, float(v.confidence)))
     if not v.real:
         v.severity = 0
-    return v, resp.usage, ms
+    return v, reply
 
 
 def merge(camera: str, rows: list[dict]) -> dict:

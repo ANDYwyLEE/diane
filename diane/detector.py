@@ -1,12 +1,16 @@
 """The free middle tier: Ultralytics models (tools/vision_server.py, in venv-detect) on Sara's pictures.
 
-- the full picture of the moment Sara found the motion: noa's site model (this site's animals)
-- a short clip of the event: tracked by YOLO26x (COCO) and by YOLOE-26x with the camera's own vocabulary
+- the full picture of the moment Sara found the motion: the site's own model when the settings name one, else the
+  general model
+- a short clip of the event: tracked by the general model (YOLO26x, COCO) and by the open model (YOLOE-26x) with
+  the camera's own vocabulary; the server keeps the clip's best picture of the main thing, boxes drawn
+
+Without venv-detect (or with [vision] enabled = false) Diane goes on without it: the models judge from pictures alone.
 """
 from __future__ import annotations
 
 import json
-import os
+import logging
 import subprocess
 import threading
 from pathlib import Path
@@ -14,13 +18,16 @@ from pathlib import Path
 from . import config
 from .policy import overlap, parse_region
 
-PYTHON = os.environ.get("DIANE_VISION_PYTHON", str(config.HOME / "venv-detect" / "bin" / "python"))
-DEVICE = os.environ.get("DIANE_DETECT_DEVICE", "1")   # raptor's second GPU
+log = logging.getLogger("diane")
 
-# What the open model looks for when a camera's policy names nothing else (the site's subjects, in English).
-DEFAULT_VOCAB = ["person", "car", "truck", "van", "motorcycle", "bicycle", "tractor", "dog", "cat", "fox",
-                 "wild boar", "badger", "deer", "rabbit", "squirrel", "nutria", "rat", "duck", "goose", "swan",
-                 "heron", "cormorant", "hawk", "crow", "pigeon", "chicken", "bird", "horse", "smoke", "fire"]
+# What the open model looks for when a camera's policy names nothing else; the site's [site] vocab is added.
+GENERIC_VOCAB = ["person", "car", "truck", "bus", "van", "motorcycle", "bicycle", "dog", "cat", "bird", "horse",
+                 "cow", "sheep", "deer", "fox", "smoke", "fire"]
+
+
+def default_vocab() -> list[str]:
+    return list(dict.fromkeys(GENERIC_VOCAB + list(config.current().vocab)))
+
 
 MOVED = 0.02   # a track whose centre travels less than this (fraction of the diagonal) stood still
 WHOLE = 0.8    # a box over more than this part of the picture is the picture itself (night noise), not a thing
@@ -31,12 +38,21 @@ def whole(box) -> bool:
 
 
 class Vision:
-    def __init__(self, conf: float = 0.20):
-        self.args = [PYTHON, str(config.HOME / "tools" / "vision_server.py"), "--device", DEVICE, "--conf", str(conf)]
+    def __init__(self):
+        s = config.current()
+        self.python = s.vision_python or str(config.HOME / "venv-detect" / "bin" / "python")
+        self.enabled = bool(s.vision) and Path(self.python).exists()
+        if s.vision and not self.enabled:
+            log.warning("vision: %s is missing; the models judge from pictures alone (README: venv-detect)", self.python)
+        self.has_site = bool(s.site_model)
+        self.args = [self.python, str(config.HOME / "tools" / "vision_server.py"), "--device", str(s.vision_device),
+                     "--conf", str(s.vision_conf), "--general-model", s.general_model, "--open-model", s.open_model,
+                     *(["--site-model", s.site_model] if s.site_model else [])]
         self.p: subprocess.Popen | None = None
         self.lock = threading.Lock()
 
     def _start(self) -> None:
+        config.DATA.mkdir(parents=True, exist_ok=True)
         log = open(config.DATA / "vision.log", "a")
         self.p = subprocess.Popen(self.args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
                                   text=True, bufsize=1)
@@ -57,10 +73,16 @@ class Vision:
         return r
 
     def detect(self, image: Path, model: str = "site", vocab: list[str] | None = None) -> list[dict]:
+        if model == "site" and not self.has_site:
+            model = "general"
         return self.ask({"op": "detect", "model": model, "image": str(image), "vocab": vocab})["detections"]
 
-    def track(self, video: Path, model: str = "general", vocab: list[str] | None = None, fps: float = 10) -> dict:
-        return self.ask({"op": "track", "model": model, "video": str(video), "vocab": vocab, "fps": fps})
+    def track(self, video: Path, model: str = "general", vocab: list[str] | None = None, fps: float = 10,
+              best_image: Path | None = None) -> dict:
+        """Tracks in the clip; with best_image the server also writes the clip's best picture of its main thing
+        (the longest moving track, where it is largest and surest), every track's box drawn: reply["best"]."""
+        return self.ask({"op": "track", "model": model, "video": str(video), "vocab": vocab, "fps": fps,
+                         **({"best_image": str(best_image)} if best_image else {})})
 
     def close(self) -> None:
         if self.p and self.p.poll() is None:

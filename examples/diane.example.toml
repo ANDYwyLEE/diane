@@ -1,0 +1,104 @@
+# Diane's settings: copy to data/diane.toml (or point DIANE_CONFIG at it) and keep what you change.
+# Everything left out takes the default shown here. Restart Diane after a change.
+# The owner's facts about single cameras ("a spider is on this lens", "a party tonight") are not kept here:
+#   diane.py note CAMERA "..."      (data/owner.json; every model reads them, the supervisor cannot change them)
+
+[site]
+# What the site is and what you want watched, in your own words: every model reads this. Empty: a generic watch.
+about = """
+A family house with a garden and a drive; a gate on the street.
+Watch: people or vehicles where they should not be, above all at night; the garden shed; deer eating the roses.
+Delivery vans in the daytime are routine.
+"""
+language = "en"                   # labels, reports and messages: en, ko, fr, de, ... (Diane's own words: en or ko)
+quiet_hours = "23:00-07:00"       # only what is urgent is told at once in these hours; the rest waits for the digest
+never_touch = []                  # cameras Diane never changes or restarts (e.g. one that streams live)
+vocab = []                        # what the open model should look for here besides people, vehicles, pets, deer,
+                                  # foxes, birds, smoke and fire (English words: "wild boar", "heron", "forklift")
+# Your severity guide; empty: the generic one (0 nothing real, 1 routine, 2 for the report, 3 urgent).
+severity = ""
+
+# The two models. provider "anthropic" (Claude: `ant auth login`, or ANTHROPIC_API_KEY) or "openai": any server
+# that speaks the OpenAI Chat Completions API with pictures (OpenAI, Ollama, vLLM, llama.cpp, LM Studio).
+[models.triage]                   # the first look at every event that passes the free filters: fast and cheap
+provider = "anthropic"
+model = "claude-haiku-5-5"
+effort = "low"
+
+[models.supervisor]               # second looks, the one-line story of an episode, the cameras' reviews
+provider = "anthropic"
+model = "claude-opus-5-5"
+effort = "medium"
+fallbacks = true                  # a refusal is answered by another Claude model on the server's side
+
+# A local model instead (no key, no cost):
+# [models.triage]
+# provider = "openai"
+# base_url = "http://localhost:11434/v1"      # Ollama
+# model = "qwen2.5vl:7b"
+# json_mode = "schema"            # schema (structured outputs) | object | prompt, for servers without them
+# price = [0, 0]                  # USD per million tokens (input, output); a paid OpenAI-compatible service:
+# api_key_env = "OPENAI_API_KEY"  #   its price and the variable holding its key
+
+[budget]
+usd_per_day = 5.0                 # both models together; over it Diane only counts
+supervisor_share = 0.7            # the big model stops at this part of the day's budget; the small goes on
+
+[supervisor]
+review_every_hours = 8.0
+review_min_events = 5
+verify_min_severity = 2
+verify_per_camera_per_hour = 4
+verify_per_hour = 8
+verify_min_confidence = 0.6
+sara_changes = "propose"          # direct: the supervisor may change Sara's motion regions (and restart that camera)
+sara_change_min_hours = 6.0
+
+[watch]
+cameras = []                      # empty: every camera that writes event files
+workers = 4
+settle_seconds = 3.0
+
+[vision]                          # the free local object models (venv-detect; see the README)
+enabled = true
+device = "auto"                   # auto, cpu, 0, 1, ...
+conf = 0.20
+general_model = "yolo26x.pt"
+open_model = "yoloe-26x-seg.pt"
+site_model = ""                   # a detector trained for your site, run on the full still (else the general one)
+site_model_about = ""             # what it knows: "COCO plus fox, badger, wild boar"
+
+[sara]
+command = "sara"                  # the sara command (default: on PATH, else ~/sara/sara)
+ini = ""                          # its cameras.ini (default: beside the command)
+
+[media]
+keep_pictures_days = 30           # every first look's pictures
+keep_media_days = 365             # each real episode's picture, clip and timelapse (data/media)
+keep_false_clips = false
+timelapse_from_s = 180            # an episode at least this long gets a timelapse
+timelapse_seconds = 30
+
+# Where messages go. None: only data/alerts.jsonl, the day's report and its gallery page (data/reports).
+[notify]
+quiet_hours = "23:00-07:00"
+digest_at = "07:30"               # what was held in the quiet hours goes as one digest
+
+# Telegram: make a bot with @BotFather, put its token in a file only you can read
+# (chmod 600 ~/.config/diane/telegram.token), write to the bot once, then run `diane.py telegram-setup`.
+# [[notify.channels]]
+# type = "telegram"
+# name = "owner"
+# token_file = "~/.config/diane/telegram.token"
+# chat_id_file = "~/.config/diane/telegram.chat"
+# min_severity = 2                # sent at once by day, held for the digest in the quiet hours
+# urgent = true                   # what the big model says cannot wait goes at any hour
+# video = true                    # the clip (or the timelapse of a long episode) after the picture
+
+# Any other messenger: a command that gets one JSON object on its standard input (kind, camera, title, text,
+# severity, time, picture, video, urgent): ntfy, Slack, e-mail, a webhook with curl.
+# [[notify.channels]]
+# type = "command"
+# name = "hook"
+# command = ["/usr/local/bin/my-notify"]
+# min_severity = 1

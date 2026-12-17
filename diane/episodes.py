@@ -151,7 +151,6 @@ class Episodes:
 
 def plain_label(ep: dict) -> str:
     """The episode told without a model: its most frequent first-look label, its length and its events."""
+    from .words import span, w
     top = ep["labels"].most_common(1)[0][0] if ep["labels"] else "?"
-    mins = max(0.0, ep["t_last"] - ep["t_start"]) / 60
-    span = f"{mins:.0f}분" if mins >= 1 else f"{ep['t_last'] - ep['t_start']:.0f}초"
-    return f"{top} ({span}, 이벤트 {ep['events']}건)"
+    return w("plain", label=top, span=span(max(0.0, ep["t_last"] - ep["t_start"])), events=w("events", n=ep["events"]))

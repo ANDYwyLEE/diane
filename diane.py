@@ -8,6 +8,12 @@
   diane last [N]                  the newest verdicts
   diane label VERDICT right|wrong [--what WHAT] [--severity N] [--text TEXT]   the owner's word on a verdict
   diane policy [CAMERA]           the policy now
+  diane note CAMERA [TEXT...]     the owner's facts about a camera (* for all); --clear N removes one
+  diane keep EPISODE... | --day DAY   make (again) a real episode's picture, clip and timelapse; the day's gallery
+  diane gallery [DAY]             the day's page of real episodes (data/reports/DAY.html)
+  diane notify-test               a test message on every channel of [notify]
+  diane telegram-setup            after writing to your bot once: saves the chat id (never shown) for [notify]
+  diane prune                     deletes pictures and media older than the settings keep
 """
 from __future__ import annotations
 
@@ -18,6 +24,8 @@ import sys
 import time
 
 sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__)))
+
+from pathlib import Path  # noqa: E402
 
 from diane import config  # noqa: E402
 from diane.ledger import Ledger, day_of  # noqa: E402
@@ -33,7 +41,7 @@ def cmd_status(a) -> None:
     for r in rows:
         print(f"  {r['camera']:<20} looked {r['n']:>4}  real {r['r'] or 0:>4}")
     n = led.q("SELECT COUNT(*) FROM incidents WHERE created>?", (t0,))[0][0]
-    print(f"incidents today: {n}; spent today ${led.spent_today():.4f} of ${config.Settings.load().budget_usd_per_day:.2f}")
+    print(f"incidents today: {n}; spent today ${led.spent_today():.4f} of ${config.current().budget_usd_per_day:.2f}")
 
 
 def cmd_last(a) -> None:
@@ -90,6 +98,93 @@ def cmd_note(a) -> None:
                 print(f"{cam} {i}. {n['since']}: {n['text']}")
 
 
+def cmd_keep(a) -> None:
+    """A real episode's keepsake, made again (or for the first time, for episodes told before Diane kept them):
+    the representative look gets a best picture from its clip when it has none."""
+    from diane import media, report
+    from diane.detector import Vision
+    led = Ledger()
+    if a.day:
+        t0 = time.mktime(time.strptime(a.day, "%Y-%m-%d"))
+        ids = [r[0] for r in led.q("SELECT id FROM episodes WHERE family='real' AND status='closed' AND t_start "
+                                   "BETWEEN ? AND ? ORDER BY t_start", (t0, t0 + 86400))]
+    else:
+        ids = a.episodes
+    vision = Vision()
+    days = set()
+    try:
+        for eid in ids:
+            ep = dict(led.q("SELECT * FROM episodes WHERE id=?", (eid,))[0])
+            for lk in media.looks(led, eid):            # clips of looks recorded before the ledger kept their path
+                det = led.q("SELECT id, full FROM detections WHERE verdict_id=?", (lk["id"],))
+                if det and not lk["clip"] and det[0]["full"]:
+                    clip = Path(det[0]["full"]).with_name(Path(det[0]["full"]).name.replace("-full.jpg", "-clip.mp4"))
+                    if clip.exists():
+                        led.update("detections", det[0]["id"], clip=str(clip))
+            lk = media.choose(media.looks(led, eid))
+            if lk and not lk["best"] and lk["clip"] and vision.enabled:
+                det = led.q("SELECT id FROM detections WHERE verdict_id=?", (lk["id"],))
+                for model in ("general", "open"):
+                    from diane.detector import default_vocab
+                    r = vision.track(Path(lk["clip"]), model, default_vocab() if model == "open" else None,
+                                     best_image=Path(lk["clip"]).with_name(Path(lk["clip"]).stem.replace("-clip", "") + f"-best-{model[0]}.jpg"))
+                    if r.get("best"):
+                        led.update("detections", det[0]["id"], best=json.dumps(r["best"]))
+                        break
+            kept = media.keep(led, ep, sheet=ep.get("sheet"))
+            led.update("episodes", eid, media=json.dumps(kept))
+            days.add(time.strftime("%Y-%m-%d", time.localtime(ep["t_start"])))
+            print(f"ep{eid} {ep['camera']} {ep['label']}: {', '.join(k for k in kept if k != 'look') or 'nothing'}")
+    finally:
+        vision.close()
+    for day in sorted(days):
+        print(report.gallery(led, day))
+
+
+def cmd_gallery(a) -> None:
+    from diane import report
+    print(report.gallery(Ledger(), a.day))
+
+
+def cmd_notify_test(a) -> None:
+    from diane import notify
+    s = config.current()
+    n = notify.Notifier({"quiet_hours": s.quiet_hours, **s.notify}, config.DATA, s.lang)
+    print(n.test() or "no channel in [notify] (see examples/diane.example.toml)")
+
+
+def cmd_telegram_setup(a) -> None:
+    """Finds the chat that wrote to the bot and writes its id where the channel reads it, without showing it."""
+    import os
+    from diane import notify
+    s = config.current()
+    ch = next((c for c in s.notify.get("channels", []) if c.get("type") == "telegram"), None)
+    if ch is None:
+        sys.exit("no telegram channel in [notify] (see examples/diane.example.toml)")
+    token = os.environ.get(ch.get("token_env", "DIANE_TELEGRAM_TOKEN"), "")
+    if not token and ch.get("token_file"):
+        token = Path(ch["token_file"]).expanduser().read_text().strip()
+    if not token:
+        sys.exit("no token: put the bot's token in token_file (chmod 600) or the token_env variable")
+    chats = notify.telegram_chats(token, ch.get("api_base", "https://api.telegram.org"))
+    if not chats:
+        sys.exit("the bot has no message yet: write anything to it in Telegram, then run this again")
+    chats = [c for c in chats if (c["type"] != "private") == a.group] or chats
+    if len(chats) > 1:
+        print(f"{len(chats)} {'group' if a.group else 'private'} chats wrote to the bot; the newest is used")
+    chat = chats[-1]
+    target = Path(ch.get("chat_id_file", "~/.config/diane/telegram.chat")).expanduser()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(str(chat["id"]) + "\n")
+    target.chmod(0o600)
+    print(f"saved the {chat['type']} chat's id to {target}; now: diane.py notify-test")
+
+
+def cmd_prune(a) -> None:
+    from diane import media
+    print(media.prune() or "nothing older than the settings keep")
+
+
 def cmd_run(a) -> None:
     from diane.watch import Diane
     Diane(dry=a.dry).run()
@@ -112,6 +207,13 @@ def main() -> None:
     p.add_argument("camera"); p.add_argument("text", nargs="*"); p.add_argument("--clear", type=int)
     p.set_defaults(f=cmd_note)
     p = sub.add_parser("policy"); p.add_argument("camera", nargs="?"); p.set_defaults(f=cmd_policy)
+    p = sub.add_parser("keep"); p.add_argument("episodes", nargs="*", type=int); p.add_argument("--day")
+    p.set_defaults(f=cmd_keep)
+    p = sub.add_parser("gallery"); p.add_argument("day", nargs="?"); p.set_defaults(f=cmd_gallery)
+    sub.add_parser("notify-test").set_defaults(f=cmd_notify_test)
+    p = sub.add_parser("telegram-setup"); p.add_argument("--group", action="store_true")
+    p.set_defaults(f=cmd_telegram_setup)
+    sub.add_parser("prune").set_defaults(f=cmd_prune)
     a = ap.parse_args()
     a.f(a)
 
