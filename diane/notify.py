@@ -3,8 +3,10 @@
 A channel is Telegram (a bot of the owner's, through the Bot API) or a command: any program, given each item as one
 JSON object on its standard input, which is how ntfy, Slack, e-mail or a webhook with curl are plugged in. Another
 kind is a subclass of Channel entered in CHANNELS. Urgent things go at once, at any hour; the rest go at once outside
-quiet hours, wait inside them and come as one digest after digest_at. What waits, and the day each channel's digest
-last went, live in the state folder, so a restart loses nothing.
+quiet hours, wait inside them and come as one digest after digest_at. A channel may keep a band below its
+min_severity for the digest alone (digest_min_severity): what is of interest but not worth a message now waits, at
+any hour, for the next morning's digest. What waits, and the day each channel's digest last went, live in the state
+folder, so a restart loses nothing.
 
 A channel with auto = false hears nothing by itself: only what is sent to it by name (Notifier.send_to: the owner's or the supervisor's
 message, a chat's answer). What a Telegram channel sent, with the item's ref, is kept in notify-sent.jsonl, so that a
@@ -378,6 +380,8 @@ class Channel:
     def __init__(self, name: str, cfg: dict, lang: str):
         self.name, self.cfg = name, cfg
         self.min_severity = int(cfg.get("min_severity", 2))
+        dm = cfg.get("digest_min_severity")         # from it up to min_severity: held for the next digest, any hour
+        self.digest_min_severity = int(dm) if dm is not None else None
         self.urgent = bool(cfg.get("urgent", True))
         self.auto = bool(cfg.get("auto", True))     # false: only what is sent to it by name
         self.language = re.split(r"[-_.]", str(cfg.get("language") or lang or "en"))[0].lower()
@@ -387,6 +391,10 @@ class Channel:
     def lang(self) -> str:
         """The language of this channel's marks: its own when Diane has words in it, else English."""
         return _lang(self.language)
+
+    def for_digest(self, item: Item) -> bool:
+        """Below min_severity, but of interest for the next morning's digest (digest_min_severity)."""
+        return self.digest_min_severity is not None and int(item.severity) >= self.digest_min_severity
 
     def skips(self, item: Item) -> bool:
         """A skip rule takes the item: its camera, and everything it saw among the rule's `what` (an urgent item
@@ -648,8 +656,8 @@ class Notifier:
                     out[ch.name] = "skipped"
                 elif item.urgent and ch.urgent:
                     out[ch.name] = self._deliver(ch, ch.deliver, it)
-                elif int(item.severity) < ch.min_severity and not first:
-                    out[ch.name] = "skipped"            # a follow-up of what this channel was told goes on
+                elif int(item.severity) < ch.min_severity and not first:   # a follow-up of what was told goes on
+                    out[ch.name] = self._hold(ch, item, now) if ch.for_digest(item) else "skipped"
                 elif self.quiet_at(now):
                     out[ch.name] = self._hold(ch, item, now)
                 else:
@@ -661,7 +669,8 @@ class Notifier:
     def wants(self, item: Item) -> bool:
         """Whether some automatic channel would take the item now or hold it (before paying for a translation)."""
         return any(ch.auto and not ch.skips(item) and ((item.urgent and ch.urgent) or
-                   int(item.severity) >= ch.min_severity or (item.thread and self.thread_of(ch, item)))
+                   int(item.severity) >= ch.min_severity or ch.for_digest(item) or
+                   (item.thread and self.thread_of(ch, item)))
                    for ch in self.channels)
 
     def languages(self) -> set[str]:
@@ -702,7 +711,7 @@ class Notifier:
                 return {}
             today, state, out = _day(now), self._read_state(), {}
             for ch in self.channels:
-                mine = [(raw, it) for raw, name, it in held if name == ch.name]
+                mine = [(raw, it) for raw, name, it in held if name == ch.name and self._due(raw, now)]
                 st = state.get(ch.name) or {}
                 if not mine or st.get("day") == today or now - float(st.get("failed_at") or 0) < DIGEST_RETRY_S:
                     continue
@@ -721,6 +730,18 @@ class Notifier:
             return {}
         finally:
             self._tick_lock.release()
+
+    def _due(self, raw: str, now: float) -> bool:
+        """Whether a held item goes in the digest due now: one held in the quiet hours does, and one held outside
+        them (digest_min_severity) only when it was held before today's digest_at: the rest wait for the next."""
+        try:
+            at = float(json.loads(raw).get("held_at") or 0)
+        except (ValueError, TypeError, AttributeError):
+            return True
+        if self.quiet_at(at):
+            return True
+        lt = time.localtime(now)
+        return at < time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1)) + self.digest_at * 60
 
     def send_to(self, name: str, item: Item) -> str:
         """The item on the channel of that name now, whatever its severity, the hour or the channel's auto: "sent",

@@ -210,6 +210,42 @@ def test_below_min_severity_is_skipped(tmp_path, stub, token):
     assert n.send(Item("episode", "etang", "Ducks", severity=2, t_start=at(12)), now=at(12)) == {"owner": "sent"}
 
 
+def test_of_interest_waits_for_the_next_morning_digest_at_any_hour(tmp_path, stub, token):
+    """digest_min_severity: below min_severity but of interest is held for the next digest, by night and by day."""
+    cfg = {"quiet_hours": "", "digest_at": "07:30", "channels": [tg(stub, min_severity=3, digest_min_severity=2)]}
+    n = Notifier(cfg, tmp_path / "state")
+    fox = Item("episode", "etang", "A fox", severity=2, t_start=at(2))
+    assert n.wants(fox)
+    assert n.send(fox, now=at(2)) == {"owner": "held"}
+    assert n.send(Item("episode", "etang", "Ducks", severity=1, t_start=at(3)), now=at(3)) == {"owner": "skipped"}
+    assert n.send(Item("incident", "etang", "Fire", severity=3, t_start=at(4)), now=at(4)) == {"owner": "sent"}
+    assert n.tick(now=at(7, 0)) == {}                                    # before digest_at
+    assert n.tick(now=at(7, 31)) == {"owner": "sent"}
+    assert stub.calls[-1]["json"]["text"] == "Overnight: 1 item\n02:00 etang [severity 2] A fox"
+
+    boar = Item("episode", "gate", "A boar", severity=2, t_start=at(10))
+    assert n.send(boar, now=at(10)) == {"owner": "held"}                 # by day too: it waits for the morning
+    assert n.tick(now=at(10, 5)) == {} and n.tick(now=at(23, 0)) == {}
+    assert n.tick(now=at(7, 31, day=18)) == {"owner": "sent"}
+    assert stub.calls[-1]["json"]["text"] == "Overnight: 1 item\n10:00 gate [severity 2] A boar"
+
+    n2 = Notifier(cfg, tmp_path / "state2")                              # a day whose digest has not gone yet
+    assert n2.send(Item("episode", "gate", "A deer", severity=2, t_start=at(9)), now=at(9)) == {"owner": "held"}
+    assert n2.tick(now=at(9, 5)) == {}                                   # held after today's digest_at
+    assert n2.tick(now=at(7, 31, day=18)) == {"owner": "sent"}
+
+
+def test_a_skip_rule_with_urgent_takes_urgent_items_too(stub, token, tmp_path):
+    rule = {"camera": "gate", "what": ["vehicle", "person"], "urgent": True}
+    n = Notifier({"channels": [tg(stub, skip=[rule], min_severity=3, digest_min_severity=2)]}, tmp_path)
+    assert n.send(Item("incident", "gate", "a car stops", severity=3, what=["vehicle"], urgent=True)) == \
+        {"owner": "skipped"}
+    assert n.send(Item("episode", "gate", "a person", severity=2, what=["person"])) == {"owner": "skipped"}
+    assert n.held() == {}                                                # skipped: not held for the digest either
+    assert n.send(Item("incident", "gate", "the camera is covered", severity=3, what=["camera_problem"],
+                       urgent=True)) == {"owner": "sent"}
+
+
 def test_long_text_gives_a_short_caption_then_the_text(tmp_path, stub, token):
     text = " ".join(f"word{k}" for k in range(400))
     n = Notifier({"channels": [tg(stub)]}, tmp_path / "state")

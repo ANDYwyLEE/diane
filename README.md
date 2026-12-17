@@ -41,7 +41,8 @@ Severity: 0 nothing real (light, shadow, rain, insects, screens), 1 routine, 2 o
   has its language (the observer's model translates) and skip rules (what another system already tells). Telegram
   (picture with the story, then the clip), or any command you give (ntfy,
   Slack, e-mail, a webhook). Urgent things go at once at any hour; things of interest go at once by day and in one
-  digest after the quiet hours.
+  digest after the quiet hours, or, on a channel that takes only what is urgent at once, all in the next
+  morning's digest.
 - **A chat** (`[chat]`): ask Diane in its Telegram chats, in words, by voice, with a photo or a file: "what is
   at the gate now?", "show me this morning's deer", "the last two minutes of the drive". It shows "typing..."
   while it looks, answers from the live pictures, sends kept pictures and clips, and makes clips of the last

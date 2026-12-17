@@ -127,6 +127,8 @@ digest_at = "07:30"               # what was held in the quiet hours goes as one
 # token_file = "~/.config/diane/telegram.token"
 # chat_id_file = "~/.config/diane/telegram.chat"
 # min_severity = 2                # sent at once by day, held for the digest in the quiet hours
+# digest_min_severity = 2         # with min_severity = 3: severity 2 is not sent at once but held, at any hour,
+#                                 # for the next digest (the morning report); unset: below min_severity is not sent
 # urgent = true                   # what the operator says cannot wait goes at any hour
 # video = true                    # the clip (or the timelapse of a long episode) after the picture
 # language = "fr"                 # this channel's language, when not the site's: the observer's model translates
