@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 from typing import Iterator
@@ -57,8 +58,16 @@ def follow(kinds: str = "motion,sound,lost") -> Iterator[tuple[str, dict]]:
             for ev in row.get("events") or []:
                 yield row.get("camera"), ev
     finally:
-        p.kill()
-        p.wait()
+        _end(p)
+
+
+def _end(p: subprocess.Popen) -> None:
+    """Ends Sara's process. On Windows sara.bat runs Sara's Python under cmd.exe, and a kill ends only cmd.exe:
+    taskkill ends the whole tree."""
+    if os.name == "nt" and p.poll() is None:
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
+    p.kill()
+    p.wait()
 
 
 def events(camera: str, t_from: float, t_to: float, kinds: str = "motion", limit: int = 1000) -> list[dict]:

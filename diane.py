@@ -29,7 +29,11 @@ import logging
 import sys
 import time
 
-sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__)))
+if sys.version_info < (3, 11):      # tomllib, and the anthropic package Diane needs, start there
+    sys.exit(f"Diane needs Python 3.11 or newer, and this is {sys.version.split()[0]} ({sys.executable}): "
+             "docs/INSTALL.md, step 2, says which Python to make the venv with")
+
+sys.path.insert(0,__import__("os").path.dirname(__import__("os").path.abspath(__file__)))
 
 from pathlib import Path  # noqa: E402
 
