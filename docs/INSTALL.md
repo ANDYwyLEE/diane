@@ -81,12 +81,15 @@ each camera every few hours and answers the chat. `[models.observer]` and `[mode
 | provider | observer | operator | how it is paid | set up |
 |---|---|---|---|---|
 | `anthropic` (default) | Claude Haiku 5.5 | Claude Opus 5.5 | per token, from API credits | `ant auth login` (Anthropic's CLI), or `ANTHROPIC_API_KEY` |
-| `claude-code` | Claude Haiku 5.5 | Claude Opus 5.5 | a Claude subscription: its limits, shared with your other Claude use | Claude Code installed and signed in (`claude`); set an API `fallback` for when the subscription is near its limits |
+| `claude-code` | Claude Haiku 5.5 | Claude Opus 5.5 | a Claude subscription: its limits, shared with your other Claude use | Claude Code installed (`curl -fsSL https://claude.ai/install.sh \| bash`; on Windows, in PowerShell, `irm https://claude.ai/install.ps1 \| iex`) and signed in by the owner on that machine; set an API `fallback` for when the subscription is near its limits |
 | `openai` with OpenAI | a vision model | a vision model | per token | `OPENAI_API_KEY`; newer models: `max_tokens_field = "max_completion_tokens"` |
 | `openai` with Gemini | a vision model | a vision model | per token | `base_url = "https://generativelanguage.googleapis.com/v1beta/openai/"`, `api_key_env = "GEMINI_API_KEY"` |
 | `openai` with a local server | e.g. `qwen2.5vl:7b` on Ollama | possible, slow for reviews | free, your GPU | `base_url = "http://localhost:11434/v1"` |
 
-The example settings show each one. Claude is what Diane is tuned and used with; the `openai` provider is tested
+The owner signs in to Claude Code on the machine itself: `claude auth login` (the installer puts `claude` in
+`~/.local/bin`, which may not be on the `PATH`; Diane looks there). Over ssh it prints a link to open in any browser
+and asks for the code that page shows: the owner types it there, never into a chat with an agent (whoever holds the
+code holds the subscription). The example settings show each provider. Claude is what Diane is tuned and used with; the `openai` provider is tested
 against a stand-in server, not against each service: before you switch a role, try the model on your own past
 events (`venv/bin/python tools/try_observer.py --provider openai --base-url URL --model ID EVENT_ID ...`). For a
 service with a price, give `price = [input, output]` (USD per million tokens) so the daily budget counts it.
@@ -119,7 +122,7 @@ venv/bin/python diane.py run
 
 On Windows: `venv\Scripts\python diane.py run --dry`. A dry run shows the install whole without a model: Diane
 follows Sara's events, takes their pictures and fills the ledger (`diane.py status`), and calls no model; it ran so,
-with the example settings as they are, on the iMac and the Windows PC above.
+with the example settings as they are, on the iMac and the Windows PC above. With both roles on `claude-code` (signed in there by the owner) the same machines answered `diane.py ask` on a camera's still through Opus in 4 to 5 seconds and gave Haiku's first look to live events.
 
 As a service, on Linux: `cp deploy/diane.service ~/.config/systemd/user/ && systemctl --user enable --now diane`.
 On macOS and Windows Diane runs in a terminal for now (no service file for launchd or the Task Scheduler yet).
