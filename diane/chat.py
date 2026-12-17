@@ -482,7 +482,8 @@ class Listener:
                         self.joined(u["my_chat_member"])
                     m = u.get("message")
                     if m:
-                        self.seen(m.get("chat") or {})
+                        if (m.get("left_chat_member") or {}).get("id") != self.me.get("id"):
+                            self.seen(m.get("chat") or {})
                         self.take(m)
                 if ups:
                     self._offset(offset)
@@ -536,6 +537,15 @@ class Listener:
                      "" if known else " that is not one of Diane's chats yet (diane.py telegram-setup --group)")
         elif status in ("left", "kicked"):
             log.info("chat: the bot left a %s", chat.get("type"))
+            try:                                            # telegram-setup must not take a chat it left
+                seen = json.loads(self.seen_path.read_text())
+                if seen.pop(str(chat.get("id")), None) is not None:
+                    tmp = self.seen_path.with_suffix(".tmp")
+                    tmp.write_text(json.dumps(seen))
+                    tmp.chmod(0o600)
+                    tmp.replace(self.seen_path)
+            except (OSError, ValueError):
+                pass
 
     def take(self, m: dict) -> None:
         chat = str((m.get("chat") or {}).get("id"))
