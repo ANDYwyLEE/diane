@@ -223,3 +223,33 @@ def test_episodes_ducks(tmp_path):
     eps.close(ep, "오리 떼 30마리", "", 1, False, None, 0.0, "plain")
     assert led.q("SELECT status, label FROM episodes")[0]["status"] == "closed"
     assert Episodes(led).open == {}                                         # nothing open after a restart
+
+
+def test_second_look_stands_over_the_first(tmp_path):
+    """A tractor in the daytime: the small model said 3, the big model's second look said 2; the episode is 2.
+    A first look the big model rejected counts 0."""
+    from types import SimpleNamespace
+    from diane.episodes import Episodes
+    from diane.ledger import Ledger
+    led = Ledger(tmp_path / "l.sqlite3")
+    eps = Episodes(led)
+    pc = {"episode_gap_s": 300, "episode_sample_s": 60}
+    vis = {"tracks_all": [], "site_in": []}
+    t0 = 1_000_000.0
+    v3 = SimpleNamespace(real=True, severity=3, count=1, label="트랙터", what="vehicle")
+    vid = led.insert("verdicts", event_id=1, camera="dual_cam1", model="m", severity=3, created=t0)
+    ep, _ = eps.add_look("dual_cam1", {"t_from": t0, "t_to": t0 + 2, "events": 1}, v3, vis, vid, pc)
+    assert ep["severity"] == 3 and led.episode_severity(ep["id"]) == 3
+    led.insert("incidents", camera="dual_cam1", verdict_id=vid, confirmed=1, severity=2, label="낮 트랙터",
+               report="r", created=t0 + 20)
+    assert led.episode_severity(ep["id"]) == 2
+    assert eps.second_look(ep["id"]) is ep and ep["severity"] == 2 and ep["verified"] == 1
+    v2 = SimpleNamespace(real=True, severity=2, count=1, label="트랙터 2", what="vehicle")
+    vid2 = led.insert("verdicts", event_id=2, camera="dual_cam1", model="m", severity=2, created=t0 + 60)
+    eps.add_look("dual_cam1", {"t_from": t0 + 60, "t_to": t0 + 62, "events": 1}, v2, vis, vid2, pc)
+    led.insert("incidents", camera="dual_cam1", verdict_id=vid2, confirmed=0, severity=2, label="기각",
+               report="r", created=t0 + 80)
+    assert led.episode_severity(ep["id"]) == 2                              # the rejected look counts 0
+    assert led.second_look(vid2)["label"] == "기각"
+    eps.due(now=t0 + 62 + 301)
+    assert eps.second_look(ep["id"]) is None                                # over: the caller mends the row

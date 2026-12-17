@@ -116,6 +116,20 @@ class Episodes:
         self.ledger.update("verdicts", vid, episode_id=ep["id"])
         return ep, new
 
+    def second_look(self, episode_id: int) -> dict | None:
+        """The big model looked again at one of the episode's first looks: its severity now stands for that look.
+        Returns the episode while it is open, None when it is over (the caller mends the closed row)."""
+        sev = self.ledger.episode_severity(episode_id)
+        with self.lock:
+            for ep in list(self.open.values()) + self._closing:
+                if ep["id"] == episode_id:
+                    if sev is not None:
+                        ep["severity"] = sev
+                    ep["verified"] = 1
+                    self._save(ep)
+                    return ep
+        return None
+
     def due(self, now: float | None = None, gaps: dict | None = None) -> list[dict]:
         """Episodes that are over: quiet for their gap, or two hours long. They leave the open set."""
         now = now or time.time()

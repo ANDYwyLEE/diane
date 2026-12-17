@@ -199,8 +199,10 @@ class Supervisor:
     def tell(self, ep: dict, cam_info: dict) -> tuple[EpisodeSummary, float, str | None]:
         cam = ep["camera"]
         pc = self.policy.camera(cam)
-        looks = self.ledger.q("SELECT t_from, label, what, count, severity, confidence, reason, zoom, sheet FROM "
-                              "verdicts WHERE episode_id=? ORDER BY t_from", (ep["id"],))
+        looks = self.ledger.q("SELECT v.t_from, v.label, v.what, v.count, v.severity, v.confidence, v.reason, v.zoom, "
+                              "v.sheet, i.confirmed AS i_confirmed, i.severity AS i_severity, i.label AS i_label "
+                              "FROM verdicts v LEFT JOIN incidents i ON i.verdict_id = v.id WHERE v.episode_id=? "
+                              "ORDER BY v.t_from", (ep["id"],))
         lines = [
             f"Camera: {cam} ({cam_info.get('name') or ''}); shows: {cam_info.get('description') or 'not given'}",
             f"Episode: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(ep['t_start']))} to "
@@ -215,7 +217,9 @@ class Supervisor:
         ]
         for v in looks[-30:]:
             lines.append(f"- {time.strftime('%H:%M:%S', time.localtime(v['t_from']))} {v['label']} {v['what']} "
-                         f"n{v['count']} s{v['severity']} c{v['confidence']:.2f} {v['reason']}")
+                         f"n{v['count']} s{v['severity']} c{v['confidence']:.2f} {v['reason']}"
+                         + (f" [your second look: {'confirmed' if v['i_confirmed'] else 'rejected'}, "
+                            f"s{v['i_severity']}, {v['i_label']}]" if v["i_severity"] is not None else ""))
         content: list = [{"type": "text", "text": "\n".join(lines)}]
         sheet = pictures_dir(cam, ep["t_start"]) / f"ep{ep['id']}-sheet.jpg"
         try:

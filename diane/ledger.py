@@ -131,6 +131,18 @@ class Ledger:
         r = self.q("SELECT MAX(created) FROM changes WHERE camera=? AND what=? AND applied=1", (camera, what))
         return r[0][0]
 
+    def episode_severity(self, episode_id: int) -> int | None:
+        """The episode's severity with the big model's second look in place of the small model's first look it
+        checked (a first look it rejected counts 0)."""
+        return self.q("SELECT MAX(CASE WHEN i.id IS NULL THEN v.severity WHEN i.confirmed THEN i.severity ELSE 0 END) "
+                      "FROM verdicts v LEFT JOIN incidents i ON i.verdict_id = v.id WHERE v.episode_id=?",
+                      (episode_id,))[0][0]
+
+    def second_look(self, verdict_id: int):
+        """The big model's second look at a first look, or None."""
+        r = self.q("SELECT * FROM incidents WHERE verdict_id=? ORDER BY id DESC LIMIT 1", (verdict_id,))
+        return r[0] if r else None
+
     def last_review(self, camera: str) -> float | None:
         return self.q("SELECT MAX(created) FROM reviews WHERE camera=?", (camera,))[0][0]
 

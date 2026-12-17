@@ -192,6 +192,7 @@ class Diane:
                                         and self.ledger.verifies_last_hour() < self.s.verify_per_hour)):
             self.verify_q.put(vid)
             ep["verified"] = 1
+            self.ledger.update("episodes", ep["id"], verified=1)
         elif v.severity >= self.s.verify_min_severity or v.escalate:
             self.ledger.update("verdicts", vid, unverified=why or "no local evidence, unsure")
 
@@ -283,12 +284,32 @@ class Diane:
                 log.info("verified %s: %s s%d confirmed=%s notify=%s", row["camera"], inc["label"], inc["severity"],
                          bool(inc["confirmed"]), bool(inc["notify_now"]))
                 report.incident(self.ledger, inc)
+                self.mend_episode(row["episode_id"])
                 if inc["confirmed"] and inc["severity"] >= 1:
                     sara.note(row["camera"], "diane", "diane-second-look", row["t_from"], row["t_to"], inc["label"],
                               {"severity": inc["severity"], "incident": iid, "notify_now": bool(inc["notify_now"])},
                               region=row["region"] or None)
             except Exception as e:
                 log.exception("verify %s: %s", vid, e)
+
+    def mend_episode(self, eid) -> None:
+        """The second look stands over the first look it checked: in the open episode, or in one already told
+        plainly (a verify can come back after its episode closed)."""
+        if not eid:
+            return
+        eid = int(eid)
+        if self.episodes.second_look(eid) is not None:
+            return
+        rows = self.ledger.q("SELECT status, told_by, looks, first_verdict, family FROM episodes WHERE id=?", (eid,))
+        if not rows or rows[0]["status"] != "closed" or rows[0]["told_by"] != "plain" or rows[0]["family"] != "real":
+            return
+        sev = self.ledger.episode_severity(eid)
+        values = {"verified": 1, **({"severity": sev} if sev is not None else {})}
+        inc = self.ledger.second_look(rows[0]["first_verdict"]) if rows[0]["looks"] == 1 else None
+        if inc is not None:
+            values.update(label=inc["label"], report=inc["report"])
+        self.ledger.update("episodes", eid, **values)
+        log.info("episode %s mended after its second look: s%s", eid, sev)
 
     # -- the supervisor's regular review
     def reviewer(self) -> None:
@@ -383,7 +404,9 @@ class Diane:
 
     def tell(self, ep: dict) -> None:
         cam = ep["camera"]
-        label, rep, sev, notify, sheet, cost, by = plain_label(ep), "", ep["severity"], False, None, 0.0, "plain"
+        sev = self.ledger.episode_severity(ep["id"])        # the second looks stand over the first looks they checked
+        label, rep, sev, notify, sheet, cost, by = (plain_label(ep), "", ep["severity"] if sev is None else sev,
+                                                    False, None, 0.0, "plain")
         lasted = ep["t_last"] - ep["t_start"]
         if ep["family"] == "real" and (ep["looks"] >= 2 or lasted >= 60) and self.sup and not self.opus_over_budget():
             out, cost, sheet = self.sup.tell(ep, self.info(cam))
@@ -392,6 +415,9 @@ class Diane:
             v = self.ledger.q("SELECT label, reason FROM verdicts WHERE id=?", (ep["first_verdict"],))
             if v and ep["looks"] == 1:
                 label, rep = v[0]["label"], v[0]["reason"]
+                inc = self.ledger.second_look(ep["first_verdict"])
+                if inc is not None:
+                    label, rep = inc["label"], inc["report"]
         self.episodes.close(ep, label, rep, sev, notify, sheet, cost, by)
         log.info("episode %s %s %s~%s: %s (s%d, %d events, %d looks%s)", ep["id"], cam,
                  time.strftime("%H:%M", time.localtime(ep["t_start"])), time.strftime("%H:%M", time.localtime(ep["t_last"])),
