@@ -170,7 +170,13 @@ def cmd_telegram_setup(a) -> None:
     api = ch.get("api_base", "https://api.telegram.org")
 
     def wanted():                       # the chats of the kind asked for (a person's, or a group's with --group)
-        return [c for c in notify.telegram_chats(token, api) if (c["type"] != "private") == a.group]
+        try:
+            return [c for c in notify.telegram_chats(token, api) if (c["type"] != "private") == a.group]
+        except RuntimeError as e:       # a passing network fault while waiting: try again; at once: say it
+            if not a.wait:
+                raise
+            print(f"({e}; trying again)", flush=True)
+            return []
 
     chats = wanted()
     deadline = time.time() + a.wait
