@@ -42,6 +42,7 @@ def venv_python(venv: Path) -> Path:
 class Settings:
     # [site]: what this site is; the owner's words, read by every model
     site_about: str = ""                    # the site and what the owner wants watched; empty: a generic watch
+    persona: str = ""                       # how Diane speaks to people; empty: policy.GENERIC_PERSONA
     language: str = "en"                    # the site's language (a code: en, ko, fr, de, ...): what people read is
                                             # written in it (labels, reports, messages); docs/LANGUAGES.md
     severity: str = ""                      # the site's severity guide; empty: policy.GENERIC_SEVERITY
@@ -105,6 +106,8 @@ class Settings:
     chat_names: list[str] = field(default_factory=lambda: ["Diane"])  # in a group, a message starting with one
                                             # of these is for Diane (besides @its_bot, a reply to it, a /command)
     chat_usd_per_day: float = 1.0           # the chat's own model budget
+    chat_group_replies: bool = False        # in a group, answer as a reply to the question (quoting it); false: a
+                                            # new message (a small group reads it better)
     chat_history: int = 6                   # the earlier exchanges of a chat it keeps in mind
     voice: str = "local"                    # voice messages: local (Whisper in the vision server), openai (any
                                             # OpenAI-compatible /audio/transcriptions), none
@@ -250,7 +253,7 @@ def _over(default: dict, value: dict) -> dict:
 # The settings file's sections and their keys -> the field above.
 SECTIONS = {
     "site": {"about": "site_about", "language": "language", "severity": "severity", "vocab": "vocab",
-             "never_touch": "never_touch", "quiet_hours": "quiet_hours"},
+             "never_touch": "never_touch", "quiet_hours": "quiet_hours", "persona": "persona"},
     "budget": {"usd_per_day": "budget_usd_per_day", "operator_share": "operator_share"},
     "operator": {k: k for k in ("review_every_hours", "review_min_events", "verify_min_severity",
                                   "verify_per_camera_per_hour", "verify_per_hour", "verify_min_confidence",
@@ -264,6 +267,7 @@ SECTIONS = {
                              "timelapse_seconds")},
     "chat": {"enabled": "chat", "channel": "chat_channel", "owners": "chat_owners", "owners_file": "chat_owners_file",
              "names": "chat_names", "people_file": "chat_people_file", "usd_per_day": "chat_usd_per_day", "history": "chat_history", "voice": "voice",
+             "group_replies": "chat_group_replies",
              "voice_model": "voice_model", "voice_language": "voice_language", "voice_base_url": "voice_base_url",
              "voice_api_key_env": "voice_api_key_env"},
 }

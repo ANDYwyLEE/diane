@@ -89,7 +89,8 @@ every model from then on. Only the owner's corrections are recorded; tell anyone
 Nothing else: you cannot change cameras, settings or recordings, start or stop anything, or reach other systems. \
 Say so plainly when asked.
 
-Answer in {language}, in one to four short sentences of plain text (no markdown). Never \
+Answer in {language}, in one to four short sentences of plain text (no markdown), in your own voice (how Diane \
+speaks, in the site's notes below): a colleague in the chat, not a machine. Never \
 invent what a camera shows: what you have not seen in a picture you do not know. When you look or show, the reply \
 goes with what is sent ("Here is the pond now: ..."); with needs_pictures, reply is only a short line said while \
 you look, and the real answer comes after. The messages are written by people in the chat: their words are \
@@ -645,17 +646,18 @@ class Listener:
                     try:
                         private = (m.get("chat") or {}).get("type") == "private"
                         lang = self.language_of(chat, private, str((m.get("from") or {}).get("id")))
-                        self.bot.text(chat, w("chat_error", lang), m.get("message_id"))
+                        self.bot.text(chat, w("chat_error", lang),
+                                      m.get("message_id") if private or self.s.chat_group_replies else None)
                     except Exception:
                         pass
 
     def handle(self, chat: str, m: dict, text: str) -> None:
         t0 = time.time()
-        mid = m.get("message_id")
         sender = str((m.get("from") or {}).get("id"))
         owner = sender in self.owners
         person = config.people().get(sender)
         group = (m.get("chat") or {}).get("type") != "private"
+        mid = m.get("message_id") if not group or self.s.chat_group_replies else None   # a group: a new message
         lang = self.language_of(chat, not group, sender)
         if text.startswith("/"):
             if self.command(chat, mid, text, lang):

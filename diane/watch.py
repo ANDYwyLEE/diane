@@ -46,7 +46,7 @@ class Diane:
         self.storm_reviewed: set[int] = set()
         self.operator = None if dry else Operator(llm.Model(self.s.operator), self.s, self.ledger, self.policy)
         self.notifier = notify.Notifier({"quiet_hours": self.s.quiet_hours, **self.s.notify}, config.DATA,
-                                        self.s.language)
+                                        self.s.language, writer=None if dry else self.morning_words)
         self.pruned_day = ""
         self.announced: dict[int, int] = {}   # episodes told at their second look, with the severity told
         self.pending: dict[str, list[dict]] = defaultdict(list)   # camera -> events waiting to be looked at
@@ -355,6 +355,17 @@ class Diane:
                 texts[lang] = {"title": t[0], "text": t[1]}
         return notify.replace(item, texts=texts or None)
 
+    def morning_words(self, items: list[notify.Item], language: str, now: float) -> str | None:
+        """The digest as Diane says it, by the operator's model; None (the plain list) without one or over budget."""
+        if not self.operator or self.operator_over_budget():
+            return None
+        lines = []
+        for it in sorted(items, key=lambda i: i.t_start):
+            about = (self.info(it.camera).get("description") or self.info(it.camera).get("name") or "")[:120]
+            told = " ".join(x for x in (it.title, it.text) if x)
+            lines.append(f"{time.strftime('%H:%M', time.localtime(it.t_start))} {it.camera} ({about}): {told}")
+        return self.operator.morning(lines, translate.name(language)) or None
+
     def what_of(self, episode_id) -> list[str]:
         """What an episode's real first looks saw (person, vehicle, animal...)."""
         if not episode_id:
@@ -368,8 +379,9 @@ class Diane:
         eid = int(row["episode_id"]) if row["episode_id"] else None
         if eid is not None and eid in self.announced:
             return
-        item = notify.Item(kind="incident", camera=row["camera"], title=inc["label"],
-                           text=_message(inc["message"], inc["report"], inc["severity"], bool(inc["notify_now"])),
+        said = (inc["message"] or "").strip()
+        item = notify.Item(kind="incident", camera=row["camera"], title=inc["label"], said=bool(said),
+                           text=said or _message(None, inc["report"], inc["severity"], bool(inc["notify_now"])),
                            severity=inc["severity"], t_start=row["t_from"], t_end=row["t_to"],
                            urgent=bool(inc["notify_now"]), what=self.what_of(eid) or [row["what"]],
                            ref={"episode": eid, "look": row["id"], "camera": row["camera"]})
@@ -528,6 +540,7 @@ class Diane:
                 inc = self.ledger.second_look(ep["first_verdict"])
                 if inc is not None:
                     label, rep, msg = inc["label"], inc["report"], inc["message"]
+        said = bool(msg and msg.strip())
         msg = _message(msg, rep, sev, urgent)
         self.episodes.close(ep, label, rep, sev, urgent, sheet, cost, by, msg)
         log.info("episode %s %s %s~%s: %s (s%d, %d events, %d looks%s)", ep["id"], cam,
@@ -558,7 +571,8 @@ class Diane:
         if told is not None and not long and sev == told:
             log.info("episode %s: its end adds nothing to what was told", ep["id"])   # one happening, one message
             return
-        item = notify.Item(kind="episode", camera=cam, title=label, text=msg, severity=sev, t_start=ep["t_start"],
+        item = notify.Item(kind="episode", camera=cam, title=label, text=msg, said=said, severity=sev,
+                           t_start=ep["t_start"],
                            t_end=ep["t_last"], urgent=urgent and told is None, what=self.what_of(ep["id"]),
                            ref={"episode": ep["id"], "look": kept.get("look"), "camera": cam},
                            thread=told is not None)

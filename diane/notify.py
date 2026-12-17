@@ -80,8 +80,10 @@ class Item:
                                     # chat finds it again (notify-sent.jsonl)
     what: list[str] = field(default_factory=list)   # what it saw ("vehicle", "person", "animal"...): skip rules
     texts: dict | None = None       # the title and text in other languages: {"fr": {"title": ..., "text": ...}}
-    thread: bool = False            # a follow-up: under the first message about the same episode, where there is one
-    reply_to: int | None = None     # (set per channel) the message it answers
+    thread: bool = False            # a follow-up of the first message about the same episode
+    reply_to: int | None = None     # (set per channel, with replies = true) the message it answers
+    said: bool = False              # text is Diane's own whole message: nothing is put before it (no head line,
+                                    # no title); the title stays for digests and records
 
 
 class NotifyError(Exception):
@@ -189,6 +191,8 @@ def message(item: Item, lang: str) -> str:
     """The whole message: the head line, the title, the text, and the link when it is a URL."""
     if item.kind in ("test", "message"):          # a test, or a message of the owner's or the supervisor's: its words alone
         lines = [item.title, item.text]
+    elif item.said and item.text:                 # Diane's own words, as she says them
+        lines = [item.text, item.link if item.link and re.match(r"https?://", item.link) else ""]
     else:
         link = item.link if item.link and re.match(r"https?://", item.link) else ""
         lines = [head(item, lang), item.title, item.text, link]
@@ -199,6 +203,13 @@ def _when(t: float, now: float) -> str:
     if not t:
         return ""
     return _hm(t) if abs(now - t) < 86400 else time.strftime("%m-%d %H:%M", time.localtime(t))
+
+
+def caption_of(item: Item, lang: str, now: float, said: bool) -> str:
+    """A digest picture's caption: its list line, or, beside Diane's own words, the time and what she said of it."""
+    if not said:
+        return line(item, lang, now)
+    return cut(f"{_when(item.t_start, now)} · {item.text if item.said and item.text else item.title}", LINE_MAX)
 
 
 def line(item: Item, lang: str, now: float) -> str:
@@ -231,7 +242,7 @@ def _payload(item: Item, now: float | None = None) -> dict:
     return {"kind": item.kind, "camera": item.camera, "title": item.title, "text": item.text,
             "severity": item.severity, "t_start": item.t_start, "t_end": item.t_end,
             "time": time.strftime("%Y-%m-%d %H:%M", time.localtime(t)), "picture": item.picture,
-            "video": item.video, "urgent": item.urgent, "link": item.link}
+            "video": item.video, "urgent": item.urgent, "link": item.link, "said": item.said}
 
 
 def _item(d: dict) -> Item:
@@ -385,6 +396,8 @@ class Channel:
         self.auto = bool(cfg.get("auto", True))     # false: only what is sent to it by name
         self.language = re.split(r"[-_.]", str(cfg.get("language") or lang or "en"))[0].lower()
         self.skip = [r for r in cfg.get("skip") or [] if isinstance(r, dict)]
+        self.replies = bool(cfg.get("replies", False))   # a follow-up as a reply quoting the first message; false: a
+                                                         # new message (a small group reads it better)
 
     @property
     def lang(self) -> str:
@@ -427,7 +440,8 @@ class Channel:
         """Send it; raise on failure. May return the ids of the messages it made (Telegram), kept with item.ref."""
         raise NotImplementedError
 
-    def deliver_digest(self, items: list[Item], now: float) -> None:
+    def deliver_digest(self, items: list[Item], now: float, words: str | None = None) -> None:
+        """The held items as one digest; words: the digest's text as Diane wrote it (else the list)."""
         raise NotImplementedError
 
     def deliver_test(self) -> None:
@@ -529,9 +543,8 @@ class TelegramChannel(Channel):
             ids += self._text(item.text or text)
         return ids
 
-    def deliver_digest(self, items: list[Item], now: float) -> None:
-        _, text = digest_text(items, self.lang, now)
-        self._text(text)
+    def deliver_digest(self, items: list[Item], now: float, words: str | None = None) -> None:
+        self._text(words.strip() if words and words.strip() else digest_text(items, self.lang, now)[1])
         pics, total = [], 0
         for it in sorted(items, key=lambda i: (-i.severity, i.t_start)):
             p = _usable(it.picture, PHOTO_MAX, "picture")
@@ -542,9 +555,10 @@ class TelegramChannel(Channel):
                 break
         if len(pics) == 1:                       # a media group needs two at least
             it, p = pics[0]
-            self._file("sendPhoto", "photo", p, "image/jpeg", "picture.jpg", caption=line(it, self.lang, now))
+            self._file("sendPhoto", "photo", p, "image/jpeg", "picture.jpg",
+                       caption=caption_of(it, self.lang, now, bool(words)))
         elif pics:
-            media = [{"type": "photo", "media": f"attach://p{k}", "caption": line(it, self.lang, now)}
+            media = [{"type": "photo", "media": f"attach://p{k}", "caption": caption_of(it, self.lang, now, bool(words))}
                      for k, (it, _) in enumerate(pics)]
             files = {f"p{k}": (_filename(p, f"p{k}.jpg"), "image/jpeg", p.read_bytes()) for k, (_, p) in
                      enumerate(pics)}
@@ -580,8 +594,9 @@ class CommandChannel(Channel):
     def deliver(self, item: Item) -> None:
         self._run(_payload(item))
 
-    def deliver_digest(self, items: list[Item], now: float) -> None:
+    def deliver_digest(self, items: list[Item], now: float, words: str | None = None) -> None:
         title, text = digest_text(items, self.lang, now)
+        text = words.strip() if words and words.strip() else text
         self._run({"kind": "digest", "title": title, "text": text,
                    "time": time.strftime("%Y-%m-%d %H:%M", time.localtime(now)),
                    "items": [_payload(it, now) for it in sorted(items, key=lambda i: i.t_start)]})
@@ -597,8 +612,10 @@ class Notifier:
     """The owner's [notify] table at work: which channel hears of an item now, which holds it for the digest."""
 
     def __init__(self, cfg: dict | None, state_dir: Path, lang: str = "en", *,
-                 sleep: Callable[[float], None] = time.sleep):
+                 sleep: Callable[[float], None] = time.sleep,
+                 writer: Callable[[list[Item], str, float], str | None] | None = None):
         cfg = cfg or {}
+        self.writer = writer        # the digest's words as Diane says them (items, language, now); None: the list
         self.language = re.split(r"[-_.]", str(lang or "en"))[0].lower()    # the site's
         self.quiet = parse_span(cfg.get("quiet_hours"))
         at = cfg.get("digest_at")
@@ -655,7 +672,7 @@ class Notifier:
             try:
                 it = ch.localized(item)
                 first = self.thread_of(ch, item) if item.thread else None
-                if first:
+                if first and ch.replies:
                     it = replace(it, reply_to=first)
                 if ch.skips(item):
                     out[ch.name] = "skipped"
@@ -720,7 +737,14 @@ class Notifier:
                 st = state.get(ch.name) or {}
                 if not mine or st.get("day") == today or now - float(st.get("failed_at") or 0) < DIGEST_RETRY_S:
                     continue
-                out[ch.name] = self._deliver(ch, ch.deliver_digest, [ch.localized(it) for _, it in mine], now)
+                items = [ch.localized(it) for _, it in mine]
+                words = None
+                if self.writer:
+                    try:
+                        words = self.writer(items, ch.language, now)
+                    except Exception as e:
+                        log.warning("notify: the digest's words: %s", self._mask_all(f"{type(e).__name__}: {e}")[:200])
+                out[ch.name] = self._deliver(ch, ch.deliver_digest, items, now, words)
                 if out[ch.name] == "sent":
                     state[ch.name] = {"day": today}
                     self._unhold([raw for raw, _ in mine])

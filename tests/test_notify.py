@@ -155,8 +155,8 @@ def test_urgent_at_night_goes_at_once_with_picture_and_clip(tmp_path, stub, toke
     n.send(Item("incident", "gate", "여우", severity=3, t_start=at(2, 10), ref={"episode": 9}, picture=jpg, urgent=True,
                 video=str(mp4)), now=at(2, 14))
     assert n.send(end, now=at(12)) == {"owner": "sent"}                 # (in the quiet hours it would wait)
-    assert stub.methods()[-1] == "sendVideo"                        # the end of a long one: its timelapse, as a reply
-    assert json.loads(stub.calls[-1]["fields"]["reply_parameters"])["message_id"] == 1
+    assert stub.methods()[-1] == "sendVideo"                        # the end of a long one: its timelapse
+    assert "reply_parameters" not in stub.calls[-1]["fields"]       # a new message, no quote (replies = false)
     assert stub.calls[-1]["fields"]["caption"] == "[경중 1] gate 02:10\n여우가 떠남"
     assert not (tmp_path / "state" / "notify-held.jsonl").exists()
 
@@ -258,6 +258,39 @@ def test_a_skip_rule_with_urgent_takes_urgent_items_too(stub, token, tmp_path):
     assert n.held() == {}                                                # skipped: not held for the digest either
     assert n.send(Item("incident", "gate", "the camera is covered", severity=3, what=["camera_problem"],
                        urgent=True)) == {"owner": "sent"}
+
+
+def test_dianes_own_words_go_as_she_said_them(tmp_path, stub, token):
+    n = Notifier({"channels": [tg(stub, min_severity=1)]}, tmp_path / "state", "fr")
+    it = Item("incident", "backyard_etang", "Chat au bord de l'étang", "Un chat a longé l'étang vers 20 h 15.",
+              severity=2, t_start=at(20, 15), picture=pic(tmp_path, "c.jpg"), said=True)
+    assert n.send(it, now=at(20, 16)) == {"owner": "sent"}
+    assert stub.calls[-1]["fields"]["caption"] == "Un chat a longé l'étang vers 20 h 15."   # no head line, no title
+    plain = Item("episode", "etang", "Canards", severity=2, t_start=at(9))
+    assert n.send(plain, now=at(9)) == {"owner": "sent"}
+    assert stub.calls[-1]["json"]["text"] == "[gravité 2] etang 09:00\nCanards"           # the plain shape stays
+
+
+def test_the_digest_in_dianes_words_with_the_list_when_she_cannot(tmp_path, stub, token):
+    said = []
+
+    def writer(items, lang, now):
+        said.append((len(items), lang))
+        return "Bonjour ! Cette nuit, un renard est passé au bord de l'étang vers 2 h."
+
+    a = pic(tmp_path, "fox.jpg")
+    n = Notifier({**NIGHT, "channels": [tg(stub, language="fr")]}, tmp_path / "state", "ko", writer=writer)
+    n.send(Item("episode", "etang", "여우", "여우 한 마리가 연못가를 지나갔어요.", severity=2, t_start=at(2), picture=a,
+                said=True, texts={"fr": {"title": "Renard", "text": "Un renard a longé l'étang."}}), now=at(2))
+    assert n.tick(now=at(7, 31)) == {"owner": "sent"}
+    assert said == [(1, "fr")]
+    assert stub.calls[0]["json"]["text"] == "Bonjour ! Cette nuit, un renard est passé au bord de l'étang vers 2 h."
+    assert stub.calls[1]["fields"]["caption"] == "02:00 · Un renard a longé l'étang."
+
+    n2 = Notifier({**NIGHT, "channels": [tg(stub)]}, tmp_path / "state2", "en", writer=lambda *a: 1 / 0)
+    n2.send(Item("episode", "etang", "A fox", severity=2, t_start=at(2)), now=at(2))
+    assert n2.tick(now=at(7, 31)) == {"owner": "sent"}                     # the writer failed: the list
+    assert stub.calls[-1]["json"]["text"] == "Overnight: 1 item\n02:00 etang [severity 2] A fox"
 
 
 def test_long_text_gives_a_short_caption_then_the_text(tmp_path, stub, token):
@@ -374,7 +407,7 @@ def test_command_channel_gets_json(tmp_path):
     got = json.loads(out.read_text(encoding="utf-8").splitlines()[0])
     assert got == {"kind": "episode", "camera": "etang", "title": "청둥오리 떼", "text": "밀을 먹음", "severity": 2,
                    "t_start": at(7, 57), "t_end": at(8, 31), "time": "2026-12-17 07:57", "picture": "/x/p.jpg",
-                   "video": "/x/v.mp4", "urgent": False, "link": "/x/report.md"}
+                   "video": "/x/v.mp4", "urgent": False, "link": "/x/report.md", "said": False}
 
     assert n.send(Item("episode", "gate", "고양이", severity=1, t_start=at(2)), now=at(2)) == {"hook": "held"}
     assert n.tick(now=at(7, 45)) == {"hook": "sent"}
@@ -481,7 +514,7 @@ def test_a_skip_rule_takes_what_another_system_already_tells(stub, token, tmp_pa
 
 
 def test_each_channel_speaks_its_language_and_a_follow_up_answers_the_first_message(stub, token, tmp_path):
-    n = Notifier({"channels": [tg(stub, language="fr", min_severity=2)]}, tmp_path, "ko")
+    n = Notifier({"channels": [tg(stub, language="fr", min_severity=2, replies=True)]}, tmp_path, "ko")
     first = Item("incident", "pond", "여우", "연못가에 여우", severity=2, ref={"episode": 7},
                  texts={"fr": {"title": "Un renard", "text": "Un renard au bord de l'étang"}})
     assert n.send(first) == {"owner": "sent"}

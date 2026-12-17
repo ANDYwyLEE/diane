@@ -20,6 +20,9 @@ vocab = []                        # what the open model should look for here bes
                                   # foxes, birds, smoke and fire (English words: "wild boar", "heron", "forklift")
 # Your severity guide; empty: the generic one (0 nothing real, 1 routine, 2 for the report, 3 urgent).
 severity = ""
+# How Diane speaks to people (messages, the morning message, answers in the chat), in your words; empty: a calm,
+# attentive colleague of the team who writes whole natural sentences, never like a machine.
+persona = ""
 
 # The two models (Claude by default; docs/INSTALL.md compares the choices). provider "anthropic" (Claude through
 # the API: `ant auth login`, or ANTHROPIC_API_KEY), "claude-code" (Claude through a Claude subscription), or
@@ -130,7 +133,8 @@ digest_at = "07:30"               # what was held in the quiet hours goes as one
 # digest_min_severity = 2         # with min_severity = 3: severity 2 is not sent at once but held, at any hour,
 #                                 # for the next digest (the morning report); unset: below min_severity is not sent
 # urgent = true                   # what the operator says cannot wait goes at any hour
-# video = true                    # the clip (or the timelapse of a long episode) after the picture
+# video = true                    # the clip (or the timelapse of a long episode) with the picture, as one album
+# replies = false                 # true: what follows an earlier message (an episode's end) replies to it, quoting it
 # language = "fr"                 # this channel's language, when not the site's: the observer's model translates
 # skip = [{camera = "gate", what = ["vehicle", "person"]}]   # what another system already tells: an item of that
 #                                 # camera that saw only these is not sent (urgent ones are, unless urgent = true)
@@ -170,6 +174,7 @@ digest_at = "07:30"               # what was held in the quiet hours goes as one
 #                                 # else the one they write in); only owners correct;
 #                                 # `diane.py send --person ana TEXT` once they pressed Start on the bot
 # names = ["Diane"]
+# group_replies = false           # true: in a group, answer as a reply quoting the question (a busy group)
 # usd_per_day = 1.0               # the chat's own model budget
 # history = 6                     # earlier exchanges of a chat it keeps in mind
 # voice = "local"                 # local: Whisper in the vision server (venv-detect, faster-whisper); openai: any

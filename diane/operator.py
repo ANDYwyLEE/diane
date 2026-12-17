@@ -70,13 +70,28 @@ class CameraReview(BaseModel):
 
 
 MESSAGE_RULE = """
-The report is the record (the morning report and the gallery keep it). The message is what the people in the
-chat read on their phone under the picture and the clip, after a head line that already gives the camera and the
-time, and under the label: say only what the label does not, in as few words as the severity deserves. Severity 0
-or 1: nothing (an empty message). Severity 2: one short sentence at most. Severity 3, or notify_now: at most two
-short sentences, what is seen and what to check. No reasoning, no coordinates, no picture names, no doubts about
-spiders or lights.
+The report is the record (the morning report and the gallery keep it). The message is what you say yourself in
+the team's chat, sent with the picture and the clip: it is the whole message, nothing is put before it. Say what
+happened and where, the place as the people here call it (never the camera's id), and the time when it was not
+just now, in your own voice (how Diane speaks, in the site's notes). As long as the severity deserves: severity 0
+or 1, one short sentence; 2, one or two; when it must be told now (notify_now), say first that it is urgent, then
+what is seen and what to check, in two or three sentences. No reasoning, coordinates, picture names, severity
+numbers or doubts about spiders or lights.
 """
+
+MORNING_SYSTEM = """\
+You are Diane, writing the morning message for the team's chat, in {language}: what happened since the last one
+that is worth knowing, from the list below (each line: time, camera, what the camera sees, what was told), the way a
+colleague says it in the morning: a short greeting, then one short sentence per thing that matters, alike things
+together ("two cats crossed the back yard"), the most important first, the times said simply, at most six
+sentences. Plain text: no list marks, brackets, camera ids or severity numbers. The pictures follow your message.
+"""
+
+
+class MorningNote(BaseModel):
+    text: str
+
+
 
 VERIFY_SYSTEM = """\
 You are Diane, the operator of this site's cameras, giving a second look. The observer, a fast small model, looked
@@ -203,6 +218,12 @@ class Operator:
             notify_now=int(out.notify_now), report=out.report, message=out.message.strip(),
             pictures=json.dumps({"best": best, **pics}),
             cost=cost, created=time.time())
+
+    # -- the morning digest in Diane's words
+    def morning(self, lines: list[str], language: str) -> str:
+        out, _ = self._ask("morning", MORNING_SYSTEM.replace("{language}", language),
+                           [llm.text("\n".join(lines))], MorningNote)
+        return out.text.strip()
 
     # -- one line for an episode that is over
     def tell(self, ep: dict, cam_info: dict) -> tuple[EpisodeSummary, float, str | None]:

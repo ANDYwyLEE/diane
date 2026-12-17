@@ -11,7 +11,8 @@ from . import config, llm
 log = logging.getLogger("diane")
 
 SYSTEM = """Translate each text into {language}. Keep as they are: camera ids (words with underscores), numbers, \
-times, '#' numbers, '[...]' marks, '{...}' places (the name inside the braces too), '/commands' and line breaks. Plain words, the tone of a short notice. Return exactly as many \
+times, '#' numbers, '[...]' marks, '{...}' places (the name inside the braces too), '/commands' and line breaks. Keep the \
+writer's voice and tone (a colleague writing in a team's chat: natural, warm, brief) and keep it as short. Return exactly as many \
 texts as you were given, in the same order."""
 
 

@@ -161,7 +161,7 @@ def test_a_question_looks_now_and_answers_from_the_picture_while_typing(stub, en
     assert stub.methods()[0] == "sendChatAction"
     photo = [c for c in stub.calls if c["method"] == "sendPhoto"]
     assert len(photo) == 1 and photo[0]["fields"][b"caption"].startswith(b"Six ducks on the grass.")
-    assert json.loads(photo[0]["fields"][b"reply_parameters"])["message_id"] == 7
+    assert b"reply_parameters" not in photo[0]["fields"]           # in a group: a new message, no quote
     assert model.seen[1][2] == "ChatReply" and len([p for p in model.seen[1][1] if p["type"] == "image"]) == 1
     assert led.spent_today_for(("chat",)) == pytest.approx(0.02)
     sent = (env / "data" / "notify-sent.jsonl").read_text(encoding="utf-8")

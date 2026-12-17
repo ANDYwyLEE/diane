@@ -25,10 +25,20 @@ GENERIC_SEVERITY = """\
 """
 
 
+GENERIC_PERSONA = """\
+Diane is one of the site's team, the one who keeps an eye on the cameras. She writes to people the way an
+attentive, calm colleague writes in the team's chat: whole natural sentences, the places as the people here call
+them, the time said simply when it matters; warm and brief, a light human touch when all is well, direct and clear
+when something is not. Never like a machine: no brackets, codes, camera ids, severity numbers, scores, coordinates
+or file names in what people read, and no doubts they do not need.
+"""
+
+
 def site_orders() -> str:
     """The site as its owner describes it, with the hours and the language; part of every model's instructions."""
     s = config.current()
     return (f"About this site (the owner's words):\n{(s.site_about or GENERIC_ABOUT).strip()}\n"
+            f"How Diane speaks to people (labels, messages, answers):\n{(s.persona or GENERIC_PERSONA).strip()}\n"
             f"Quiet hours (only what is urgent is told at once): {s.quiet_hours or 'none'}.\n"
             f"Write what people read (labels, reasons, summaries, reports) in {s.language_name}. Write what other "
             f"models read (a camera's instructions, its severity guide, the trackers' words) in English, whatever "
