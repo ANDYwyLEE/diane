@@ -320,9 +320,9 @@ def test_a_french_group_gets_french_words_and_today_in_french(stub, env):
     assert text.startswith("Aujourd'hui : 1 épisodes réels") and "fr0 (#1)" in text and "French" in tr.asked[0]
     assert chat.Asker(led, None).label(led.q("SELECT * FROM episodes")[0], "ko") == "고양이 (진행 중)"
     lis.handle(GROUP, msg("Diane, quoi de neuf ?"), "quoi de neuf ?")
-    assert "Answer in French" in model.seen[0][0]
+    assert "Answer in French (this group's language" in model.seen[0][0]
     lis.handle(OWNER, msg("뭐 있어?", chat=OWNER, kind="private"), "뭐 있어?")
-    assert "Answer in Korean" in model.seen[1][0]
+    assert "Answer in the language the person writes in (Korean when unsure)" in model.seen[1][0]
 
 
 def test_episodes_shown_in_a_french_group_carry_french_captions(stub, env):
@@ -347,3 +347,64 @@ def test_episodes_shown_in_a_french_group_carry_french_captions(stub, env):
     sent = [c for c in stub.calls if c["method"] == "sendPhoto"]
     caption = sent[-1]["fields"][b"caption"].decode()
     assert "fr0" in caption and "트랙터" not in caption and "French" in tr.asked[0]
+
+
+class WordsTranslator:
+    """Translates by a mark, and breaks the {places} of one text, as a careless model would."""
+    name, provider = "fake-small", "fake"
+
+    def __init__(self):
+        self.calls = 0
+
+    def ask(self, system, content, schema):
+        from diane import llm
+        self.calls += 1
+        texts = re.findall(r"<text \d+>\n(.*?)\n</text \d+>", content[0]["text"], re.S)
+        out = [("DE:" + t).replace("{camera}", "{kamera}") for t in texts]
+        return llm.Reply(parsed=schema(texts=out), usage=llm.Usage(1, 1), cost=0.0, ms=1, model="fake-small")
+
+
+def test_words_in_a_language_diane_does_not_ship_are_translated_once_and_kept(env, monkeypatch):
+    from diane import config, notify, words
+    monkeypatch.setattr(words, "WORDS", dict(words.WORDS))
+    monkeypatch.setattr(notify, "TEXTS", dict(notify.TEXTS))
+    tr = WordsTranslator()
+    assert words.ensure({"de", "en", "ko", "../x"}, tr) == ["de"] and tr.calls == 1
+    kept = json.loads((env / "data" / "words" / "de.json").read_text())
+    assert kept["language"] == "de" and "chat_clip_failed" not in kept["words"]      # its {camera} was broken
+    assert words.w("confirmed", "de") == "DE:confirmed"
+    assert words.w("chat_clip_failed", "de", camera="pond") == "(The clip of pond could not be made.)"
+    assert notify._texts("de")["urgent"] == "DE:[URGENT]"
+    assert words.ensure({"de"}, tr) == ["de"] and tr.calls == 2       # only the word it lacks is asked again
+    assert words.ensure({"de"}, None) == [] and tr.calls == 2
+    toml = env / "data" / "diane.toml"
+    toml.write_text(toml.read_text().replace('language = "en"', 'language = "de"'))
+    config.reload()
+    assert config.current().lang == "de"
+    ch = notify.Notifier({"channels": [{"type": "command", "name": "c", "command": ["true"]}]}, config.DATA,
+                         "de").channels[0]
+    assert ch.language == "de" and ch.lang == "de"
+    toml.write_text(toml.read_text().replace('language = "de"', 'language = "pl"'))
+    config.reload()
+    assert config.current().lang == "en" and config.current().language_name == "Polish"
+
+
+def test_a_private_chat_speaks_the_persons_language_and_a_group_its_own(stub, env):
+    from diane import chat, config, notify
+    from diane.ledger import Ledger
+    people = env / "people.json"
+    people.write_text(json.dumps({"ana": {"name": "Ana Test", "role": "reception", "language": "fr",
+                                          "telegram": {"chat_id": MEMBER}}}))
+    toml = env / "data" / "diane.toml"
+    toml.write_text(toml.read_text().replace('language = "en"', 'language = "ko"') + f'people_file = "{people}"\n')
+    config.reload()
+    n = notify.Notifier({"channels": [{"type": "telegram", "name": "events", "api_base": stub.base, "chat_id": GROUP,
+                                       "language": "fr"}]}, config.DATA, "ko")
+    model = FakeModel(plan(reply="Rien."), plan(reply="Rien."), plan(reply="없어요."))
+    lis = chat.Listener(n, chat.Asker(Ledger(), model, None), None)
+    lis.me = {"id": BOT, "username": "diane_test_bot"}
+    assert lis.language_of(MEMBER, True, MEMBER) == "fr" and lis.language_of(OWNER, True, OWNER) == "ko"
+    lis.handle(MEMBER, msg("quoi de neuf ?", chat=MEMBER, sender=MEMBER, kind="private"), "quoi de neuf ?")
+    assert "Answer in the language the person writes in (French when unsure)" in model.seen[0][0]
+    lis.handle(GROUP, msg("Diane, 뭐 있어?"), "뭐 있어?")
+    assert "Answer in French (this group's language" in model.seen[1][0]

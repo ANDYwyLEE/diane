@@ -30,7 +30,9 @@ def site_orders() -> str:
     s = config.current()
     return (f"About this site (the owner's words):\n{(s.site_about or GENERIC_ABOUT).strip()}\n"
             f"Quiet hours (only what is urgent is told at once): {s.quiet_hours or 'none'}.\n"
-            f"Write every label, reason, summary and report in {s.language_name}.\n")
+            f"Write what people read (labels, reasons, summaries, reports) in {s.language_name}. Write what other "
+            f"models read (a camera's instructions, its severity guide, the trackers' words) in English, whatever "
+            f"the site's language.\n")
 
 
 def severity_guide(policy_cam: dict | None = None) -> str:
@@ -162,8 +164,8 @@ class Policy:
         return Decision(True, "")
 
 
-# -- the owner's notes: facts about a camera in the owner's words (a spider on the lens, a party tonight, the ducks'
-# feeding time). Kept in data/owner.json apart from the policy: the supervisor reads them and cannot change them, and
+# -- the owner's notes: facts about a camera in the owner's words, in any language (a spider on the lens, a party
+# tonight, a delivery every morning). Kept in data/owner.json apart from the policy: the supervisor reads them and cannot change them, and
 # `diane.py note` edits them while Diane runs (read again when the file changes).
 _owner = {"mtime": None, "data": {}}
 

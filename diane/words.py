@@ -1,8 +1,20 @@
-"""Diane's own words in the reports and the gallery, in the site's language ([site] language: en or ko; any other
-falls back to English). The models write their labels and reports in the site's language themselves."""
+"""Diane's own words (reports, the gallery, the chat's fixed answers, the channels' marks), in any language.
+
+English, Korean and French come with Diane. For any other language in use (the site's, a channel's, a person's), the
+English words are translated once by the small model and kept in data/words/<code>.json, which the owner may edit
+(a word whose {places} the translation changed stays English). The models write their own labels and reports in the
+site's language themselves; this is only Diane's fixed words."""
 from __future__ import annotations
 
+import json
+import logging
+import re
+
 from . import config
+
+log = logging.getLogger("diane")
+_CODE = re.compile(r"[a-z]{2,3}")
+_PLACE = re.compile(r"\{[^{}]*\}")
 
 WORDS = {
     "en": {
@@ -105,9 +117,87 @@ WORDS = {
 }
 
 
+SHIPPED = tuple(WORDS)
+
+
+def _path(lang: str):
+    return config.DATA / "words" / f"{lang}.json"
+
+
+def _cached(lang: str) -> dict:
+    try:
+        d = json.loads(_path(lang).read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _load(lang: str) -> bool:
+    d = _cached(lang)
+    if not d:
+        return False
+    from . import notify
+    WORDS[lang] = {k: v for k, v in (d.get("words") or {}).items() if k in WORDS["en"] and isinstance(v, str)}
+    notify.TEXTS[lang] = {**notify.TEXTS["en"], **{k: v for k, v in (d.get("notify") or {}).items()
+                                                   if k in notify.TEXTS["en"] and isinstance(v, str)}}
+    return True
+
+
+def has(lang: str | None) -> bool:
+    """Whether Diane has words in lang (shipped, or translated earlier and kept)."""
+    return bool(lang) and (lang in WORDS or (bool(_CODE.fullmatch(lang)) and _load(lang)))
+
+
+def load_all() -> None:
+    """Every kept translation, so the channels' marks are in their languages from the start."""
+    for p in sorted((config.DATA / "words").glob("*.json")):
+        if _CODE.fullmatch(p.stem) and p.stem not in SHIPPED:
+            _load(p.stem)
+
+
+def ensure(langs, model, ledger=None) -> list[str]:
+    """Words for each language in langs that Diane does not ship: the English ones it lacks, translated by the small
+    model in one question and kept. The languages done now are returned; one that fails stays English."""
+    from . import notify, translate
+    done = []
+    for lang in sorted({str(x) for x in langs if x}):
+        if not _CODE.fullmatch(lang) or lang in SHIPPED:
+            continue
+        have = _cached(lang)
+        hw, hn = dict(have.get("words") or {}), dict(have.get("notify") or {})
+        wk = [k for k in WORDS["en"] if k not in hw]
+        nk = [k for k in notify.TEXTS["en"] if k not in hn]
+        if (wk or nk) and model is not None:
+            src = [WORDS["en"][k] for k in wk] + [notify.TEXTS["en"][k] for k in nk]
+            out = translate.translate(model, src, lang, ledger)
+            if out:
+                kept = 0
+                for i, (s, t) in enumerate(zip(src, out)):
+                    if sorted(_PLACE.findall(s)) != sorted(_PLACE.findall(t)):
+                        continue                    # its {places} changed: the English word stays
+                    if i < len(wk):
+                        hw[wk[i]] = t
+                    else:
+                        hn[nk[i - len(wk)]] = t
+                    kept += 1
+                p = _path(lang)
+                p.parent.mkdir(parents=True, exist_ok=True)
+                tmp = p.with_suffix(".tmp")
+                tmp.write_text(json.dumps({"language": lang, "words": hw, "notify": hn}, ensure_ascii=False,
+                                          indent=1), encoding="utf-8")
+                tmp.replace(p)
+                log.info("words: %d of %d of Diane's words translated into %s (%s)", kept, len(src), lang, p)
+                done.append(lang)
+            else:
+                log.warning("words: no translation into %s now; English words until it works", lang)
+        _load(lang)
+    return done
+
+
 def w(key: str, lang: str | None = None, **kw) -> str:
-    """Diane's words for key, in lang (a code: en, ko, fr) or the site's; English where a table lacks them."""
-    table = WORDS.get(lang or config.current().lang, WORDS["en"])
+    """Diane's words for key, in lang (a code) or the site's; English where a table lacks them."""
+    lang = lang or config.current().lang
+    table = WORDS[lang] if has(lang) else WORDS["en"]
     return (table.get(key) or WORDS["en"][key]).format(**kw)
 
 

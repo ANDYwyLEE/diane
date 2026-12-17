@@ -10,7 +10,10 @@ A family house with a garden and a drive; a gate on the street.
 Watch: people or vehicles where they should not be, above all at night; the garden shed; deer eating the roses.
 Delivery vans in the daytime are routine.
 """
-language = "en"                   # labels, reports and messages: en, ko, fr, de, ... (Diane's own words: en or ko)
+language = "en"                   # the site's language, a code (en, ko, fr, de, ...): what people read is written
+                                  # in it. Diane's own words come in en, ko and fr; any other is translated once by
+                                  # the small model and kept in data/words/. Channels and people may have their own
+                                  # (docs/LANGUAGES.md)
 quiet_hours = "23:00-07:00"       # only what is urgent is told at once in these hours; the rest waits for the digest
 never_touch = []                  # cameras Diane never changes or restarts (e.g. one that streams live)
 vocab = []                        # what the open model should look for here besides people, vehicles, pets, deer,
@@ -18,8 +21,10 @@ vocab = []                        # what the open model should look for here bes
 # Your severity guide; empty: the generic one (0 nothing real, 1 routine, 2 for the report, 3 urgent).
 severity = ""
 
-# The two models. provider "anthropic" (Claude: `ant auth login`, or ANTHROPIC_API_KEY) or "openai": any server
-# that speaks the OpenAI Chat Completions API with pictures (OpenAI, Ollama, vLLM, llama.cpp, LM Studio).
+# The two models (Claude by default; docs/INSTALL.md compares the choices). provider "anthropic" (Claude through
+# the API: `ant auth login`, or ANTHROPIC_API_KEY), "claude-code" (Claude through a Claude subscription), or
+# "openai": any server that speaks the OpenAI Chat Completions API with pictures (OpenAI, Google's Gemini, Ollama,
+# vLLM, llama.cpp, LM Studio). Both roles must see pictures.
 [models.triage]                   # the first look at every event that passes the free filters: fast and cheap
 provider = "anthropic"
 model = "claude-haiku-5-5"
@@ -39,6 +44,23 @@ fallbacks = true                  # a refusal is answered by another Claude mode
 # json_mode = "schema"            # schema (structured outputs) | object | prompt, for servers without them
 # price = [0, 0]                  # USD per million tokens (input, output); a paid OpenAI-compatible service:
 # api_key_env = "OPENAI_API_KEY"  #   its price and the variable holding its key
+
+# OpenAI (ChatGPT's models through the API):
+# [models.triage]
+# provider = "openai"
+# model = "..."                   # a model that sees pictures, from OpenAI's list
+# api_key_env = "OPENAI_API_KEY"
+# max_tokens_field = "max_completion_tokens"  # OpenAI's newer models
+# price = [0.0, 0.0]              # USD per million tokens (input, output), for the budget
+
+# Google's Gemini, through its OpenAI-compatible endpoint:
+# [models.triage]
+# provider = "openai"
+# base_url = "https://generativelanguage.googleapis.com/v1beta/openai/"
+# model = "..."                   # a Gemini model id from Google's list
+# api_key_env = "GEMINI_API_KEY"
+# json_mode = "schema"            # "object" if the endpoint refuses strict schemas
+# price = [0.0, 0.0]
 
 # Through a Claude subscription instead of API credits: Claude Code's headless `claude -p` (signed in with
 # `claude`; a fresh one for every question: no tools, no settings, nothing kept). It shares the subscription's
@@ -140,8 +162,10 @@ digest_at = "07:30"               # what was held in the quiet hours goes as one
 # owners = []                     # Telegram user ids (a person's id is their private chat's id with the bot)
 # owners_file = "~/.config/diane/telegram.owner"
 # people_file = "~/.config/diane/people.json"   # who Diane may meet, kept private (chmod 600):
-#                                 # {"ana": {"name": "Ana", "role": "reception", "telegram": {"chat_id": "123", "alias": "ana"}}}
-#                                 # named to the model when they write; may ask in a private chat; only owners correct;
+#                                 # {"ana": {"name": "Ana", "role": "reception", "language": "fr",
+#                                 #          "telegram": {"chat_id": "123", "alias": "ana"}}}
+#                                 # named to the model when they write; may ask in a private chat (in their language,
+#                                 # else the one they write in); only owners correct;
 #                                 # `diane.py send --person ana TEXT` once they pressed Start on the bot
 # names = ["Diane"]
 # usd_per_day = 1.0               # the chat's own model budget

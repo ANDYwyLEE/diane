@@ -162,14 +162,14 @@ def cmd_gallery(a) -> None:
 def cmd_notify_test(a) -> None:
     from diane import notify
     s = config.current()
-    n = notify.Notifier({"quiet_hours": s.quiet_hours, **s.notify}, config.DATA, s.lang)
+    n = notify.Notifier({"quiet_hours": s.quiet_hours, **s.notify}, config.DATA, s.language)
     print(n.test() or "no channel in [notify] (see examples/diane.example.toml)")
 
 
 def cmd_send(a) -> None:
     from diane import notify
     s = config.current()
-    n = notify.Notifier({"quiet_hours": s.quiet_hours, **s.notify}, config.DATA, s.lang)
+    n = notify.Notifier({"quiet_hours": s.quiet_hours, **s.notify}, config.DATA, s.language)
     text = " ".join(a.text)
     title, _, rest = text.partition("\n")
     item = notify.Item(kind="message", camera="", title=title, text=rest.strip(), t_start=time.time(),
@@ -300,6 +300,8 @@ def main() -> None:
     p.set_defaults(f=cmd_telegram_setup)
     sub.add_parser("prune").set_defaults(f=cmd_prune)
     a = ap.parse_args()
+    from diane import words
+    words.load_all()
     a.f(a)
 
 

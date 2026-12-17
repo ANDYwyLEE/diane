@@ -1,0 +1,116 @@
+# Installing Diane
+
+Diane runs beside [Sara](https://github.com/ANDYwyLEE/sara) on Linux or macOS. It needs Python 3.11 or newer, one
+vision model for the first look and one for the rest, and, for messages and the chat, a Telegram bot. **Claude
+and Telegram are the defaults, not requirements**: every model role takes any provider below, and messages can go
+to any command.
+
+## 1. Sara
+
+Each camera Diane watches must run in Sara with `--events` (event files) and `--recent` (memory for stills and
+clips, e.g. `--recent 30m`). Check with `sara cameras --json` and `sara events --follow`.
+
+## 2. Diane
+
+```
+git clone https://github.com/ANDYwyLEE/diane && cd diane
+python3 -m venv venv && venv/bin/pip install -r requirements.txt
+cp examples/diane.example.toml data/diane.toml
+```
+
+Optional, the free local object models and voice transcription (about 6 GB with torch; a GPU helps; weights
+download into `models/` on first use):
+
+```
+python3 -m venv venv-detect && venv-detect/bin/pip install -r requirements-detect.txt
+```
+
+## 3. Describe your site
+
+In `data/diane.toml`, `[site]`:
+
+- `about`: what the place is and what you want watched, in your own words; every model reads it.
+- `language`: the language you read (`en` by default; [LANGUAGES.md](LANGUAGES.md)).
+- `quiet_hours`, `never_touch` (cameras Diane must never restart, e.g. one that streams live), `severity` (your
+  own guide; the generic one: 0 nothing real, 1 routine, 2 for the report, 3 urgent).
+
+## 4. Choose the models
+
+Two roles. The **first look** judges every event that passes the free filters: many calls, it must be fast and
+see pictures. The **big model** checks what matters, tells each episode in one line, reviews each camera every
+few hours and answers the chat. `[models.triage]` and `[models.supervisor]` (and `[models.chat]`, the
+supervisor's by default) each name a provider:
+
+| provider | first look | big model | how it is paid | set up |
+|---|---|---|---|---|
+| `anthropic` (default) | Claude Haiku 5.5 | Claude Opus 5.5 | per token, from API credits | `ant auth login` (Anthropic's CLI), or `ANTHROPIC_API_KEY` |
+| `claude-code` | Claude Haiku 5.5 | Claude Opus 5.5 | a Claude subscription: its limits, shared with your other Claude use | Claude Code installed and signed in (`claude`); set an API `fallback` for when the subscription is near its limits |
+| `openai` with OpenAI | a vision model | a vision model | per token | `OPENAI_API_KEY`; newer models: `max_tokens_field = "max_completion_tokens"` |
+| `openai` with Gemini | a vision model | a vision model | per token | `base_url = "https://generativelanguage.googleapis.com/v1beta/openai/"`, `api_key_env = "GEMINI_API_KEY"` |
+| `openai` with a local server | e.g. `qwen2.5vl:7b` on Ollama | possible, slow for reviews | free, your GPU | `base_url = "http://localhost:11434/v1"` |
+
+The example settings show each one. Claude is what Diane is tuned and used with; the `openai` provider is tested
+against a stand-in server, not against each service: before you switch a role, try the model on your own past
+events (`venv/bin/python tools/try_triage.py --provider openai --base-url URL --model ID EVENT_ID ...`). For a
+service with a price, give `price = [input, output]` (USD per million tokens) so the daily budget counts it.
+
+`[budget] usd_per_day` caps both models together; over it Diane only counts events. The chat has its own budget.
+Through a subscription the models cost nothing per call; `diane.py status` shows how full the subscription is.
+
+## 5. Messages and the chat (Telegram by default)
+
+1. Make a bot with @BotFather; put its token in a file only you can read:
+   `mkdir -p ~/.config/diane && install -m 600 /dev/null ~/.config/diane/telegram.token`, then paste the token
+   into it with an editor.
+2. Write to the bot once, then `venv/bin/python diane.py telegram-setup`: it saves your private chat's id without
+   showing it. For a group: add the bot, `diane.py telegram-setup --group --wait 600`, write in the group. If
+   people should call the bot by name without @, turn its privacy mode off in @BotFather (`/setprivacy`).
+3. Uncomment a `[[notify.channels]]` block (`type = "telegram"`, with its `language` and `skip` rules) and
+   `[chat]`; `diane.py notify-test` tries every channel.
+4. The people Diane may meet go in a private file (`[chat] people_file`, chmod 600): name, role, language,
+   Telegram id. Only the owners (`[chat] owners_file`) may correct Diane from a chat.
+
+Another app: a `type = "command"` channel runs any program with the message (ntfy, Slack's webhook, e-mail). The
+chat itself is Telegram's; another chat app is a new listener beside `diane/chat.py`.
+
+## 6. Run
+
+```
+venv/bin/python diane.py run --dry     # pictures, local models and the ledger, no model calls
+venv/bin/python diane.py run
+cp deploy/diane.service ~/.config/systemd/user/ && systemctl --user enable --now diane
+```
+
+## 7. Teach it your site
+
+- **Notes**: facts in your words, read by every model, never changed by the supervisor:
+  `diane.py note CAMERA "a spider sits on this lens"`, `diane.py note '*' "the van in the morning is the daily
+  delivery"`; or, as an owner, tell Diane in the chat.
+- **Right or wrong**: `diane.py label VERDICT right|wrong`, or reply to a message in the chat.
+- **Each camera's policy** is the supervisor's: ignore and watch regions, the small model's instructions and
+  severity guide, the trackers' words. It rewrites them every `review_every_hours` from what it saw; every change
+  is in the ledger (`diane.py policy CAMERA`, `diane.py review CAMERA`). Sara's own motion regions change only with
+  `sara_changes = "direct"`.
+- **What another system already tells**: a channel's `skip` rules.
+
+## What stays on your machine
+
+Nothing that names your place, its people, an address, an id or a token goes into git. The repository holds the
+program and its generic defaults; your site lives in `data/` and `~/.config/diane/`, both outside it.
+
+| where | what | in git |
+|---|---|---|
+| this repository | the code, the generic defaults (`diane/config.py`), the prompts, Diane's words in English, Korean and French, the example settings, the docs, tests with made-up cameras | yes |
+| `data/diane.toml` (or `DIANE_CONFIG`) | your settings: the site's description and language, severity guide, cameras never to touch, models, budget, channels, chat | no |
+| `data/policy.json` | each camera's policy (regions, instructions, severity guide, trackers' words), written by the supervisor | no |
+| `data/owner.json` | your notes | no |
+| `data/ledger.sqlite3` | events, verdicts, episodes, reviews, changes, labels, spend | no |
+| `data/pictures/`, `data/media/`, `data/reports/` | pictures, each episode's keepsake, the daily pages | no |
+| `data/words/` | Diane's words in your other languages (yours to correct) | no |
+| `data/chat*`, `data/notify-sent.jsonl`, `data/alerts.jsonl`, `data/quota.json` | the chat's state, sent messages' references, alerts, the subscription's state | no |
+| `~/.config/diane/` (chmod 600) | the bot's token, chat ids, owners, the people list | no |
+| Sara's `cameras.ini` | the cameras and their addresses: Sara's file; Diane edits only motion regions, with your leave | no |
+| `models/`, `venv/`, `venv-detect/` | downloaded weights, environments | no |
+
+`DIANE_DATA` moves `data/` elsewhere. A fork of Diane for another site needs no change in the code: only its own
+`data/diane.toml` and files.

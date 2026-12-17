@@ -19,7 +19,7 @@ Sara's motion and sound events (--events)
   -> first look: a small, fast model judges the pictures and the trackers' findings: real or false, what, how
      many, severity 0-3
   -> episodes: while one thing goes on, the first look is sampled and the rest only counted; something new (a fox
-     among the ducks) is looked at at once
+     among the hens) is looked at at once
   -> second look: a bigger model checks what matters (severity 2-3), and tells each real episode in one line
   -> supervisor: every few hours the bigger model reviews each camera and rewrites its policy (filters, the small
      model's instructions and severity guide, the trackers' words, and, if you allow it, Sara's motion regions)
@@ -42,7 +42,7 @@ Severity: 0 nothing real (light, shadow, rain, insects, screens), 1 routine, 2 o
   Slack, e-mail, a webhook). Urgent things go at once at any hour; things of interest go at once by day and in one
   digest after the quiet hours.
 - **A chat** (`[chat]`): ask Diane in its Telegram chats, in words, by voice, with a photo or a file: "what is
-  at the pond now?", "show me this morning's ducks", "the last two minutes of the gate". It shows "typing..."
+  at the gate now?", "show me this morning's deer", "the last two minutes of the drive". It shows "typing..."
   while it looks, answers from the live pictures, sends kept pictures and clips, and makes clips of the last
   minutes. Reply to an alert to ask about it, or (the owner) to correct it: an episode right or wrong, a standing
   fact about a camera. Voice messages are transcribed by a local Whisper (or any OpenAI-compatible transcription
@@ -55,43 +55,26 @@ Severity: 0 nothing real (light, shadow, rain, insects, screens), 1 routine, 2 o
 
 ## Install
 
+[docs/INSTALL.md](docs/INSTALL.md): Sara, Diane, your site, the models, Telegram, running it, and what stays on
+your machine. In short:
+
 ```
 git clone https://github.com/ANDYwyLEE/diane && cd diane
 python3 -m venv venv && venv/bin/pip install -r requirements.txt
-# optional, the free local object models and the chat's voice (about 6 GB with torch; weights download into
-# models/ on first use):
-python3 -m venv venv-detect && venv-detect/bin/pip install -r requirements-detect.txt
+python3 -m venv venv-detect && venv-detect/bin/pip install -r requirements-detect.txt   # optional: local models, voice
 cp examples/diane.example.toml data/diane.toml      # then describe your site in it
+venv/bin/python diane.py run --dry
 ```
 
-Sara's cameras must run with `--events` (event files) and `--recent` (memory for stills and clips, e.g.
-`--recent 30m`).
+**Models.** Claude by default (Haiku 5.5 for the first look, Opus 5.5 for the rest), through the API (`ant auth
+login`) or a Claude subscription (`provider = "claude-code"`); or OpenAI, Gemini, or a local model behind Ollama,
+vLLM, llama.cpp or LM Studio, through the OpenAI-compatible provider. Each role picks its own.
 
-**Models.** The defaults are Claude Haiku 5.5 for the first look and Claude Opus 5.5 for the rest. Sign in with
-`ant auth login` (Anthropic's CLI; or set `ANTHROPIC_API_KEY`). Any provider that speaks the OpenAI Chat Completions
-API with pictures works for either role: OpenAI, or a local model behind Ollama, vLLM, llama.cpp or LM Studio:
+**Channels.** Telegram by default (messages and the chat); any command for other apps.
 
-```toml
-[models.triage]
-provider = "openai"
-base_url = "http://localhost:11434/v1"
-model = "qwen2.5vl:7b"
-```
-
-Or through a Claude subscription instead of API credits (`provider = "claude-code"`: Claude Code's headless
-`claude -p`, a fresh one for every question), with the API as the fallback when the subscription is near its
-limits, which it shares with your other Claude sessions (`diane.py status` shows how full it is).
-
-Try a model on your own past events before switching: `venv/bin/python tools/try_triage.py --provider openai
---base-url http://localhost:11434/v1 --model qwen2.5vl:7b EVENT_ID ...`.
-
-**Run.**
-
-```
-venv/bin/python diane.py run --dry     # pictures, local models and the ledger, no model calls
-venv/bin/python diane.py run
-cp deploy/diane.service ~/.config/systemd/user/ && systemctl --user enable --now diane
-```
+**Languages.** Diane writes for people in the site's language (`en` by default), translates for channels and
+people in other languages, and keeps the notes models write for each other in English:
+[docs/LANGUAGES.md](docs/LANGUAGES.md).
 
 ## Settings
 
@@ -108,7 +91,7 @@ Facts about one camera go apart, in your words, and every model reads them (the 
 
 ```
 diane.py note backyard "A spider sits on this lens; at night it glows white near the edge."
-diane.py note '*' "A tractor in the daytime is routine farm work."
+diane.py note '*' "The van in the morning is the daily delivery."
 diane.py note backyard --clear 1
 ```
 
@@ -138,19 +121,21 @@ The per-camera policy the supervisor writes lives in `data/policy.json`; every c
 | `diane.py` | the commands |
 | `diane/config.py` | the settings and their defaults |
 | `diane/watch.py` | the loop: events in, filter, local models, first look, episodes, second look, reviews |
-| `diane/llm.py` | the models, any provider: Claude (`anthropic`) or OpenAI-compatible (`openai`) |
+| `diane/llm.py` | the models, any provider: Claude's API (`anthropic`), a Claude subscription (`claude-code`), or OpenAI-compatible (`openai`) |
 | `diane/triage.py`, `diane/supervisor.py` | the first look; the second look, the narrator and the reviews |
 | `diane/policy.py` | each camera's policy and free filter, the site's words, the owner's notes |
 | `diane/episodes.py` | what a person would call one happening |
 | `diane/detector.py`, `tools/vision_server.py` | the local object models behind one process (venv-detect) |
 | `diane/media.py` | keepsakes, timelapses, pruning |
-| `diane/report.py`, `diane/words.py` | the day's report and page, the morning summary; Diane's words (en, ko) |
+| `diane/report.py`, `diane/words.py` | the day's report and page, the morning summary; Diane's words (en, ko, fr; others translated once) |
+| `diane/translate.py` | the small model's translations for channels and chats in other languages |
 | `diane/notify.py` | the channels: Telegram, a command |
 | `diane/chat.py` | the chat: Telegram long polling, questions to answers, voice, files, the owner's corrections |
 | `diane/saracfg.py` | Sara's motion regions in its cameras.ini (only those options; a backup first) |
 | `diane/ledger.py` | the ledger (SQLite): events, verdicts, second looks, episodes, reviews, changes, labels, spend |
 
-`data/` (the settings, ledger, policy, pictures, media, reports) is not in git.
+`data/` (the settings, ledger, policy, notes, pictures, media, reports) and `~/.config/diane/` (token, chat ids,
+people) are not in git: [what stays on your machine](docs/INSTALL.md#what-stays-on-your-machine).
 
 ## Guard rails
 

@@ -11,7 +11,7 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-from . import chat, config, llm, media, notify, report, sara, saracfg, translate
+from . import chat, config, llm, media, notify, report, sara, saracfg, translate, words
 from .episodes import Episodes, plain_label
 from .detector import Vision, anything_found, default_vocab, split_by_region, summary, track_summary, track_zoom
 from .ledger import Ledger
@@ -33,7 +33,8 @@ class Diane:
         self.episodes = Episodes(self.ledger)
         self.storm_reviewed: set[int] = set()
         self.sup = None if dry else Supervisor(llm.Model(self.s.supervisor), self.s, self.ledger, self.policy)
-        self.notifier = notify.Notifier({"quiet_hours": self.s.quiet_hours, **self.s.notify}, config.DATA, self.s.lang)
+        self.notifier = notify.Notifier({"quiet_hours": self.s.quiet_hours, **self.s.notify}, config.DATA,
+                                        self.s.language)
         self.pruned_day = ""
         self.announced: set[int] = set()   # episodes told at their second look: their end follows in the thread
         self.pending: dict[str, list[dict]] = defaultdict(list)   # camera -> events waiting to be looked at
@@ -569,8 +570,17 @@ class Diane:
             except Exception as e:
                 log.exception("storm review %s: %s", cam, e)
 
+    def languages(self) -> set[str]:
+        """Every language Diane speaks here: the site's, the channels', the people's."""
+        return ({self.s.language} | {c.language for c in self.notifier.channels} |
+                {p["language"] for p in config.people().values() if p.get("language")})
+
     def run(self) -> None:
         signal.signal(signal.SIGTERM, lambda *_: self.stop.set())
+        try:
+            words.ensure(self.languages(), None if self.dry else self.triage, self.ledger)
+        except Exception as e:
+            log.warning("words: %s", e)
         threads = [threading.Thread(target=self.follow, name="follow", daemon=True)]
         threads += [threading.Thread(target=self.worker, name=f"look{i}", daemon=True) for i in range(self.s.workers)]
         threads += [threading.Thread(target=self.verifier, name="verify", daemon=True),

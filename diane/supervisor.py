@@ -36,7 +36,7 @@ class Verification(BaseModel):
 
 
 class EpisodeSummary(BaseModel):
-    label: str          # one line, what happened as a person would say it: "about 40 ducks came to eat wheat"
+    label: str          # one line, what happened as a person would say it: "about 40 birds fed on the lawn"
     count: int          # how many of the main thing at most (0 when it is not countable)
     severity: int       # 0 to 3 for the episode as a whole, by the guide
     report: str         # two or three sentences: what, how many, from when to when, anything unusual
@@ -82,8 +82,8 @@ place, or shows in more than one picture; severity 3 and notify_now need that.
 EPISODE_SYSTEM = """\
 You are Diane's narrator. Sara, the camera software, raises motion again and again while one thing goes on; Diane
 has grouped such events into an episode and a fast small model looked at some of them. You get its looks and a
-sheet of stills across the whole episode. Say what happened in one line, the way a person would tell it ("about 40
-ducks came to eat wheat for 30 minutes", "a guest waited at the desk for 5 minutes", "a cat walked along the pond"),
+sheet of stills across the whole episode. Say what happened in one line, the way a person would tell it ("a delivery
+van stood at the door for 5 minutes", "a guest waited at the desk for 5 minutes", "about 40 birds fed on the lawn"),
 with a fair count, and judge the episode as a whole by the severity guide. Be literal: what the pictures and looks
 support. If the looks disagree, the pictures decide; where the big model looked again, its second look stands.
 Name in best_look the look whose moment shows the episode best (the most of the main thing, clearly seen): its
@@ -104,12 +104,13 @@ What you can set:
    `episode_sample_s` how often the small model looks again inside a real one (the events between are counted).
 2. The local object models (free, on this computer), run on every event before the small model: {site_model} on
    the full picture, and two trackers on a clip of the event: YOLO26x (COCO) and YOLOE-26x, which looks for the
-   words in `vocab` (set this camera's subjects, in English: e.g. "mallard", "goose", "heron", "wheat bin"). With
+   words in `vocab` (set this camera's subjects, in English: e.g. "deer", "heron", "forklift", "delivery van"). With
    `vision_gate` on, motion where none of them finds a thing in the event's region at `vision_min_conf` (a site
    detection, or a track that moves) is left out without the small model. Turn it on only where the verdicts show
    the local models find this camera's real things (they are weak on small animals in night pictures).
 3. The small model's instructions for this camera (what is normal here, known false sources, what to watch for) and
-   its severity guide.
+   its severity guide, both in English whatever the site's language (the small model may be a local one, and
+   English is what every model reads best); the owner's notes stay in the owner's words.
 4. Sara's own motion regions (`--motion-ignore`, `--motion-area`), only when the owner allows it and only when the
    cause is steady (a string of lights, a screen, a tree that always moves): Sara then never raises motion there.
    This restarts the camera (it loses its last minutes of memory and relearns its cells for 30 minutes): do it
@@ -117,8 +118,8 @@ What you can set:
 
 Regions are fractions of the picture: x, y (left and top edge), w, h. Sara's motion region of an event is the box
 around the changed cells (a cell is 1/16 of the width and 1/9 of the height) widened by one cell. Never ignore a
-place where the things this site wants watched appear (a road or path people and animals take, the duck fence, a
-door). An ignore list that would hide real events is worse than false ones. When the numbers are too few to judge,
+place where the things this site wants watched appear (a road or path people and animals take, a fence animals are
+kept behind, a door). An ignore list that would hide real events is worse than false ones. When the numbers are too few to judge,
 change nothing (give the current values back) and say so in reason.
 Write summary in the language the site's notes name.
 """

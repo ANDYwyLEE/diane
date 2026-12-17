@@ -176,7 +176,7 @@ def _span(item: Item) -> str:
 
 
 def head(item: Item, lang: str) -> str:
-    """The first line: "[긴급] [경중 2] backyard_etang 07:57~08:31"."""
+    """The first line: "[URGENT] [severity 2] front_door 07:57~08:31"."""
     t = _texts(lang)
     parts = [t["urgent"]] if item.urgent else []
     parts.append(t["severity"].format(n=item.severity))
@@ -201,7 +201,7 @@ def _when(t: float, now: float) -> str:
 
 
 def line(item: Item, lang: str, now: float) -> str:
-    """One held item in a digest: "07:57 backyard_etang [경중 2] title"."""
+    """One held item in a digest: "07:57 front_door [severity 2] title"."""
     t = _texts(lang)
     parts = [_when(item.t_start, now), item.camera] + ([t["urgent"]] if item.urgent else [])
     parts += [t["severity"].format(n=item.severity), item.title]
@@ -376,13 +376,17 @@ class Channel:
     sleep: Callable[[float], None] = staticmethod(time.sleep)
 
     def __init__(self, name: str, cfg: dict, lang: str):
-        self.name, self.cfg, self.lang = name, cfg, _lang(lang)
+        self.name, self.cfg = name, cfg
         self.min_severity = int(cfg.get("min_severity", 2))
         self.urgent = bool(cfg.get("urgent", True))
         self.auto = bool(cfg.get("auto", True))     # false: only what is sent to it by name
         self.language = re.split(r"[-_.]", str(cfg.get("language") or lang or "en"))[0].lower()
-        self.lang = _lang(self.language)
         self.skip = [r for r in cfg.get("skip") or [] if isinstance(r, dict)]
+
+    @property
+    def lang(self) -> str:
+        """The language of this channel's marks: its own when Diane has words in it, else English."""
+        return _lang(self.language)
 
     def skips(self, item: Item) -> bool:
         """A skip rule takes the item: its camera, and everything it saw among the rule's `what` (an urgent item
@@ -581,7 +585,7 @@ class Notifier:
     def __init__(self, cfg: dict | None, state_dir: Path, lang: str = "en", *,
                  sleep: Callable[[float], None] = time.sleep):
         cfg = cfg or {}
-        self.lang = _lang(lang)
+        self.language = re.split(r"[-_.]", str(lang or "en"))[0].lower()    # the site's
         self.quiet = parse_span(cfg.get("quiet_hours"))
         at = cfg.get("digest_at")
         self.digest_at = _minutes(at) if at else None
@@ -609,7 +613,7 @@ class Notifier:
                 log.warning("notify: channel %s has an unknown type %r: left out", name, kind)
                 continue
             try:
-                ch = cls(name, c, self.lang)
+                ch = cls(name, c, self.language)
             except Disabled as e:
                 log.warning("notify: channel %s is disabled: %s", name, e)
                 continue
@@ -620,6 +624,10 @@ class Notifier:
             names.add(name)
             self.channels.append(ch)
 
+
+    @property
+    def lang(self) -> str:
+        return _lang(self.language)
     def quiet_at(self, now: float) -> bool:
         return in_span(self.quiet, _minute(now))
 

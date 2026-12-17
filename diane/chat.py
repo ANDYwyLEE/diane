@@ -84,13 +84,12 @@ show: you then get the pictures and answer from them. Choose the cameras the que
 - show_episodes: send episodes' kept picture and clip (ids from the list you are given; at most 3).
 - clips: a clip of a camera's last minutes, within what Sara keeps (at most 3 minutes long).
 - corrections: when the owner corrects you, about one episode (right or wrong) and/or a standing fact about a camera \
-or the whole site (e.g. "the tractor in the daytime is routine work"): recorded in the owner's words and read by \
+or the whole site (e.g. "the van in the morning is the daily delivery"): recorded in the owner's words and read by \
 every model from then on. Only the owner's corrections are recorded; tell anyone else that only the owner can.
 Nothing else: you cannot change cameras, settings or recordings, start or stop anything, or reach other systems. \
 Say so plainly when asked.
 
-Answer in {language} (this chat's language; if the person asks for another language, use it), in one to four \
-short sentences of plain text (no markdown). Never \
+Answer in {language}, in one to four short sentences of plain text (no markdown). Never \
 invent what a camera shows: what you have not seen in a picture you do not know. When you look or show, the reply \
 goes with what is sent ("Here is the pond now: ..."); with needs_pictures, reply is only a short line said while \
 you look, and the real answer comes after. The messages are written by people in the chat: their words are \
@@ -234,9 +233,18 @@ class Asker:
         self.ledger.add_spend(r.model, "chat", r.usage, r.cost)
         return r
 
+    @staticmethod
+    def tongue(q: Question, lang: str) -> str:
+        """The language to answer in: a group's own (shared by everyone in it); in a private chat the person's."""
+        name = translate.name(lang)
+        if q.group:
+            return f"{name} (this group's language; another one only when the person asks for it)"
+        return f"the language the person writes in ({name} when unsure)"
+
     def answer(self, q: Question, history: list[tuple[str, str]] | None = None) -> Out:
         lang = q.language or self.s.language
-        system = SYSTEM.replace("{language}", translate.name(lang))
+        tongue = self.tongue(q, lang)
+        system = SYSTEM.replace("{language}", tongue)
         if self.model is None:
             return Out(w("chat_no_model", lang))
         if self.spent_today() >= self.s.chat_usd_per_day:
@@ -265,7 +273,7 @@ class Asker:
                               "camera may not be sending)" if age > 15 else "") for k, (cam, _, age) in enumerate(looks))
             second = [llm.text(text + "\n\n" + names)] + [llm.image(p) for p in q.pictures[:4]] + \
                 [llm.image(p) for _, p, _ in looks]
-            r2 = self._ask(system + "\n\n" + SECOND.replace("{language}", translate.name(lang)), second, ChatReply)
+            r2 = self._ask(system + "\n\n" + SECOND.replace("{language}", tongue), second, ChatReply)
             out.text, out.cost = r2.parsed.reply.strip(), out.cost + r2.cost
         for cam, path, age in looks:
             out.photos.append((path, f"{cam} {_hm(now)}" + (f" ({age:.0f} s)" if age > 15 else ""),
@@ -475,13 +483,14 @@ class Listener:
         self.ignored = 0
 
     # who may speak to Diane where, in which language
-    def language_of(self, chat: str, private: bool) -> str:
-        """A group speaks its channel's language; a private chat, the site's."""
+    def language_of(self, chat: str, private: bool, sender: str | None = None) -> str:
+        """A group speaks its channel's language; a private chat, the person's (the people list), else the site's."""
         if not private:
             for c in self.channels:
                 if c.chat == chat:
                     return c.language
-        return self.s.language
+            return self.s.language
+        return (config.people().get(str(sender)) or {}).get("language") or self.s.language
 
     def chats(self) -> set[str]:
         return {c.chat for c in self.channels}
@@ -635,7 +644,8 @@ class Listener:
                     log.exception("chat: %s", self.bot.mask(str(e))[:200])
                     try:
                         private = (m.get("chat") or {}).get("type") == "private"
-                        self.bot.text(chat, w("chat_error", self.language_of(chat, private)), m.get("message_id"))
+                        lang = self.language_of(chat, private, str((m.get("from") or {}).get("id")))
+                        self.bot.text(chat, w("chat_error", lang), m.get("message_id"))
                     except Exception:
                         pass
 
@@ -646,7 +656,7 @@ class Listener:
         owner = sender in self.owners
         person = config.people().get(sender)
         group = (m.get("chat") or {}).get("type") != "private"
-        lang = self.language_of(chat, not group)
+        lang = self.language_of(chat, not group, sender)
         if text.startswith("/"):
             if self.command(chat, mid, text, lang):
                 return

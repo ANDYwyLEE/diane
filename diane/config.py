@@ -20,8 +20,12 @@ DATA = Path(os.environ.get("DIANE_DATA", HOME / "data"))
 
 log = logging.getLogger("diane")
 
+# A language is named by its code (ISO 639-1) everywhere in the settings; the models get its English name.
 LANG_NAMES = {"en": "English", "ko": "Korean", "fr": "French", "de": "German", "es": "Spanish", "it": "Italian",
-              "ja": "Japanese", "zh": "Chinese", "nl": "Dutch", "pt": "Portuguese"}
+              "ja": "Japanese", "zh": "Chinese", "nl": "Dutch", "pt": "Portuguese", "pl": "Polish", "sv": "Swedish",
+              "da": "Danish", "no": "Norwegian", "fi": "Finnish", "cs": "Czech", "el": "Greek", "ro": "Romanian",
+              "hu": "Hungarian", "tr": "Turkish", "ru": "Russian", "uk": "Ukrainian", "ar": "Arabic", "he": "Hebrew",
+              "hi": "Hindi", "th": "Thai", "vi": "Vietnamese", "id": "Indonesian", "ms": "Malay", "ca": "Catalan"}
 
 
 def _sara_default() -> str:
@@ -32,7 +36,8 @@ def _sara_default() -> str:
 class Settings:
     # [site]: what this site is; the owner's words, read by every model
     site_about: str = ""                    # the site and what the owner wants watched; empty: a generic watch
-    language: str = "en"                    # labels, reports and messages (a code: en, ko, fr, ...)
+    language: str = "en"                    # the site's language (a code: en, ko, fr, de, ...): what people read is
+                                            # written in it (labels, reports, messages); docs/LANGUAGES.md
     severity: str = ""                      # the site's severity guide; empty: policy.GENERIC_SEVERITY
     vocab: list[str] = field(default_factory=list)        # words the open model looks for besides the generic ones
     never_touch: list[str] = field(default_factory=list)  # cameras Diane never changes or restarts
@@ -107,8 +112,10 @@ class Settings:
 
     @property
     def lang(self) -> str:
-        """The language of Diane's own words (reports, messages): those it has, else English."""
-        return self.language if self.language in ("en", "ko", "fr") else "en"
+        """The language of Diane's own words (reports, messages): the site's when Diane has words in it (shipped, or
+        translated once and kept), else English."""
+        from . import words
+        return self.language if words.has(self.language) else "en"
 
     @property
     def ini_path(self) -> str:
@@ -173,7 +180,8 @@ _people: dict = {}
 
 
 def people() -> dict[str, dict]:
-    """[chat] people_file as {Telegram user id: {"handle", "name", "role", "alias"}} (read again when it changes)."""
+    """[chat] people_file as {Telegram user id: {"handle", "name", "role", "alias", "language"}} (read again when it
+    changes). A person's language (a code, optional) is the one Diane uses in their private chat."""
     f = current().chat_people_file
     if not f:
         return {}
@@ -187,7 +195,8 @@ def people() -> dict[str, dict]:
                 uid = str(tg.get("chat_id") or p.get("telegram_id") or "").strip()
                 if uid:
                     out[uid] = {"handle": handle, "name": p.get("name") or handle, "role": p.get("role") or "",
-                                "alias": tg.get("alias") or ""}
+                                "alias": tg.get("alias") or "",
+                                "language": str(p.get("language") or "").split("-")[0].lower()}
             _people.update(mtime=mtime, data=out)
     except (OSError, ValueError, AttributeError) as e:
         log.warning("settings: cannot read [chat] people_file: %s", getattr(e, "strerror", None) or e)

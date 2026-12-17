@@ -1,10 +1,10 @@
 """Episodes: what a person would call one happening.
 
-Sara raises motion again and again while one thing goes on (a flock of ducks eating wheat for half an hour, rain,
+Sara raises motion again and again while one thing goes on (a flock of birds feeding for half an hour, rain,
 wind in a tree, a guest waiting at the desk). Diane keeps, for each camera, one open episode of real things and one
 of false causes. While one is open the first look is sampled (once a minute for real things, every five minutes for
 false causes) and the events in between are only counted, unless the local models see something the episode has
-not had yet (a fox among the ducks). An episode closes after some minutes of quiet (or two hours at most); a real
+not had yet (a fox among the hens). An episode closes after some minutes of quiet (or two hours at most); a real
 one that lasted is then told in one line by the big model, from a sheet across the whole of it, and that line is
 what Sara's notes and the morning report carry.
 """
