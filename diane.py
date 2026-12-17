@@ -48,6 +48,13 @@ def cmd_status(a) -> None:
         print(f"  {r['camera']:<20} looked {r['n']:>4}  real {r['r'] or 0:>4}")
     n = led.q("SELECT COUNT(*) FROM incidents WHERE created>?", (t0,))[0][0]
     print(f"incidents today: {n}; spent today ${led.spent_today():.4f} of ${config.current().budget_usd_per_day:.2f}")
+    try:
+        q = json.loads((config.DATA / "quota.json").read_text())
+        print(f"Claude subscription (claude-code roles): fullest window {100 * (q.get('used') or 0):.0f}% as of "
+              f"{time.strftime('%H:%M', time.localtime(q['at']))}; {q['calls']} questions since Diane started, "
+              f"${q['list_usd']:.2f} at API list prices (not billed)")
+    except (OSError, ValueError, KeyError):
+        pass
 
 
 def cmd_last(a) -> None:

@@ -78,6 +78,10 @@ base_url = "http://localhost:11434/v1"
 model = "qwen2.5vl:7b"
 ```
 
+Or through a Claude subscription instead of API credits (`provider = "claude-code"`: Claude Code's headless
+`claude -p`, a fresh one for every question), with the API as the fallback when the subscription is near its
+limits, which it shares with your other Claude sessions (`diane.py status` shows how full it is).
+
 Try a model on your own past events before switching: `venv/bin/python tools/try_triage.py --provider openai
 --base-url http://localhost:11434/v1 --model qwen2.5vl:7b EVENT_ID ...`.
 

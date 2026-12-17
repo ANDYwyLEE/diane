@@ -27,7 +27,8 @@ def translate(model: llm.Model | None, texts: list[str], language: str, ledger=N
     """The texts in language (a code), or None when it cannot be done (no model, a refusal, a wrong count)."""
     if model is None or not texts:
         return None
-    body = "\n\n".join(f"<text {k + 1}>\n{t}\n</text {k + 1}>" for k, t in enumerate(texts))
+    body = f"Translate these {len(texts)} texts into {name(language)}:\n\n" + \
+        "\n\n".join(f"<text {k + 1}>\n{t}\n</text {k + 1}>" for k, t in enumerate(texts))
     try:
         r = model.ask(SYSTEM.replace("{language}", name(language)), [llm.text(body)], Texts)
     except llm.AskError as e:
@@ -41,4 +42,7 @@ def translate(model: llm.Model | None, texts: list[str], language: str, ledger=N
     if ledger is not None:
         ledger.add_spend(r.model, "translate", r.usage, r.cost)
     out = [t.strip() for t in r.parsed.texts]
-    return out if len(out) == len(texts) else None
+    if len(out) != len(texts) or (out == [t.strip() for t in texts] and any(t.strip() for t in texts)):
+        log.warning("translate to %s: the answer did not translate", language)
+        return None
+    return out

@@ -470,6 +470,13 @@ class Diane:
 
     # -- run
     # -- episodes
+    def save_quota(self) -> None:
+        """What the Claude subscription said last, for `diane.py status` (another process)."""
+        if llm.QUOTA["info"]:
+            tmp = config.DATA / "quota.tmp"
+            tmp.write_text(json.dumps({**llm.QUOTA, "used": llm.quota_used()}))
+            tmp.replace(config.DATA / "quota.json")
+
     def closer(self) -> None:
         while not self.stop.wait(20):
             gaps = {cam: self.policy.camera(cam).get("episode_gap_s", 300) for cam, _ in list(self.episodes.open)}
@@ -481,6 +488,7 @@ class Diane:
             self.storms()
             try:
                 self.notifier.tick()                         # the morning digest of what was held overnight
+                self.save_quota()
                 today = time.strftime("%Y-%m-%d")
                 if today != self.pruned_day:
                     self.pruned_day = today

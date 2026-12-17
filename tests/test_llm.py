@@ -459,3 +459,98 @@ def test_unknown_part_refused():
     m = llm.Model({"model": "claude-haiku-5-5"}, client=fake_client(anthropic_resp(Verdict(**VERDICT))))
     with pytest.raises(ValueError):
         m.ask("sys", [{"type": "audio", "path": "x.wav"}], Verdict)
+
+
+# --- claude-code: the owner's Claude subscription through a fake `claude` -------------------------------------------
+
+FAKE_CLAUDE = r'''#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+msg = json.loads(sys.stdin.readline())
+assert args[:2] == ["-p", "--input-format"] and "--json-schema" in args and "--tools" in args
+assert "ANTHROPIC_API_KEY" not in os.environ
+open(os.environ["FAKE_SEEN"], "w").write(json.dumps({"args": args, "msg": msg,
+    "system": open(args[args.index("--system-prompt-file") + 1]).read()}))
+mode = os.environ.get("FAKE_MODE", "ok")
+used = float(os.environ.get("FAKE_USED", "0.4"))
+print(json.dumps({"type": "system", "apiKeySource": "none"}))
+print(json.dumps({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "isUsingOverage": False,
+      "unifiedWindows": {"seven_day": {"utilization": used}, "five_hour": {"utilization": used / 2}}}}))
+if mode == "limit":
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": True,
+                      "result": "Claude usage limit reached. Your limit will reset at 3pm"}))
+else:
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "structured_output":
+                      {"answer": "a heron", "count": 1}, "total_cost_usd": 0.002,
+                      "usage": {"input_tokens": 3, "output_tokens": 40, "cache_read_input_tokens": 900,
+                                "cache_creation_input_tokens": 100}, "modelUsage": {"claude-haiku-5-5": {}}}))
+'''
+
+
+class Bird(BaseModel):
+    answer: str
+    count: int
+
+
+@pytest.fixture
+def fake_claude(tmp_path, monkeypatch):
+    exe = tmp_path / "claude"
+    exe.write_text(FAKE_CLAUDE)
+    exe.chmod(0o755)
+    monkeypatch.setenv("FAKE_SEEN", str(tmp_path / "seen.json"))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-must-not-reach-claude-code")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(llm, "QUOTA", {"info": None, "at": 0.0, "list_usd": 0.0, "calls": 0})
+    return exe
+
+
+class Stand:
+    """A fallback model that records being asked."""
+    name, provider = "stand", "anthropic"
+
+    def __init__(self):
+        self.asked = 0
+
+    def ask(self, system, content, schema):
+        self.asked += 1
+        return llm.Reply(schema(answer="from the API", count=0), llm.Usage(), 0.001, 1, "stand")
+
+
+def test_claude_code_asks_a_fresh_claude_with_the_picture_and_the_schema(fake_claude, tmp_path):
+    import json as _json
+    pic = tmp_path / "p.jpg"
+    pic.write_bytes(b"\xff\xd8\xff\xe0pic\xff\xd9")
+    m = llm.Model({"provider": "claude-code", "model": "claude-haiku-5-5", "effort": "low",
+                   "command": str(fake_claude)})
+    r = m.ask("You look at cameras.", [llm.text("what bird?"), llm.image(str(pic))], Bird)
+    assert r.parsed == Bird(answer="a heron", count=1) and r.cost == 0.0 and r.model == "claude-haiku-5-5"
+    assert r.usage.cache_read_input_tokens == 900
+    seen = _json.loads((tmp_path / "seen.json").read_text())
+    assert seen["system"] == "You look at cameras."
+    assert [b["type"] for b in seen["msg"]["message"]["content"]] == ["text", "image"]
+    assert seen["args"][seen["args"].index("--effort") + 1] == "low"
+    assert llm.quota_used() == pytest.approx(0.4) and llm.QUOTA["list_usd"] == pytest.approx(0.002)
+    assert not list((tmp_path / ".cache" / "diane" / "claude-code").glob("*.txt"))   # the prompt file is gone
+
+
+def test_claude_code_leaves_the_subscription_near_its_limit_for_the_fallback(fake_claude, monkeypatch):
+    stand = Stand()
+    m = llm.Model({"provider": "claude-code", "model": "claude-haiku-5-5", "command": str(fake_claude),
+                   "quota_stop": 0.85})
+    m.fallback = stand
+    monkeypatch.setenv("FAKE_USED", "0.9")
+    assert m.ask("s", [llm.text("q")], Bird).parsed.answer == "a heron"     # the first answer tells the quota
+    assert m.ask("s", [llm.text("q")], Bird).parsed.answer == "from the API" and stand.asked == 1
+
+
+def test_claude_code_at_its_limit_falls_back_or_fails(fake_claude, monkeypatch):
+    monkeypatch.setenv("FAKE_MODE", "limit")
+    m = llm.Model({"provider": "claude-code", "model": "claude-haiku-5-5", "command": str(fake_claude),
+                   "fallback": {"provider": "anthropic", "model": "claude-haiku-5-5"}})
+    stand = Stand()
+    m.fallback = stand
+    assert m.ask("s", [llm.text("q")], Bird).parsed.answer == "from the API"
+    m.fallback = None
+    with pytest.raises(llm.AskError) as e:
+        m.ask("s", [llm.text("q")], Bird)
+    assert e.value.unavailable and e.value.cost == 0.0

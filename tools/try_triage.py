@@ -1,7 +1,7 @@
 """One real first look on events Diane already looked at, through Diane's own code, with the settings' small model or
 another one: a way to try a new provider or a local model on the site's own events before switching.
 
-    venv/bin/python tools/try_triage.py [--data DIR] [--provider anthropic|openai] [--model ID] [--base-url URL]
+    venv/bin/python tools/try_triage.py [--data DIR] [--provider anthropic|openai|claude-code] [--model ID] [--base-url URL]
                                         [--api-key-env NAME] [--json-mode schema|object|prompt] EVENT_ID ...
 
 e.g. a local model behind Ollama:  --provider openai --base-url http://localhost:11434/v1 --model qwen2.5vl:7b

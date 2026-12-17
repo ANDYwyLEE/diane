@@ -1,7 +1,7 @@
-"""The models Diane asks, behind one small interface: Claude through Anthropic's API, or any server that speaks
-OpenAI's Chat Completions (OpenAI itself, Ollama, vLLM, llama.cpp's server, LM Studio). Each role (first look,
-second look, episode summary, review) names its model in the settings; the code that asks does not care which
-one answers.
+"""The models Diane asks, behind one small interface: Claude through Anthropic's API, Claude through the owner's
+Claude subscription (Claude Code's headless `claude -p`), or any server that speaks OpenAI's Chat Completions (OpenAI
+itself, Ollama, vLLM, llama.cpp's server, LM Studio). Each role (first look, second look, episode summary, review)
+names its model in the settings; the code that asks does not care which one answers.
 
 Content goes in as neutral parts (`text`, `image`) and is turned into each provider's blocks here. Answers are
 pydantic models: Anthropic's structured outputs make them; for the others the JSON schema goes into the request
@@ -12,8 +12,12 @@ from __future__ import annotations
 import base64
 import copy
 import json
+import logging
 import os
 import re
+import shutil
+import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
@@ -24,6 +28,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ValidationError
 
+log = logging.getLogger("diane")
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 # USD per million tokens (input, output), first-party API, prompts up to 100K tokens.
@@ -36,7 +41,7 @@ PRICES: dict[str, tuple[float, float]] = {
     "claude-opus-4-8": (5.00, 25.00),
 }
 
-PROVIDERS = ("anthropic", "openai")
+PROVIDERS = ("anthropic", "openai", "claude-code")
 JSON_MODES = ("schema", "object", "prompt")
 MAX_TOKENS_FIELDS = ("max_tokens", "max_completion_tokens")
 
@@ -46,6 +51,25 @@ _RETRY_STATUS = {408, 409, 429, 500, 502, 503, 504}
 _THINK = re.compile(r"<think>.*?</think>", re.S)
 _FENCE = re.compile(r"```(?:json)?[ \t]*\n?(.*?)\n?[ \t]*```", re.S | re.I)
 _sleep = time.sleep    # tests replace it
+
+# What the Claude subscription said last (Claude Code's rate_limit_event), shared by every claude-code model: the
+# account's windows are shared with the owner's other Claude sessions.
+QUOTA: dict = {"info": None, "at": 0.0, "list_usd": 0.0, "calls": 0}
+_LIMIT_WORDS = re.compile(r"limit|quota|429|overloaded|log ?in|logged|oauth|credential|authenticat", re.I)
+
+
+def quota_used() -> float | None:
+    """The fullest of the subscription's windows (0..1), 1.0 when it is at its limit or in paid overage; None
+    before the first answer."""
+    info = QUOTA["info"]
+    if not info:
+        return None
+    if info.get("status") not in (None, "allowed", "allowed_warning") or info.get("isUsingOverage"):
+        return 1.0
+    used = [float(w.get("utilization") or 0) for w in (info.get("unifiedWindows") or {}).values()]
+    if info.get("utilization") is not None:
+        used.append(float(info["utilization"]))
+    return max(used) if used else 0.0
 
 
 def text(s: str) -> dict:
@@ -80,6 +104,8 @@ class Reply:
 
 
 class AskError(RuntimeError):
+    unavailable = False      # claude-code: the subscription refused (a limit, the sign-in): the fallback may answer
+
     """A model gave no usable answer. What the failed call used is kept, so the spend can still be counted."""
 
     def __init__(self, reason: str, usage: Usage | None = None, cost: float = 0.0, model: str = ""):
@@ -235,6 +261,11 @@ class Model:
     reasoning_effort, temperature   openai: sent only when set
     extra           openai: merged into the request body
     retries         openai: tries again after a passing fault (connection refused, 429, 5xx), 2 by default
+    command         claude-code: the claude command ("claude" on PATH, else ~/.local/bin/claude)
+    quota_stop      claude-code: past this part of the subscription's fullest window (0.85 by default), or in paid
+                    overage, the role asks its fallback instead (the owner's other Claude sessions share the quota)
+    fallback        claude-code: the role's model when the subscription cannot answer, e.g. {provider =
+                    "anthropic", model = "claude-haiku-5-5"}; none: such a question fails
     """
 
     def __init__(self, cfg: dict, client=None):
@@ -263,6 +294,11 @@ class Model:
         self.temperature: float | None = cfg.get("temperature")
         self.extra: dict = dict(cfg.get("extra") or {})
         self.retries = max(0, int(cfg.get("retries", 2)))
+        self.command: str = os.path.expanduser(cfg.get("command") or shutil.which("claude") or
+                                               "~/.local/bin/claude")
+        self.quota_stop = float(cfg.get("quota_stop", 0.85))
+        fb = cfg.get("fallback")
+        self.fallback: Model | None = Model(fb) if isinstance(fb, dict) and fb.get("model") else None
         self._client = client
         self._lock = threading.Lock()
 
@@ -272,11 +308,103 @@ class Model:
     def ask(self, system: str, content: list[dict], schema: type[BaseModel]) -> Reply:
         """One question, one answer that fits schema. AskError (a RuntimeError) when there is none."""
         t = time.monotonic()
+        if self.provider == "claude-code":
+            used = quota_used()
+            if self.fallback and used is not None and used >= self.quota_stop:
+                self._say(f"the subscription is {used:.0%} full (stop at {self.quota_stop:.0%}): "
+                          f"{self.fallback.provider}:{self.fallback.name} answers for {self.name}")
+                return self.fallback.ask(system, content, schema)
+            try:
+                parsed, usage, model = self._ask_claude_code(system, content, schema)
+            except AskError as e:
+                if self.fallback and e.unavailable:
+                    self._say(f"the subscription refused ({str(e)[:120]}): {self.fallback.provider}:"
+                              f"{self.fallback.name} answers for {self.name}")
+                    return self.fallback.ask(system, content, schema)
+                raise
+            # the subscription: no money per question (its list price is kept in QUOTA["list_usd"])
+            return Reply(parsed, usage, 0.0, int((time.monotonic() - t) * 1000), model)
         if self.provider == "anthropic":
             parsed, usage, model = self._ask_anthropic(system, content, schema)
         else:
             parsed, usage, model = self._ask_openai(system, content, schema)
         return Reply(parsed, usage, self._cost(model, usage), int((time.monotonic() - t) * 1000), model)
+
+    _said: dict = {}
+
+    def _say(self, text: str) -> None:
+        """A fallback note in the log, at most once in ten minutes per model."""
+        if time.time() - Model._said.get(self.name, 0) > 600:
+            Model._said[self.name] = time.time()
+            log.warning("llm: %s", text)
+
+    # -- Claude Code (the owner's Claude subscription)
+    def _ask_claude_code(self, system: str, content: list[dict], schema: type[BaseModel]):
+        """One fresh `claude -p`: the question as one streamed user message (pictures as base64 blocks), the system
+        prompt and the schema given, no tools, no MCP servers, no settings, hooks or CLAUDE.md (an empty working
+        folder), nothing kept. Every question starts clean."""
+        work = Path(os.path.expanduser("~/.cache/diane/claude-code"))
+        work.mkdir(parents=True, exist_ok=True)
+        message = {"type": "user", "message": {"role": "user", "content": [_anthropic_block(p) for p in content]}}
+        with tempfile.NamedTemporaryFile("w", dir=work, suffix=".txt", delete=False, encoding="utf-8") as f:
+            f.write(system)
+            sysfile = f.name
+        args = [self.command, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                "--model", self.name, "--tools", "", "--strict-mcp-config", "--no-session-persistence",
+                "--setting-sources", "", "--system-prompt-file", sysfile,
+                "--json-schema", json.dumps(strict_schema(schema))]
+        if self.effort:
+            args += ["--effort", self.effort]
+        env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
+        env.update(DISABLE_AUTOUPDATER="1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1")
+        try:
+            p = subprocess.run(args, input=json.dumps(message) + "\n", capture_output=True, text=True, cwd=work,
+                               env=env, timeout=self.timeout or 180)
+        except subprocess.TimeoutExpired:
+            raise self._fail(f"claude-code: no answer in {self.timeout or 180:.0f} s", Usage(), self.name) from None
+        except OSError as e:
+            err = self._fail(f"claude-code: cannot run {self.command}: {e.strerror or e}", Usage(), self.name)
+            err.unavailable = True
+            raise err from None
+        finally:
+            Path(sysfile).unlink(missing_ok=True)
+        result = None
+        for line in p.stdout.splitlines():
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if r.get("type") == "rate_limit_event" and isinstance(r.get("rate_limit_info"), dict):
+                QUOTA.update(info=r["rate_limit_info"], at=time.time())
+            elif r.get("type") == "result":
+                result = r
+        if result is None:
+            tail = (p.stderr or p.stdout).strip().splitlines()
+            err = self._fail("claude-code: " + (tail[-1][:200] if tail else f"exit {p.returncode}"), Usage(),
+                             self.name)
+            err.unavailable = bool(_LIMIT_WORDS.search(" ".join(tail[-3:])))
+            raise err
+        u = result.get("usage") or {}
+        usage = Usage(int(u.get("input_tokens") or 0), int(u.get("output_tokens") or 0),
+                      int(u.get("cache_read_input_tokens") or 0), int(u.get("cache_creation_input_tokens") or 0))
+        model = next(iter(result.get("modelUsage") or {}), self.name)
+        QUOTA["list_usd"] += float(result.get("total_cost_usd") or 0)
+        QUOTA["calls"] += 1
+        if result.get("is_error") or result.get("subtype") != "success":
+            text = str(result.get("result") or result.get("subtype") or "error")
+            err = AskError(f"claude-code: {text[:200]}", usage, 0.0, model)
+            err.unavailable = bool(_LIMIT_WORDS.search(text))
+            raise err
+        data = result.get("structured_output")
+        if data is None:
+            try:
+                data = json.loads(_json_text(str(result.get("result") or "")))
+            except ValueError:
+                raise AskError("claude-code: the answer is not JSON", usage, 0.0, model) from None
+        try:
+            return schema.model_validate(data), usage, model
+        except ValidationError as e:
+            raise AskError(f"claude-code: the answer does not fit: {_problem(e)}", usage, 0.0, model) from None
 
     def _cost(self, model: str, usage: Usage) -> float:
         # The owner's price is for the model they named; a known model that answered in its place has its own.
@@ -284,7 +412,7 @@ class Model:
         return cost(model, usage, self.price if own else None)
 
     def _fail(self, reason: str, usage: Usage, model: str) -> AskError:
-        return AskError(reason, usage, self._cost(model, usage), model)
+        return AskError(reason, usage, 0.0 if self.provider == "claude-code" else self._cost(model, usage), model)
 
     # -- Anthropic
     def _anthropic_client(self):

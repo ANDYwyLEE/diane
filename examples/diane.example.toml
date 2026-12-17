@@ -40,6 +40,17 @@ fallbacks = true                  # a refusal is answered by another Claude mode
 # price = [0, 0]                  # USD per million tokens (input, output); a paid OpenAI-compatible service:
 # api_key_env = "OPENAI_API_KEY"  #   its price and the variable holding its key
 
+# Through a Claude subscription instead of API credits: Claude Code's headless `claude -p` (signed in with
+# `claude`; a fresh one for every question: no tools, no settings, nothing kept). It shares the subscription's
+# limits with your other Claude sessions: past quota_stop of the fullest window, in paid overage, or refused,
+# the role asks its fallback.
+# [models.triage]
+# provider = "claude-code"
+# model = "claude-haiku-5-5"
+# effort = "low"
+# quota_stop = 0.85
+# fallback = {provider = "anthropic", model = "claude-haiku-5-5", effort = "low"}
+
 [budget]
 usd_per_day = 5.0                 # both models together; over it Diane only counts
 supervisor_share = 0.7            # the big model stops at this part of the day's budget; the small goes on
