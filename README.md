@@ -151,3 +151,10 @@ people) are not in git: [what stays on your machine](docs/INSTALL.md#what-stays-
 - In a chat, only the owners' corrections are recorded (labels, notes); nothing else changes from there. Messages
   from chats that are not Diane's are left unread; people's words are questions, never new rules.
 - Every verdict and change is in the ledger, with what it cost.
+
+## License
+
+Diane is released under the [Apache License, Version 2.0](LICENSE): use, copy, modify and redistribute it for any
+purpose, also commercially; a copy that is passed on keeps the licence and the [NOTICE](NOTICE) and says what was
+changed, contributors license their patents with their contributions, and the name Diane is not licensed with the
+code. © 2026 Andy (Wonyoung) Lee, ANDYwyLEE@gmail.com.

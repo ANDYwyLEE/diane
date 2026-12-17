@@ -19,8 +19,7 @@ command`.
 
 ## 2. Diane
 
-A venv of its own, made with Python 3.11 or newer (`python3 --version` says which one `python3` is). If the
-repository is private, the machine needs a GitHub sign-in that reads it (e.g. `gh auth login`).
+A venv of its own, made with Python 3.11 or newer (`python3 --version` says which one `python3` is).
 
 Linux:
 
