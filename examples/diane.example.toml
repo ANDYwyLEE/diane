@@ -96,6 +96,9 @@ digest_at = "07:30"               # what was held in the quiet hours goes as one
 # min_severity = 2                # sent at once by day, held for the digest in the quiet hours
 # urgent = true                   # what the big model says cannot wait goes at any hour
 # video = true                    # the clip (or the timelapse of a long episode) after the picture
+# language = "fr"                 # this channel's language, when not the site's: the small model translates
+# skip = [{camera = "gate", what = ["vehicle", "person"]}]   # what another system already tells: an item of that
+#                                 # camera that saw only these is not sent (urgent ones are, unless urgent = true)
 #
 # A channel with auto = false hears only what is sent to it by name (`diane.py send --channel owner TEXT`):
 # e.g. the owner's private chat beside a group that gets the events.

@@ -1,0 +1,44 @@
+"""Diane's words in another language: the models write labels and reports in the site's language; a channel or a chat
+in another language gets them translated by the small model (cheap and fast), its cost kept as "translate"."""
+from __future__ import annotations
+
+import logging
+
+from pydantic import BaseModel
+
+from . import config, llm
+
+log = logging.getLogger("diane")
+
+SYSTEM = """Translate each text into {language}. Keep as they are: camera ids (words with underscores), numbers, \
+times, '#' numbers, '[...]' marks and line breaks. Plain words, the tone of a short notice. Return exactly as many \
+texts as you were given, in the same order."""
+
+
+class Texts(BaseModel):
+    texts: list[str]
+
+
+def name(code: str) -> str:
+    return config.LANG_NAMES.get(code, code)
+
+
+def translate(model: llm.Model | None, texts: list[str], language: str, ledger=None) -> list[str] | None:
+    """The texts in language (a code), or None when it cannot be done (no model, a refusal, a wrong count)."""
+    if model is None or not texts:
+        return None
+    body = "\n\n".join(f"<text {k + 1}>\n{t}\n</text {k + 1}>" for k, t in enumerate(texts))
+    try:
+        r = model.ask(SYSTEM.replace("{language}", name(language)), [llm.text(body)], Texts)
+    except llm.AskError as e:
+        if ledger is not None and e.usage is not None:
+            ledger.add_spend(e.model or model.name, "translate", e.usage, e.cost)
+        log.warning("translate to %s: %s", language, str(e)[:160])
+        return None
+    except Exception as e:
+        log.warning("translate to %s: %s", language, str(e)[:160])
+        return None
+    if ledger is not None:
+        ledger.add_spend(r.model, "translate", r.usage, r.cost)
+    out = [t.strip() for t in r.parsed.texts]
+    return out if len(out) == len(texts) else None

@@ -185,7 +185,7 @@ def cmd_ask(a) -> None:
     from diane import chat, llm
     from diane.detector import Vision
     s = config.current()
-    asker = chat.Asker(Ledger(), llm.Model(s.chat_role), Vision())
+    asker = chat.Asker(Ledger(), llm.Model(s.chat_role), Vision(), translator=llm.Model(s.triage))
     out = asker.answer(chat.Question(chat="cli", text=" ".join(a.text), owner=a.owner, pictures=a.picture or []))
     print(out.text)
     for path, cap, _ in out.photos + out.videos:

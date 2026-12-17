@@ -284,3 +284,42 @@ def test_people_are_named_and_may_ask_in_private_but_not_correct(stub, env):
     lis.handle(MEMBER, private, "what is at the gate?")
     assert "Ana Test, reception (not the owner) writes" in model.seen[0][1][0]["text"]
     assert policy.owner_notes("*") == []
+
+
+class FakeTranslator:
+    name, provider = "fake-small", "fake"
+
+    def __init__(self):
+        self.asked = []
+
+    def ask(self, system, content, schema):
+        from diane import llm
+        self.asked.append(system)
+        n = content[0]["text"].count("</text ")
+        return llm.Reply(parsed=schema(texts=[f"fr{k}" for k in range(n)]), usage=llm.Usage(1, 1), cost=0.0001,
+                         ms=1, model="fake-small")
+
+
+def test_a_french_group_gets_french_words_and_today_in_french(stub, env):
+    from diane import chat, config, notify
+    from diane.ledger import Ledger
+    toml = env / "data" / "diane.toml"
+    toml.write_text(toml.read_text().replace('language = "en"', 'language = "ko"'))
+    config.reload()
+    n = notify.Notifier({"channels": [{"type": "telegram", "name": "events", "api_base": stub.base, "chat_id": GROUP,
+                                       "language": "fr"}]}, config.DATA, "ko")
+    led = Ledger()
+    led.insert("episodes", camera="salon", family="real", t_start=time.time() - 30, t_last=time.time(), events=3,
+               looks=2, severity=1, status="open", labels='{"고양이": 2, "개": 1}', created=time.time())
+    tr = FakeTranslator()
+    model = FakeModel(plan(reply="Rien à signaler."), plan(reply="고양이뿐입니다."))
+    lis = chat.Listener(n, chat.Asker(led, model, None, translator=tr), None)
+    lis.me = {"id": BOT, "username": "diane_test_bot"}
+    lis.handle(GROUP, msg("/today"), "/today")
+    text = [c for c in stub.calls if c["method"] == "sendMessage"][-1]["json"]["text"]
+    assert text.startswith("Aujourd'hui : 1 épisodes réels") and "fr0 (#1)" in text and "French" in tr.asked[0]
+    assert chat.Asker(led, None).label(led.q("SELECT * FROM episodes")[0], "ko") == "고양이 (진행 중)"
+    lis.handle(GROUP, msg("Diane, quoi de neuf ?"), "quoi de neuf ?")
+    assert "Answer in French" in model.seen[0][0]
+    lis.handle(OWNER, msg("뭐 있어?", chat=OWNER, kind="private"), "뭐 있어?")
+    assert "Answer in Korean" in model.seen[1][0]

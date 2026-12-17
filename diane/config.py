@@ -108,7 +108,7 @@ class Settings:
     @property
     def lang(self) -> str:
         """The language of Diane's own words (reports, messages): those it has, else English."""
-        return self.language if self.language in ("en", "ko") else "en"
+        return self.language if self.language in ("en", "ko", "fr") else "en"
 
     @property
     def ini_path(self) -> str:

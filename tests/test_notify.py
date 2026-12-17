@@ -416,3 +416,37 @@ def test_telegram_chats(stub):
     with pytest.raises(RuntimeError) as e:
         telegram_chats(TOKEN, "http://127.0.0.1:9/a b")
     assert TOKEN not in str(e.value) and "<token>" in str(e.value)
+
+
+def test_a_skip_rule_takes_what_another_system_already_tells(stub, token, tmp_path):
+    rule = {"camera": "gate", "what": ["vehicle", "person"]}
+    n = Notifier({"channels": [tg(stub, skip=[rule], min_severity=1)]}, tmp_path)
+    assert n.send(Item("episode", "gate", "a van", severity=2, what=["vehicle"])) == {"owner": "skipped"}
+    assert n.send(Item("episode", "gate", "a van and a fox", severity=2, what=["vehicle", "animal"])) == {"owner": "sent"}
+    assert n.send(Item("episode", "pond", "a person", severity=2, what=["person"])) == {"owner": "sent"}
+    assert n.send(Item("incident", "gate", "someone climbs", severity=3, what=["person"], urgent=True)) == \
+        {"owner": "sent"}                                       # urgent goes on unless the rule says urgent = true
+    assert n.send(Item("episode", "gate", "unnamed", severity=2)) == {"owner": "sent"}
+
+
+def test_each_channel_speaks_its_language_and_a_follow_up_answers_the_first_message(stub, token, tmp_path):
+    n = Notifier({"channels": [tg(stub, language="fr", min_severity=2)]}, tmp_path, "ko")
+    first = Item("incident", "pond", "여우", "연못가에 여우", severity=2, ref={"episode": 7},
+                 texts={"fr": {"title": "Un renard", "text": "Un renard au bord de l'étang"}})
+    assert n.send(first) == {"owner": "sent"}
+    sent = stub.calls[-1]["json"]["text"]
+    assert sent.startswith("[gravité 2] pond") and "Un renard au bord de l'étang" in sent and "여우" not in sent
+    end = Item("episode", "pond", "여우가 떠남", severity=1, ref={"episode": 7}, thread=True,
+               texts={"fr": {"title": "Le renard est parti", "text": ""}})
+    assert n.wants(end)                                         # a follow-up goes on below the channel's severity
+    assert n.send(end) == {"owner": "sent"}
+    assert stub.calls[-1]["json"]["reply_parameters"]["message_id"] == 1
+    assert n.languages() == {"fr"}
+
+
+def test_a_newer_word_on_an_episode_replaces_the_one_held(stub, token, tmp_path):
+    n = Notifier({"channels": [tg(stub, min_severity=2)], **NIGHT}, tmp_path)
+    n.send(Item("incident", "pond", "a fox", severity=2, ref={"episode": 3}), now=at(2))
+    n.send(Item("episode", "pond", "a fox, 20 minutes", severity=2, ref={"episode": 3}, thread=True), now=at(3))
+    held = n.held()["owner"]
+    assert [i.title for i in held] == ["a fox, 20 minutes"]

@@ -35,7 +35,10 @@ Severity: 0 nothing real (light, shadow, rain, insects, screens), 1 routine, 2 o
   `clip.mp4` (that moment, a few seconds), `timelapse.mp4` (a long episode played in about 30 s), `sheet.jpg`.
 - **A page per day**, `data/reports/DAY.html`: every real episode with its picture, story and clips; it opens from
   the disk. And `data/reports/DAY.md`, the same as text, growing as things happen.
-- **Messages** (`[notify]`): Telegram (picture with the story, then the clip), or any command you give (ntfy,
+- **Messages** (`[notify]`): as soon as a second look confirms something that matters, its picture and clip
+  go out; when the episode ends, its story follows as a reply (with the timelapse of a long one). Each channel
+  has its language (the small model translates) and skip rules (what another system already tells). Telegram
+  (picture with the story, then the clip), or any command you give (ntfy,
   Slack, e-mail, a webhook). Urgent things go at once at any hour; things of interest go at once by day and in one
   digest after the quiet hours.
 - **A chat** (`[chat]`): ask Diane in its Telegram chats, in words, by voice, with a photo or a file: "what is

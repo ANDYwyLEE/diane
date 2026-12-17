@@ -28,7 +28,7 @@ import urllib.error
 import urllib.request
 import uuid
 from collections import Counter
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Callable
 
@@ -55,6 +55,9 @@ TEXTS = {
            "test_text": "If you read this, the channel {name} works."},
     "ko": {"severity": "[경중 {n}]", "urgent": "[긴급]", "digest": "밤사이 {n}건", "digest_one": "밤사이 1건",
            "more": "... 외 {n}건", "test": "Diane 알림 시험", "test_text": "이 메시지가 보이면 {name} 채널이 작동합니다."},
+    "fr": {"severity": "[gravité {n}]", "urgent": "[URGENT]", "digest": "Cette nuit : {n} événements",
+           "digest_one": "Cette nuit : 1 événement", "more": "... et {n} de plus", "test": "Message de test de Diane",
+           "test_text": "Si vous lisez ceci, le canal {name} fonctionne."},
 }
 
 
@@ -73,6 +76,10 @@ class Item:
     link: str | None = None         # a local report path or a URL
     ref: dict | None = None         # what it is about ({"episode": id, "look": verdict id}): a reply to it in a
                                     # chat finds it again (notify-sent.jsonl)
+    what: list[str] = field(default_factory=list)   # what it saw ("vehicle", "person", "animal"...): skip rules
+    texts: dict | None = None       # the title and text in other languages: {"fr": {"title": ..., "text": ...}}
+    thread: bool = False            # a follow-up: under the first message about the same episode, where there is one
+    reply_to: int | None = None     # (set per channel) the message it answers
 
 
 class NotifyError(Exception):
@@ -373,6 +380,30 @@ class Channel:
         self.min_severity = int(cfg.get("min_severity", 2))
         self.urgent = bool(cfg.get("urgent", True))
         self.auto = bool(cfg.get("auto", True))     # false: only what is sent to it by name
+        self.language = re.split(r"[-_.]", str(cfg.get("language") or lang or "en"))[0].lower()
+        self.lang = _lang(self.language)
+        self.skip = [r for r in cfg.get("skip") or [] if isinstance(r, dict)]
+
+    def skips(self, item: Item) -> bool:
+        """A skip rule takes the item: its camera, and everything it saw among the rule's `what` (an urgent item
+        only when the rule says urgent = true). An item that saw nothing named is never skipped by `what`."""
+        for r in self.skip:
+            cams = r.get("camera")
+            cams = [cams] if isinstance(cams, str) else list(cams or [])
+            if cams and item.camera not in cams:
+                continue
+            what = set(r.get("what") or [])
+            if what and not (item.what and set(item.what) <= what):
+                continue
+            if item.urgent and not r.get("urgent", False):
+                continue
+            return True
+        return False
+
+    def localized(self, item: Item) -> Item:
+        """The item in this channel's language, when it carries that translation."""
+        t = (item.texts or {}).get(self.language)
+        return replace(item, title=t.get("title") or item.title, text=t.get("text") or item.text) if t else item
 
     def __repr__(self) -> str:
         return f"<{type(self).__name__} {self.name}>"
@@ -460,11 +491,17 @@ class TelegramChannel(Channel):
         text = message(item, self.lang)
         photo = _usable(item.picture, PHOTO_MAX, "picture")
         ids = []
+        answer = {"reply_parameters": json.dumps({"message_id": item.reply_to, "allow_sending_without_reply": True})} \
+            if item.reply_to else {}
         if photo:
             caption = cut(text, CAPTION_MAX)
-            ids += self._file("sendPhoto", "photo", photo, "image/jpeg", "picture.jpg", caption=caption)
+            ids += self._file("sendPhoto", "photo", photo, "image/jpeg", "picture.jpg", caption=caption, **answer)
             if caption != text:
                 ids += self._text(item.text or text)
+        elif answer:
+            ids += self._id(self._call("sendMessage", payload={"chat_id": self._chat, "text": cut(text, TEXT_MAX),
+                                                              "reply_parameters": json.loads(answer[
+                                                                  "reply_parameters"])}))
         else:
             ids += self._text(text)
         clip = _usable(item.video, VIDEO_MAX, "clip") if self.video else None
@@ -594,17 +631,53 @@ class Notifier:
             if not ch.auto:
                 continue
             try:
-                if item.urgent and ch.urgent:
-                    out[ch.name] = self._deliver(ch, ch.deliver, item)
-                elif int(item.severity) < ch.min_severity:
+                it = ch.localized(item)
+                first = self.thread_of(ch, item) if item.thread else None
+                if first:
+                    it = replace(it, reply_to=first)
+                if ch.skips(item):
                     out[ch.name] = "skipped"
+                elif item.urgent and ch.urgent:
+                    out[ch.name] = self._deliver(ch, ch.deliver, it)
+                elif int(item.severity) < ch.min_severity and not first:
+                    out[ch.name] = "skipped"            # a follow-up of what this channel was told goes on
                 elif self.quiet_at(now):
                     out[ch.name] = self._hold(ch, item, now)
                 else:
-                    out[ch.name] = self._deliver(ch, ch.deliver, item)
+                    out[ch.name] = self._deliver(ch, ch.deliver, it)
             except Exception as e:
                 out[ch.name] = "error: " + ch.mask(f"{type(e).__name__}: {e}")[:200]
         return out
+
+    def wants(self, item: Item) -> bool:
+        """Whether some automatic channel would take the item now or hold it (before paying for a translation)."""
+        return any(ch.auto and not ch.skips(item) and ((item.urgent and ch.urgent) or
+                   int(item.severity) >= ch.min_severity or (item.thread and self.thread_of(ch, item)))
+                   for ch in self.channels)
+
+    def languages(self) -> set[str]:
+        """The languages of the automatic channels."""
+        return {ch.language for ch in self.channels if ch.auto}
+
+    def thread_of(self, ch: Channel, item: Item) -> int | None:
+        """The first message this channel's chat got about the item's episode."""
+        eid = (item.ref or {}).get("episode")
+        chat = getattr(ch, "chat", None)
+        if not eid or not chat:
+            return None
+        try:
+            with self._lock:
+                lines = self.sent_path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return None
+        for ln in lines:
+            try:
+                rec = json.loads(ln)
+            except ValueError:
+                continue
+            if rec.get("chat") == str(chat) and (rec.get("ref") or {}).get("episode") == eid and rec.get("ids"):
+                return rec["ids"][0]
+        return None
 
     def tick(self, now: float | None = None) -> dict[str, str]:
         """Once a day, when digest_at has passed and quiet hours are over, each channel's held items go as one
@@ -624,7 +697,7 @@ class Notifier:
                 st = state.get(ch.name) or {}
                 if not mine or st.get("day") == today or now - float(st.get("failed_at") or 0) < DIGEST_RETRY_S:
                     continue
-                out[ch.name] = self._deliver(ch, ch.deliver_digest, [it for _, it in mine], now)
+                out[ch.name] = self._deliver(ch, ch.deliver_digest, [ch.localized(it) for _, it in mine], now)
                 if out[ch.name] == "sent":
                     state[ch.name] = {"day": today}
                     self._unhold([raw for raw, _ in mine])
@@ -721,6 +794,10 @@ class Notifier:
 
     def _hold(self, ch: Channel, item: Item, now: float) -> str:
         rec = json.dumps({"channel": ch.name, "held_at": now, "item": asdict(item)}, ensure_ascii=False)
+        eid = (item.ref or {}).get("episode")
+        if eid:                                     # the newer word on an episode replaces the one held
+            self._unhold([raw for raw, name, it in self._read_held()
+                          if name == ch.name and (it.ref or {}).get("episode") == eid])
         try:
             with self._lock:
                 self.state_dir.mkdir(parents=True, exist_ok=True)

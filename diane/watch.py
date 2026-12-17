@@ -11,7 +11,7 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-from . import chat, config, llm, media, notify, report, sara, saracfg
+from . import chat, config, llm, media, notify, report, sara, saracfg, translate
 from .episodes import Episodes, plain_label
 from .detector import Vision, anything_found, default_vocab, split_by_region, summary, track_summary, track_zoom
 from .ledger import Ledger
@@ -35,7 +35,7 @@ class Diane:
         self.sup = None if dry else Supervisor(llm.Model(self.s.supervisor), self.s, self.ledger, self.policy)
         self.notifier = notify.Notifier({"quiet_hours": self.s.quiet_hours, **self.s.notify}, config.DATA, self.s.lang)
         self.pruned_day = ""
-        self.alerted: set[int] = set()     # episodes whose urgent alert went out with a second look
+        self.announced: set[int] = set()   # episodes told at their second look: their end follows in the thread
         self.pending: dict[str, list[dict]] = defaultdict(list)   # camera -> events waiting to be looked at
         self.pending_lock = threading.Lock()
         self.ready: queue.Queue[str] = queue.Queue()               # cameras with something waiting
@@ -320,8 +320,8 @@ class Diane:
                          bool(inc["confirmed"]), bool(inc["notify_now"]))
                 report.incident(self.ledger, inc)
                 self.mend_episode(row["episode_id"])
-                if inc["confirmed"] and inc["notify_now"]:
-                    self.alert(row, inc)
+                if inc["confirmed"] and inc["severity"] >= 1:
+                    self.announce(row, inc)
                 if inc["confirmed"] and inc["severity"] >= 1:
                     sara.note(row["camera"], "diane", "diane-second-look", row["t_from"], row["t_to"], inc["label"],
                               {"severity": inc["severity"], "incident": iid, "notify_now": bool(inc["notify_now"])},
@@ -329,21 +329,46 @@ class Diane:
             except Exception as e:
                 log.exception("verify %s: %s", vid, e)
 
-    def alert(self, row, inc) -> None:
-        """The big model says the owner must hear of it now: the look's best picture and its clip, on every channel
-        at any hour. Its episode is then told without a second alarm."""
+    def localize(self, item: notify.Item) -> notify.Item:
+        """The item with its title and text in the languages of the channels that are not the site's (the small
+        model translates), when a channel will take it."""
+        langs = self.notifier.languages() - {self.s.language}
+        if not langs or self.dry or not self.notifier.wants(item):
+            return item
+        texts = {}
+        for lang in sorted(langs):
+            t = translate.translate(self.triage, [item.title, item.text or ""], lang, self.ledger)
+            if t:
+                texts[lang] = {"title": t[0], "text": t[1]}
+        return notify.replace(item, texts=texts or None)
+
+    def what_of(self, episode_id) -> list[str]:
+        """What an episode's real first looks saw (person, vehicle, animal...)."""
+        if not episode_id:
+            return []
+        return [r[0] for r in self.ledger.q("SELECT DISTINCT what FROM verdicts WHERE episode_id=? AND real=1 AND "
+                                            "what IS NOT NULL", (episode_id,))]
+
+    def announce(self, row, inc) -> None:
+        """A second look confirmed something real: its picture and clip go now to the channels that take its
+        severity (urgent: at any hour), once per episode; the episode's end follows as a reply to it."""
+        eid = int(row["episode_id"]) if row["episode_id"] else None
+        if eid is not None and eid in self.announced:
+            return
+        item = notify.Item(kind="incident", camera=row["camera"], title=inc["label"], text=inc["report"],
+                           severity=inc["severity"], t_start=row["t_from"], t_end=row["t_to"],
+                           urgent=bool(inc["notify_now"]), what=self.what_of(eid) or [row["what"]],
+                           ref={"episode": eid, "look": row["id"], "camera": row["camera"]})
+        if not self.notifier.wants(item):
+            return
         det = self.ledger.q("SELECT best, clip FROM detections WHERE verdict_id=?", (row["id"],))
         best = json.loads(det[0]["best"]).get("path") if det and det[0]["best"] else None
-        picture = best if best and Path(best).exists() else json.loads(inc["pictures"] or "{}").get("best")
-        clip = det[0]["clip"] if det and det[0]["clip"] and Path(det[0]["clip"]).exists() else None
-        out = self.notifier.send(notify.Item(kind="incident", camera=row["camera"], title=inc["label"],
-                                             text=inc["report"], severity=inc["severity"], t_start=row["t_from"],
-                                             t_end=row["t_to"], picture=picture, video=clip, urgent=True,
-                                             ref={"episode": int(row["episode_id"]) if row["episode_id"] else None, "look": row["id"],
-                                                  "camera": row["camera"]}))
-        if row["episode_id"]:
-            self.alerted.add(int(row["episode_id"]))
-        log.info("alert %s %s: %s", row["camera"], inc["label"], out or "no channel")
+        item.picture = best if best and Path(best).exists() else json.loads(inc["pictures"] or "{}").get("best")
+        item.video = det[0]["clip"] if det and det[0]["clip"] and Path(det[0]["clip"]).exists() else None
+        out = self.notifier.send(self.localize(item))
+        if eid is not None and any(v in ("sent", "held") for v in out.values()):
+            self.announced.add(eid)
+        log.info("announced %s %s: %s", row["camera"], inc["label"], out or "no channel")
 
     def mend_episode(self, eid) -> None:
         """The second look stands over the first look it checked: in the open episode, or in one already told
@@ -504,12 +529,17 @@ class Diane:
                            "count": ep["max_count"], "report": rep, **{k: v for k, v in kept.items() if k != "look"}})
             except sara.SaraError as e:
                 log.warning("episode note %s: %s", cam, e)
-        video = kept.get("timelapse") if lasted >= self.s.timelapse_from_s and kept.get("timelapse") else kept.get("clip")
-        out = self.notifier.send(notify.Item(kind="episode", camera=cam, title=label, text=rep, severity=sev,
-                                             t_start=ep["t_start"], t_end=ep["t_last"], picture=kept.get("picture"),
-                                             video=video, urgent=urgent and ep["id"] not in self.alerted,
-                                             ref={"episode": ep["id"], "look": kept.get("look"), "camera": cam}))
-        self.alerted.discard(ep["id"])
+        long = lasted >= self.s.timelapse_from_s and kept.get("timelapse")
+        told = ep["id"] in self.announced
+        self.announced.discard(ep["id"])
+        item = notify.Item(kind="episode", camera=cam, title=label, text=rep, severity=sev, t_start=ep["t_start"],
+                           t_end=ep["t_last"], urgent=urgent and not told, what=self.what_of(ep["id"]),
+                           ref={"episode": ep["id"], "look": kept.get("look"), "camera": cam}, thread=told)
+        if told:        # the end of what was announced, under it: the story, and the timelapse of a long one
+            item.video = kept.get("timelapse") if long else None
+        else:
+            item.picture, item.video = kept.get("picture"), kept.get("timelapse") if long else kept.get("clip")
+        out = self.notifier.send(self.localize(item))
         if any(v != "skipped" for v in out.values()):
             log.info("episode %s sent: %s", ep["id"], out)
 
@@ -541,8 +571,8 @@ class Diane:
         if self.s.chat:
             try:
                 model = None if self.dry else llm.Model(self.s.chat_role)
-                listener = chat.Listener(self.notifier, chat.Asker(self.ledger, model, self.vision), self.vision,
-                                         self.stop)
+                asker = chat.Asker(self.ledger, model, self.vision, translator=None if self.dry else self.triage)
+                listener = chat.Listener(self.notifier, asker, self.vision, self.stop)
                 threads.append(threading.Thread(target=listener.run, name="chat", daemon=True))
             except RuntimeError as e:
                 log.warning("chat: %s", e)
