@@ -71,6 +71,7 @@ site_model_about = ""             # what it knows: "COCO plus fox, badger, wild 
 [sara]
 command = "sara"                  # the sara command (default: on PATH, else ~/sara/sara)
 ini = ""                          # its cameras.ini (default: beside the command)
+recent_minutes = 10               # what Sara's memory holds (its --recent): clips of the last minutes in the chat
 
 [media]
 keep_pictures_days = 30           # every first look's pictures
@@ -85,15 +86,25 @@ quiet_hours = "23:00-07:00"
 digest_at = "07:30"               # what was held in the quiet hours goes as one digest
 
 # Telegram: make a bot with @BotFather, put its token in a file only you can read
-# (chmod 600 ~/.config/diane/telegram.token), write to the bot once, then run `diane.py telegram-setup`.
+# (chmod 600 ~/.config/diane/telegram.token), write to the bot once, then run `diane.py telegram-setup`
+# (a group: add the bot to it, then `diane.py telegram-setup --group --wait 600`).
 # [[notify.channels]]
 # type = "telegram"
-# name = "owner"
+# name = "events"
 # token_file = "~/.config/diane/telegram.token"
 # chat_id_file = "~/.config/diane/telegram.chat"
 # min_severity = 2                # sent at once by day, held for the digest in the quiet hours
 # urgent = true                   # what the big model says cannot wait goes at any hour
 # video = true                    # the clip (or the timelapse of a long episode) after the picture
+#
+# A channel with auto = false hears only what is sent to it by name (`diane.py send --channel owner TEXT`):
+# e.g. the owner's private chat beside a group that gets the events.
+# [[notify.channels]]
+# type = "telegram"
+# name = "owner"
+# token_file = "~/.config/diane/telegram.token"
+# chat_id_file = "~/.config/diane/telegram.owner"
+# auto = false
 
 # Any other messenger: a command that gets one JSON object on its standard input (kind, camera, title, text,
 # severity, time, picture, video, urgent): ntfy, Slack, e-mail, a webhook with curl.
@@ -102,3 +113,27 @@ digest_at = "07:30"               # what was held in the quiet hours goes as one
 # name = "hook"
 # command = ["/usr/local/bin/my-notify"]
 # min_severity = 1
+
+# Diane answers in its Telegram chats (needs a telegram channel above). In a private chat it answers the owners; in
+# a group, a /command, @its_bot, a reply to one of its messages, or a message starting with one of `names` (that
+# last one needs the bot's privacy mode off: @BotFather /setprivacy, then add the bot to the group again; Diane
+# still answers only what is meant for it). Text, photos, files, videos and voice messages; "typing..." while it
+# works. Owners may correct it (an episode right or wrong, a standing fact about a camera); nothing else changes
+# from a chat. /help, /today, /cameras and /look cost no model call.
+# [chat]
+# enabled = true
+# channel = "events"              # the channel whose bot listens (default: the first telegram channel)
+# owners = []                     # Telegram user ids (a person's id is their private chat's id with the bot)
+# owners_file = "~/.config/diane/telegram.owner"
+# names = ["Diane"]
+# usd_per_day = 1.0               # the chat's own model budget
+# history = 6                     # earlier exchanges of a chat it keeps in mind
+# voice = "local"                 # local: Whisper in the vision server (venv-detect, faster-whisper); openai: any
+#                                 # OpenAI-compatible /audio/transcriptions (OpenAI, a local whisper server); none
+# voice_model = "large-v3-turbo"  # local: a faster-whisper model; openai: e.g. "whisper-1"
+# voice_language = ""             # empty: detected, the site's language when unsure
+# voice_base_url = "https://api.openai.com/v1"
+# voice_api_key_env = "OPENAI_API_KEY"
+#
+# [models.chat]                   # the chat's model (default: the supervisor's)
+# model = "claude-sonnet-5-5"

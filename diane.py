@@ -12,6 +12,10 @@
   diane keep EPISODE... | --day DAY   make (again) a real episode's picture, clip and timelapse; the day's gallery
   diane gallery [DAY]             the day's page of real episodes (data/reports/DAY.html)
   diane notify-test               a test message on every channel of [notify]
+  diane send [--channel NAME] TEXT [--picture P] [--video V]   a message on the channels now (every automatic
+                                  channel, or the one named: also one with auto = false)
+  diane ask TEXT [--owner] [--picture P]   what Diane would answer in the chat (calls the chat model; prints the
+                                  answer and the files it would send)
   diane telegram-setup [--wait S] after writing to your bot once (or while waiting S s for it): saves the chat
                                   id (never shown) for [notify]
   diane prune                     deletes pictures and media older than the settings keep
@@ -154,6 +158,32 @@ def cmd_notify_test(a) -> None:
     print(n.test() or "no channel in [notify] (see examples/diane.example.toml)")
 
 
+def cmd_send(a) -> None:
+    from diane import notify
+    s = config.current()
+    n = notify.Notifier({"quiet_hours": s.quiet_hours, **s.notify}, config.DATA, s.lang)
+    text = " ".join(a.text)
+    title, _, rest = text.partition("\n")
+    item = notify.Item(kind="message", camera="", title=title, text=rest.strip(), t_start=time.time(),
+                       picture=a.picture, video=a.video, urgent=True)
+    if a.channel:
+        print({a.channel: n.send_to(a.channel, item)})
+    else:
+        print(n.send(item) or "no channel in [notify]")
+
+
+def cmd_ask(a) -> None:
+    from diane import chat, llm
+    from diane.detector import Vision
+    s = config.current()
+    asker = chat.Asker(Ledger(), llm.Model(s.chat_role), Vision())
+    out = asker.answer(chat.Question(chat="cli", text=" ".join(a.text), owner=a.owner, pictures=a.picture or []))
+    print(out.text)
+    for path, cap, _ in out.photos + out.videos:
+        print(f"  {cap}: {path}")
+    print(f"  (${out.cost:.4f})")
+
+
 def cmd_telegram_setup(a) -> None:
     """Finds the chat that wrote to the bot and writes its id where the channel reads it, without showing it."""
     import os
@@ -169,14 +199,26 @@ def cmd_telegram_setup(a) -> None:
         sys.exit("no token: put the bot's token in token_file (chmod 600) or the token_env variable")
     api = ch.get("api_base", "https://api.telegram.org")
 
+    def from_listener():                # Diane's chat listener holds the bot's updates: the chats it met
+        try:
+            seen = json.loads((config.DATA / "chat-seen.json").read_text())
+        except (OSError, ValueError):
+            return []
+        return [{"id": int(k), "type": v.get("type"), "t": v.get("t", 0)}
+                for k, v in sorted(seen.items(), key=lambda kv: kv[1].get("t", 0))]
+
     def wanted():                       # the chats of the kind asked for (a person's, or a group's with --group)
         try:
-            return [c for c in notify.telegram_chats(token, api) if (c["type"] != "private") == a.group]
-        except RuntimeError as e:       # a passing network fault while waiting: try again; at once: say it
-            if not a.wait:
+            chats = notify.telegram_chats(token, api)
+        except RuntimeError as e:
+            if "409" in str(e):         # the running Diane listens to this bot
+                chats = from_listener()
+            elif not a.wait:            # a passing network fault while waiting: try again; at once: say it
                 raise
-            print(f"({e}; trying again)", flush=True)
-            return []
+            else:
+                print(f"({e}; trying again)", flush=True)
+                return []
+        return [c for c in chats if (c["type"] != "private") == a.group]
 
     chats = wanted()
     deadline = time.time() + a.wait
@@ -230,6 +272,10 @@ def main() -> None:
     p.set_defaults(f=cmd_keep)
     p = sub.add_parser("gallery"); p.add_argument("day", nargs="?"); p.set_defaults(f=cmd_gallery)
     sub.add_parser("notify-test").set_defaults(f=cmd_notify_test)
+    p = sub.add_parser("send"); p.add_argument("text", nargs="+"); p.add_argument("--channel")
+    p.add_argument("--picture"); p.add_argument("--video"); p.set_defaults(f=cmd_send)
+    p = sub.add_parser("ask"); p.add_argument("text", nargs="+"); p.add_argument("--owner", action="store_true")
+    p.add_argument("--picture", action="append"); p.set_defaults(f=cmd_ask)
     p = sub.add_parser("telegram-setup"); p.add_argument("--group", action="store_true")
     p.add_argument("--wait", type=float, default=0, help="seconds to wait for the first message to the bot")
     p.set_defaults(f=cmd_telegram_setup)

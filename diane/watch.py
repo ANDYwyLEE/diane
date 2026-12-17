@@ -11,7 +11,7 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-from . import config, llm, media, notify, report, sara, saracfg
+from . import chat, config, llm, media, notify, report, sara, saracfg
 from .episodes import Episodes, plain_label
 from .detector import Vision, anything_found, default_vocab, split_by_region, summary, track_summary, track_zoom
 from .ledger import Ledger
@@ -338,7 +338,9 @@ class Diane:
         clip = det[0]["clip"] if det and det[0]["clip"] and Path(det[0]["clip"]).exists() else None
         out = self.notifier.send(notify.Item(kind="incident", camera=row["camera"], title=inc["label"],
                                              text=inc["report"], severity=inc["severity"], t_start=row["t_from"],
-                                             t_end=row["t_to"], picture=picture, video=clip, urgent=True))
+                                             t_end=row["t_to"], picture=picture, video=clip, urgent=True,
+                                             ref={"episode": int(row["episode_id"]) if row["episode_id"] else None, "look": row["id"],
+                                                  "camera": row["camera"]}))
         if row["episode_id"]:
             self.alerted.add(int(row["episode_id"]))
         log.info("alert %s %s: %s", row["camera"], inc["label"], out or "no channel")
@@ -505,7 +507,8 @@ class Diane:
         video = kept.get("timelapse") if lasted >= self.s.timelapse_from_s and kept.get("timelapse") else kept.get("clip")
         out = self.notifier.send(notify.Item(kind="episode", camera=cam, title=label, text=rep, severity=sev,
                                              t_start=ep["t_start"], t_end=ep["t_last"], picture=kept.get("picture"),
-                                             video=video, urgent=urgent and ep["id"] not in self.alerted))
+                                             video=video, urgent=urgent and ep["id"] not in self.alerted,
+                                             ref={"episode": ep["id"], "look": kept.get("look"), "camera": cam}))
         self.alerted.discard(ep["id"])
         if any(v != "skipped" for v in out.values()):
             log.info("episode %s sent: %s", ep["id"], out)
@@ -535,6 +538,14 @@ class Diane:
         threads += [threading.Thread(target=self.verifier, name="verify", daemon=True),
                     threading.Thread(target=self.reviewer, name="review", daemon=True),
                     threading.Thread(target=self.closer, name="episodes", daemon=True)]
+        if self.s.chat:
+            try:
+                model = None if self.dry else llm.Model(self.s.chat_role)
+                listener = chat.Listener(self.notifier, chat.Asker(self.ledger, model, self.vision), self.vision,
+                                         self.stop)
+                threads.append(threading.Thread(target=listener.run, name="chat", daemon=True))
+            except RuntimeError as e:
+                log.warning("chat: %s", e)
         for t in threads:
             t.start()
         log.info("Diane runs: %s, budget $%.2f a day, spent today $%.4f; vision %s; channels %s",

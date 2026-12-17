@@ -47,6 +47,7 @@ class Vision:
         self.has_site = bool(s.site_model)
         self.args = [self.python, str(config.HOME / "tools" / "vision_server.py"), "--device", str(s.vision_device),
                      "--conf", str(s.vision_conf), "--general-model", s.general_model, "--open-model", s.open_model,
+                     "--whisper-model", s.voice_model if s.voice == "local" else "large-v3-turbo",
                      *(["--site-model", s.site_model] if s.site_model else [])]
         self.p: subprocess.Popen | None = None
         self.lock = threading.Lock()
@@ -83,6 +84,10 @@ class Vision:
         (the longest moving track, where it is largest and surest), every track's box drawn: reply["best"]."""
         return self.ask({"op": "track", "model": model, "video": str(video), "vocab": vocab, "fps": fps,
                          **({"best_image": str(best_image)} if best_image else {})})
+
+    def transcribe(self, audio: Path, language: str = "", fallback: str = "") -> dict:
+        """Speech to text: {"text", "language", "probability", "seconds"} (requirements-detect: faster-whisper)."""
+        return self.ask({"op": "transcribe", "audio": str(audio), "language": language, "fallback": fallback})
 
     def close(self) -> None:
         if self.p and self.p.poll() is None:

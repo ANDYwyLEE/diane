@@ -8,6 +8,9 @@ with CUDA). Models are loaded on first use and stay:
 
 Requests:
   {"op": "detect", "model": M, "image": PATH, "vocab": [...]}       -> {"ok", "detections": [...], "ms"}
+  {"op": "transcribe", "audio": PATH, "language": "" or a code, "fallback": a code}
+      -> {"ok", "text", "language", "probability", "seconds", "ms"}: speech to text with faster-whisper (loaded on
+      the first request; the language detected, or the fallback when the detection is unsure)
   {"op": "track", "model": M, "video": PATH, "vocab": [...], "best_image": PATH (optional)}
                                                                     -> {"ok", "tracks": [...], "frames", "best", "ms"}
 A detection: {"name", "conf", "box": [x, y, w, h] as fractions}. A track: {"id", "name", "frames", "conf" (mean),
@@ -23,6 +26,7 @@ import argparse
 import json
 import math
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -208,6 +212,49 @@ class Eyes:
                 "box": main["best"]["box"], "conf": main["best"]["conf"]}
 
 
+class Ears:
+    """Speech to text (faster-whisper), loaded on the first voice message. The audio is decoded by ffmpeg, not by
+    faster-whisper's own PyAV call (which newer PyAV refuses)."""
+    SURE = 0.5          # a detected language below this probability is replaced by the fallback
+
+    def __init__(self, model: str, device: str | None):
+        self.name, self.device, self.m = model, device, None
+
+    def _load(self):
+        import ctranslate2
+        from faster_whisper import WhisperModel
+        dev, index = "cpu", 0
+        d = (self.device or "auto").lower()
+        if d != "cpu" and ctranslate2.get_cuda_device_count() > 0:
+            dev = "cuda"
+            digits = d.rsplit(":", 1)[-1]
+            index = int(digits) if digits.isdigit() else 0
+        self.m = WhisperModel(self.name, device=dev, device_index=index,
+                              compute_type="float16" if dev == "cuda" else "int8",
+                              download_root=str(HOME / "models" / "whisper"))
+
+    @staticmethod
+    def _pcm(path: str):
+        import numpy as np
+        raw = subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-i", path, "-f", "s16le", "-ac", "1",
+                              "-ar", "16000", "-"], capture_output=True, check=True, timeout=120).stdout
+        return np.frombuffer(raw, np.int16).astype(np.float32) / 32768.0
+
+    def transcribe(self, req):
+        if self.m is None:
+            self._load()
+        audio = self._pcm(req["audio"])
+        lang = req.get("language") or None
+        segs, info = self.m.transcribe(audio, language=lang, vad_filter=True)
+        text = "".join(s.text for s in segs).strip()
+        if not lang and req.get("fallback") and info.language_probability < self.SURE \
+                and info.language != req["fallback"]:
+            segs, info = self.m.transcribe(audio, language=req["fallback"], vad_filter=True)
+            text = "".join(s.text for s in segs).strip()
+        return {"text": text, "language": info.language, "probability": round(info.language_probability, 3),
+                "seconds": round(len(audio) / 16000, 1)}
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--device", default="auto")
@@ -216,6 +263,7 @@ def main() -> None:
     ap.add_argument("--site-model", default="")
     ap.add_argument("--general-model", default=MODELS["general"])
     ap.add_argument("--open-model", default=MODELS["open"])
+    ap.add_argument("--whisper-model", default="large-v3-turbo")
     a = ap.parse_args()
     MODELS.update(site=os.path.expanduser(a.site_model) or None, general=a.general_model, open=a.open_model)
     (HOME / "models").mkdir(exist_ok=True)
@@ -225,6 +273,7 @@ def main() -> None:
     os.dup2(2, 1)
     sys.stdout = sys.stderr
     eyes = Eyes(None if a.device == "auto" else a.device, a.conf, a.imgsz)
+    ears = Ears(a.whisper_model, None if a.device == "auto" else a.device)
 
     def say(obj):
         answers.write(json.dumps(obj) + "\n")
@@ -238,7 +287,9 @@ def main() -> None:
         t = time.monotonic()
         try:
             req = json.loads(line)
-            res = eyes.detect(req) if req["op"] == "detect" else eyes.track(req)
+            op = req["op"]
+            res = eyes.detect(req) if op == "detect" else ears.transcribe(req) if op == "transcribe" \
+                else eyes.track(req)
             res.update(ok=True, ms=int((time.monotonic() - t) * 1000))
         except Exception as e:  # one bad request must not end the server
             res = {"ok": False, "error": f"{type(e).__name__}: {e}"}

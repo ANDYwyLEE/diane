@@ -6,6 +6,10 @@ kind is a subclass of Channel entered in CHANNELS. Urgent things go at once, at 
 quiet hours, wait inside them and come as one digest after digest_at. What waits, and the day each channel's digest
 last went, live in the state folder, so a restart loses nothing.
 
+A channel with auto = false hears nothing by itself: only what is sent to it by name (Notifier.send_to: an operator's
+message, a chat's answer). What a Telegram channel sent, with the item's ref, is kept in notify-sent.jsonl, so that a
+reply to an alert in the chat knows which episode it answers.
+
 This file uses the standard library only and nothing else of Diane's, so that it can be read, tested and replaced on
 its own. A bot token is in every Telegram URL: it never reaches a log line, an error or a return value.
 """
@@ -42,6 +46,7 @@ HTTP_TIMEOUT_S = 60.0
 RETRY_DEFAULT_S = 2.0           # wait before the one retry when Telegram does not say how long
 RETRY_CAP_S = 30.0
 DIGEST_RETRY_S = 600            # a digest that failed is tried again ten minutes later, not at every tick
+SENT_KEEP = 3000                # lines of notify-sent.jsonl kept (the newest)
 COMMAND_TIMEOUT_S = 60.0
 
 TEXTS = {
@@ -66,6 +71,8 @@ class Item:
     video: str | None = None        # MP4 path
     urgent: bool = False            # the owner must hear of it now
     link: str | None = None         # a local report path or a URL
+    ref: dict | None = None         # what it is about ({"episode": id, "look": verdict id}): a reply to it in a
+                                    # chat finds it again (notify-sent.jsonl)
 
 
 class NotifyError(Exception):
@@ -172,7 +179,7 @@ def head(item: Item, lang: str) -> str:
 
 def message(item: Item, lang: str) -> str:
     """The whole message: the head line, the title, the text, and the link when it is a URL."""
-    if item.kind == "test":
+    if item.kind in ("test", "message"):          # a test, or an operator's own message: its words alone
         lines = [item.title, item.text]
     else:
         link = item.link if item.link and re.match(r"https?://", item.link) else ""
@@ -365,6 +372,7 @@ class Channel:
         self.name, self.cfg, self.lang = name, cfg, _lang(lang)
         self.min_severity = int(cfg.get("min_severity", 2))
         self.urgent = bool(cfg.get("urgent", True))
+        self.auto = bool(cfg.get("auto", True))     # false: only what is sent to it by name
 
     def __repr__(self) -> str:
         return f"<{type(self).__name__} {self.name}>"
@@ -373,7 +381,8 @@ class Channel:
         """text with the channel's secrets taken out."""
         return text
 
-    def deliver(self, item: Item) -> None:
+    def deliver(self, item: Item):
+        """Send it; raise on failure. May return the ids of the messages it made (Telegram), kept with item.ref."""
         raise NotImplementedError
 
     def deliver_digest(self, items: list[Item], now: float) -> None:
@@ -425,30 +434,45 @@ class TelegramChannel(Channel):
         self._token, self._chat = token, chat
         self.mask = _masker(token)
 
+    @property
+    def token(self) -> str:             # for the chat listener in this process (diane/chat.py); never printed
+        return self._token
+
+    @property
+    def chat(self) -> str:
+        return self._chat
+
     def _call(self, method: str, **kw):
         return _api(self.api_base, self._token, method, timeout=self.timeout, sleep=self.sleep, **kw)
 
-    def _text(self, text: str) -> None:
-        self._call("sendMessage", payload={"chat_id": self._chat, "text": cut(text, TEXT_MAX)})
+    @staticmethod
+    def _id(result) -> list[int]:
+        return [result["message_id"]] if isinstance(result, dict) and "message_id" in result else []
 
-    def _file(self, method: str, field: str, path: Path, ctype: str, default: str, **extra: str) -> None:
-        self._call(method, fields_={"chat_id": self._chat, **extra},
-                   files={field: (_filename(path, default), ctype, path.read_bytes())})
+    def _text(self, text: str) -> list[int]:
+        return self._id(self._call("sendMessage", payload={"chat_id": self._chat, "text": cut(text, TEXT_MAX)}))
 
-    def deliver(self, item: Item) -> None:
+    def _file(self, method: str, field: str, path: Path, ctype: str, default: str, **extra: str) -> list[int]:
+        return self._id(self._call(method, fields_={"chat_id": self._chat, **extra},
+                                   files={field: (_filename(path, default), ctype, path.read_bytes())}))
+
+    def deliver(self, item: Item) -> list[int]:
         text = message(item, self.lang)
         photo = _usable(item.picture, PHOTO_MAX, "picture")
+        ids = []
         if photo:
             caption = cut(text, CAPTION_MAX)
-            self._file("sendPhoto", "photo", photo, "image/jpeg", "picture.jpg", caption=caption)
+            ids += self._file("sendPhoto", "photo", photo, "image/jpeg", "picture.jpg", caption=caption)
             if caption != text:
-                self._text(item.text or text)
+                ids += self._text(item.text or text)
         else:
-            self._text(text)
+            ids += self._text(text)
         clip = _usable(item.video, VIDEO_MAX, "clip") if self.video else None
         if clip:
-            self._file("sendVideo", "video", clip, "video/mp4", "clip.mp4", caption=cut(head(item, self.lang),
-                       CAPTION_MAX), supports_streaming="true")
+            cap = item.title if item.kind in ("test", "message") else head(item, self.lang)
+            ids += self._file("sendVideo", "video", clip, "video/mp4", "clip.mp4", caption=cut(cap, CAPTION_MAX),
+                              supports_streaming="true")
+        return ids
 
     def deliver_digest(self, items: list[Item], now: float) -> None:
         _, text = digest_text(items, self.lang, now)
@@ -531,6 +555,7 @@ class Notifier:
         self.state_dir = Path(state_dir).expanduser()
         self.held_path = self.state_dir / "notify-held.jsonl"
         self.digest_path = self.state_dir / "notify-digest.json"
+        self.sent_path = self.state_dir / "notify-sent.jsonl"
         self._lock = threading.Lock()
         self._tick_lock = threading.Lock()
         self.channels: list[Channel] = []
@@ -566,6 +591,8 @@ class Notifier:
         now = time.time() if now is None else now
         out: dict[str, str] = {}
         for ch in self.channels:
+            if not ch.auto:
+                continue
             try:
                 if item.urgent and ch.urgent:
                     out[ch.name] = self._deliver(ch, ch.deliver, item)
@@ -613,6 +640,55 @@ class Notifier:
         finally:
             self._tick_lock.release()
 
+    def send_to(self, name: str, item: Item) -> str:
+        """The item on the channel of that name now, whatever its severity, the hour or the channel's auto: "sent",
+        "error: <reason>", or "error: no channel <name>". Never raises."""
+        for ch in self.channels:
+            if ch.name == name:
+                try:
+                    return self._deliver(ch, ch.deliver, item)
+                except Exception as e:
+                    return "error: " + ch.mask(f"{type(e).__name__}: {e}")[:200]
+        return f"error: no channel {name}"
+
+    def channel(self, name: str) -> Channel | None:
+        return next((ch for ch in self.channels if ch.name == name), None)
+
+    def remember(self, chat: str, ids: list[int], ref: dict | None, channel: str = "") -> None:
+        """Messages made in a Telegram chat and what they are about (a chat's answers use it too)."""
+        if not ids:
+            return
+        rec = json.dumps({"t": time.time(), "channel": channel, "chat": str(chat), "ids": ids, "ref": ref},
+                         ensure_ascii=False)
+        try:
+            with self._lock:
+                self.state_dir.mkdir(parents=True, exist_ok=True)
+                with open(self.sent_path, "a", encoding="utf-8") as f:
+                    f.write(rec + "\n")
+                if self.sent_path.stat().st_size > SENT_KEEP * 400:
+                    lines = self.sent_path.read_text(encoding="utf-8").splitlines()[-SENT_KEEP:]
+                    tmp = self.sent_path.with_suffix(".tmp")
+                    tmp.write_text("".join(ln + "\n" for ln in lines), encoding="utf-8")
+                    os.replace(tmp, self.sent_path)
+        except OSError as e:
+            log.warning("notify: cannot keep what was sent: %s", e.strerror or e)
+
+    def about(self, chat, message_id: int) -> dict | None:
+        """What the message of that id in that chat was about (its item's ref), if Diane made it."""
+        try:
+            with self._lock:
+                lines = self.sent_path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return None
+        for ln in reversed(lines):
+            try:
+                rec = json.loads(ln)
+            except ValueError:
+                continue
+            if rec.get("chat") == str(chat) and message_id in (rec.get("ids") or []):
+                return rec.get("ref") or {}
+        return None
+
     def test(self) -> dict[str, str]:
         """A short test message on every channel."""
         return {ch.name: self._deliver(ch, ch.deliver_test) for ch in self.channels}
@@ -631,7 +707,10 @@ class Notifier:
 
     def _deliver(self, ch: Channel, fn: Callable, *args) -> str:
         try:
-            fn(*args)
+            ids = fn(*args)
+            if ids and isinstance(ch, TelegramChannel) and args and isinstance(args[0], Item):
+                self.remember(ch.chat, ids, args[0].ref or {"kind": args[0].kind, "camera": args[0].camera},
+                              ch.name)
             return "sent"
         except NotifyError as e:
             reason = ch.mask(str(e))

@@ -141,7 +141,8 @@ def prune(now: float | None = None) -> dict:
     s = config.current()
     now = now or time.time()
     gone = {}
-    for sub, days in (("pictures", s.keep_pictures_days), ("media", s.keep_media_days)):
+    for sub, days in (("pictures", s.keep_pictures_days), ("media", s.keep_media_days),
+                      ("chat", s.keep_pictures_days)):
         root = config.DATA / sub
         if not root.is_dir() or days <= 0:
             continue

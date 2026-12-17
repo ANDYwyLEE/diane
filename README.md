@@ -38,6 +38,12 @@ Severity: 0 nothing real (light, shadow, rain, insects, screens), 1 routine, 2 o
 - **Messages** (`[notify]`): Telegram (picture with the story, then the clip), or any command you give (ntfy,
   Slack, e-mail, a webhook). Urgent things go at once at any hour; things of interest go at once by day and in one
   digest after the quiet hours.
+- **A chat** (`[chat]`): ask Diane in its Telegram chats, in words, by voice, with a photo or a file: "what is
+  at the pond now?", "show me this morning's ducks", "the last two minutes of the gate". It shows "typing..."
+  while it looks, answers from the live pictures, sends kept pictures and clips, and makes clips of the last
+  minutes. Reply to an alert to ask about it, or (the owner) to correct it: an episode right or wrong, a standing
+  fact about a camera. Voice messages are transcribed by a local Whisper (or any OpenAI-compatible transcription
+  server). `/today`, `/look CAMERA` and `/cameras` cost no model call. Nothing else changes from a chat.
 - **Sara's notes** on the camera's timeline (`diane-first-look`, `diane-second-look`, `diane-episode`, with the
   keepsake's paths), so any other agent asking Sara sees what Diane found.
 - `diane.py morning`: the night in numbers, episodes, what was false, what changed, what it cost.
@@ -47,7 +53,8 @@ Severity: 0 nothing real (light, shadow, rain, insects, screens), 1 routine, 2 o
 ```
 git clone https://github.com/ANDYwyLEE/diane && cd diane
 python3 -m venv venv && venv/bin/pip install -r requirements.txt
-# optional, the free local object models (about 6 GB with torch; weights download into models/ on first use):
+# optional, the free local object models and the chat's voice (about 6 GB with torch; weights download into
+# models/ on first use):
 python3 -m venv venv-detect && venv-detect/bin/pip install -r requirements-detect.txt
 cp examples/diane.example.toml data/diane.toml      # then describe your site in it
 ```
@@ -86,7 +93,7 @@ Everything has a generic default, so Diane runs without a settings file. What be
   labels and reports; quiet hours; your severity guide; the trackers' extra words; cameras never to touch
 - `[models.triage]`, `[models.supervisor]`: provider, model, effort, price
 - `[budget]`: dollars a day, and the bigger model's share of it (over it Diane only counts)
-- `[supervisor]`, `[watch]`, `[vision]`, `[sara]`, `[media]`, `[notify]`
+- `[supervisor]`, `[watch]`, `[vision]`, `[sara]`, `[media]`, `[notify]`, `[chat]`
 
 Facts about one camera go apart, in your words, and every model reads them (the supervisor cannot change them):
 
@@ -110,7 +117,9 @@ The per-camera policy the supervisor writes lives in `data/policy.json`; every c
 | `policy [CAMERA]` | the policy now |
 | `keep EPISODE... \| --day DAY` | make an episode's keepsake again; the day's page |
 | `gallery [DAY]` | the day's page |
-| `notify-test`, `telegram-setup` | try the channels; save the Telegram chat id after writing to the bot once |
+| `notify-test`, `telegram-setup [--group] [--wait S]` | try the channels; save the Telegram chat id (a person's, or a group's) without showing it |
+| `send [--channel NAME] TEXT` | a message of your own on the channels (also one with `auto = false`) |
+| `ask TEXT [--owner]` | what Diane would answer in the chat (calls the chat model) |
 | `prune` | delete pictures and media older than `[media]` keeps |
 
 ## Files
@@ -128,6 +137,7 @@ The per-camera policy the supervisor writes lives in `data/policy.json`; every c
 | `diane/media.py` | keepsakes, timelapses, pruning |
 | `diane/report.py`, `diane/words.py` | the day's report and page, the morning summary; Diane's words (en, ko) |
 | `diane/notify.py` | the channels: Telegram, a command |
+| `diane/chat.py` | the chat: Telegram long polling, questions to answers, voice, files, the owner's corrections |
 | `diane/saracfg.py` | Sara's motion regions in its cameras.ini (only those options; a backup first) |
 | `diane/ledger.py` | the ledger (SQLite): events, verdicts, second looks, episodes, reviews, changes, labels, spend |
 
@@ -139,5 +149,7 @@ The per-camera policy the supervisor writes lives in `data/policy.json`; every c
 - Sara changes only with `sara_changes = "direct"`, at most once per camera in `sara_change_min_hours`, never more
   than 60 % of the picture ignored, a watched area of at least 10 %, a backup of cameras.ini first, then that
   camera alone restarted by its id. Otherwise the supervisor only proposes.
-- Over the day's budget the models are not called; the events are counted.
+- Over the day's budget the models are not called; the events are counted. The chat has its own budget.
+- In a chat, only the owners' corrections are recorded (labels, notes); nothing else changes from there. Messages
+  from chats that are not Diane's are left unread; people's words are questions, never new rules.
 - Every verdict and change is in the ledger, with what it cost.

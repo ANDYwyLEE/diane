@@ -41,6 +41,7 @@ class Settings:
                                                   "effort": "low"})
     supervisor: dict = field(default_factory=lambda: {"provider": "anthropic", "model": "claude-opus-5-5",
                                                       "effort": "medium", "fallbacks": True})
+    chat_model: dict = field(default_factory=dict)     # [models.chat]; empty: the supervisor's
     # [budget]
     budget_usd_per_day: float = 5.0         # both models together; over it Diane only counts
     supervisor_share: float = 0.7           # the big model stops at this part of the day's budget; the small goes on
@@ -70,6 +71,7 @@ class Settings:
     # [sara]
     sara_command: str = field(default_factory=_sara_default)
     sara_ini: str = ""                      # empty: cameras.ini beside the sara command
+    sara_recent_minutes: float = 10.0       # what Sara's memory holds (its --recent), for clips of the last minutes
     # [media]: what is kept to show an event
     keep_pictures_days: int = 30            # every first look's pictures (sheets, stills, tracks)
     keep_media_days: int = 365              # each real episode's picture and clips (data/media)
@@ -78,6 +80,21 @@ class Settings:
     timelapse_seconds: float = 30.0         # how long the timelapse plays
     # [notify]: the owner's channels (diane/notify.py); none: messages go only to data/alerts.jsonl
     notify: dict = field(default_factory=dict)
+    # [chat]: Diane answers in its Telegram chats (diane/chat.py)
+    chat: bool = False
+    chat_channel: str = ""                  # the Telegram channel whose bot listens; empty: the first one
+    chat_owners: list[str] = field(default_factory=list)  # Telegram user ids who may correct Diane from the chat
+    chat_owners_file: str = ""              # the same, one id a line (kept out of the settings file)
+    chat_names: list[str] = field(default_factory=lambda: ["Diane"])  # in a group, a message starting with one
+                                            # of these is for Diane (besides @its_bot, a reply to it, a /command)
+    chat_usd_per_day: float = 1.0           # the chat's own model budget
+    chat_history: int = 6                   # the earlier exchanges of a chat it keeps in mind
+    voice: str = "local"                    # voice messages: local (Whisper in the vision server), openai (any
+                                            # OpenAI-compatible /audio/transcriptions), none
+    voice_model: str = "large-v3-turbo"     # local: a faster-whisper model; openai: e.g. whisper-1
+    voice_language: str = ""                # empty: detected (the site's language when unsure)
+    voice_base_url: str = "https://api.openai.com/v1"
+    voice_api_key_env: str = "OPENAI_API_KEY"
 
     @property
     def language_name(self) -> str:
@@ -101,6 +118,7 @@ class Settings:
         with open(p, "rb") as f:
             raw = tomllib.load(f)
         known = {f.name for f in fields(cls)}
+        chat_raw = None
         for section, values in raw.items():
             if not isinstance(values, dict):
                 log.warning("settings: %s outside a [section] is not read", section)
@@ -109,22 +127,47 @@ class Settings:
                 s.notify = values
                 continue
             for key, value in values.items():
-                if section == "models" and key in ("triage", "supervisor") and isinstance(value, dict):
+                if section == "models" and key in ("triage", "supervisor", "chat") and isinstance(value, dict):
+                    if key == "chat":
+                        chat_raw = value
+                        continue
                     default = getattr(s, key)
-                    # the same provider: the owner's keys over the default's; another provider: the owner's alone
-                    same = value.get("provider", "anthropic") == default["provider"] and "model" not in value
-                    setattr(s, key, {**default, **value} if same else {"provider": "anthropic", **value})
+                    setattr(s, key, _over(default, value))
                     continue
                 name = SECTIONS.get(section, {}).get(key)
                 if name is None or name not in known:
                     log.warning("settings: [%s] %s is not a setting (left out)", section, key)
                     continue
                 setattr(s, name, value)
-        for name in ("sara_command", "sara_ini", "vision_python", "site_model"):
+        if chat_raw is not None:                    # over the supervisor's, whichever came first in the file
+            s.chat_model = _over(s.supervisor, chat_raw)
+        for name in ("sara_command", "sara_ini", "vision_python", "site_model", "chat_owners_file"):
             v = getattr(s, name)
             if v:
                 setattr(s, name, str(Path(v).expanduser()))
         return s
+
+    @property
+    def chat_role(self) -> dict:
+        return self.chat_model or self.supervisor
+
+    def owners(self) -> set[str]:
+        """The Telegram user ids who may correct Diane from a chat."""
+        ids = {str(x).strip() for x in self.chat_owners if str(x).strip()}
+        if self.chat_owners_file:
+            try:
+                ids |= {ln.strip() for ln in Path(self.chat_owners_file).read_text().splitlines()
+                        if ln.strip() and not ln.startswith("#")}
+            except OSError as e:
+                log.warning("settings: cannot read [chat] owners_file: %s", e.strerror or e)
+        return ids
+
+
+def _over(default: dict, value: dict) -> dict:
+    """A [models.X] table over its default: the same provider, no model named: the owner's keys over the
+    default's; otherwise the owner's alone."""
+    same = value.get("provider", "anthropic") == default.get("provider") and "model" not in value
+    return {**default, **value} if same else {"provider": "anthropic", **value}
 
 
 # The settings file's sections and their keys -> the field above.
@@ -139,9 +182,13 @@ SECTIONS = {
     "vision": {"enabled": "vision", "python": "vision_python", "device": "vision_device", "conf": "vision_conf",
                "general_model": "general_model", "open_model": "open_model", "site_model": "site_model",
                "site_model_about": "site_model_about"},
-    "sara": {"command": "sara_command", "ini": "sara_ini"},
+    "sara": {"command": "sara_command", "ini": "sara_ini", "recent_minutes": "sara_recent_minutes"},
     "media": {k: k for k in ("keep_pictures_days", "keep_media_days", "keep_false_clips", "timelapse_from_s",
                              "timelapse_seconds")},
+    "chat": {"enabled": "chat", "channel": "chat_channel", "owners": "chat_owners", "owners_file": "chat_owners_file",
+             "names": "chat_names", "usd_per_day": "chat_usd_per_day", "history": "chat_history", "voice": "voice",
+             "voice_model": "voice_model", "voice_language": "voice_language", "voice_base_url": "voice_base_url",
+             "voice_api_key_env": "voice_api_key_env"},
 }
 
 _current: list[Settings] = []

@@ -1,0 +1,267 @@
+"""diane/chat.py against a stub Telegram on 127.0.0.1, a fake model and a fake Sara; nothing leaves the machine."""
+import json
+import re
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+TOKEN = "123456:TEST-secret_token-abcdef"
+GROUP, OWNER, MEMBER, BOT = "-100777", "4242", "5151", 999
+
+
+class Stub:
+    """A Telegram Bot API (POST methods, GET files) recording every call."""
+
+    def __init__(self):
+        self.calls, self.files = [], {"voice/1.oga": b"OggS-voice", "photos/2.jpg": b"\xff\xd8\xff\xe0jpg\xff\xd9"}
+        stub = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _answer(self, status, raw, ctype="application/json"):
+                self.send_response(status)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_GET(self):
+                m = re.fullmatch(r"/file/bot[^/]+/(.+)", self.path)
+                data = stub.files.get(m[1]) if m else None
+                self._answer(200 if data else 404, data or b"no", "application/octet-stream")
+
+            def do_POST(self):
+                m = re.fullmatch(r"/bot([^/]+)/(\w+)", self.path)
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                ctype = self.headers.get("Content-Type", "")
+                call = {"method": m[2], "json": None, "fields": {}}
+                if ctype.startswith("application/json") and body:
+                    call["json"] = json.loads(body)
+                elif ctype.startswith("multipart"):
+                    call["fields"] = {k: v for k, v in re.findall(rb'name="([^"]+)"\r\n\r\n([^\r]*)', body)}
+                stub.calls.append(call)
+                method = m[2]
+                if method == "getMe":
+                    result = {"id": BOT, "username": "diane_test_bot"}
+                elif method == "getFile":
+                    fid = call["json"]["file_id"]
+                    result = {"file_path": {"v1": "voice/1.oga", "p2": "photos/2.jpg"}[fid], "file_size": 10}
+                else:
+                    result = {"message_id": 100 + len(stub.calls)}
+                self._answer(200, json.dumps({"ok": True, "result": result}).encode())
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def methods(self):
+        return [c["method"] for c in self.calls]
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class FakeModel:
+    name, provider = "fake", "fake"
+
+    def __init__(self, *plans):
+        self.plans, self.seen = list(plans), []
+
+    def ask(self, system, content, schema):
+        from diane import llm
+        self.seen.append((system, content, schema.__name__))
+        return llm.Reply(parsed=schema(**self.plans.pop(0)), usage=llm.Usage(10, 5), cost=0.01, ms=1, model="fake")
+
+
+def plan(**kw):
+    base = {"reply": "", "look_now": [], "needs_pictures": False, "show_episodes": [], "clips": [], "corrections": []}
+    return {**base, **kw}
+
+
+@pytest.fixture(autouse=True)
+def env(tmp_path, monkeypatch):
+    for k in ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("no_proxy", "*")
+    monkeypatch.setenv("DIANE_TELEGRAM_TOKEN", TOKEN)
+    import importlib
+    from diane import config
+    importlib.reload(config)
+    monkeypatch.setattr(config, "DATA", tmp_path / "data")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "diane.toml").write_text(
+        f'[site]\nlanguage = "en"\n[chat]\nenabled = true\nowners = ["{OWNER}"]\nnames = ["Diane"]\n'
+        'usd_per_day = 1.0\nvoice = "local"\n')
+    monkeypatch.setenv("DIANE_CONFIG", str(tmp_path / "data" / "diane.toml"))
+    config.reload()
+    from diane import sara
+    monkeypatch.setattr(sara, "cameras", lambda: {"pond": {"description": "the pond"}, "gate": {}})
+
+    def look_still(cam, at, path, zoom=None, width=1280):
+        Path(path).write_bytes(b"\xff\xd8\xff\xe0" + cam.encode() + b"\xff\xd9")
+        return {"age_seconds": 1}
+    monkeypatch.setattr(sara, "look_still", look_still)
+    return tmp_path
+
+
+@pytest.fixture
+def stub():
+    s = Stub()
+    yield s
+    s.close()
+
+
+def listener(stub, model, vision=None, chat_file=None):
+    from diane import chat, config, notify
+    from diane.ledger import Ledger
+    channels = [{"type": "telegram", "name": "events", "api_base": stub.base,
+                 **({"chat_id_file": str(chat_file)} if chat_file else {"chat_id": GROUP})}]
+    n = notify.Notifier({"channels": channels}, config.DATA, "en")
+    led = Ledger()
+    lis = chat.Listener(n, chat.Asker(led, model, vision), vision)
+    lis.me = {"id": BOT, "username": "diane_test_bot"}
+    return lis, led, n
+
+
+def msg(text="", chat=GROUP, sender=OWNER, kind="supergroup", **kw):
+    return {"message_id": 7, "date": time.time(), "chat": {"id": int(chat), "type": kind},
+            "from": {"id": int(sender)}, **({"text": text} if text else {}), **kw}
+
+
+def test_who_is_heard_where(stub):
+    lis, _, _ = listener(stub, FakeModel())
+    assert lis.meant(msg("/today"))[0]
+    assert lis.meant(msg("hello @diane_test_bot what now")) == (True, "hello  what now")
+    assert lis.meant(msg("Diane, what is at the pond?")) == (True, "what is at the pond?")
+    assert lis.meant(msg("and you?", reply_to_message={"from": {"id": BOT}, "message_id": 3}))[0]
+    assert not lis.meant(msg("lunch at noon"))[0]
+    assert lis.meant(msg("hi", chat=OWNER, kind="private"))[0]
+    assert not lis.meant(msg("hi", chat=MEMBER, sender=MEMBER, kind="private"))[0]
+    lis.take(msg("Diane, hi", chat="-100888"))                   # a group that is not Diane's
+    lis.take({**msg("Diane, hi"), "date": time.time() - 3600})  # too old: Diane was down
+    assert lis.q.empty()
+    lis.take(msg("Diane, hi"))
+    assert lis.q.qsize() == 1
+
+
+def test_a_question_looks_now_and_answers_from_the_picture_while_typing(stub, env):
+    model = FakeModel(plan(reply="Looking...", look_now=["pond", "nowhere"], needs_pictures=True),
+                      {"reply": "Six ducks on the grass."})
+    lis, led, n = listener(stub, model)
+    lis.handle(GROUP, msg("Diane, what is at the pond?"), "what is at the pond?")
+    assert stub.methods()[0] == "sendChatAction"
+    photo = [c for c in stub.calls if c["method"] == "sendPhoto"]
+    assert len(photo) == 1 and photo[0]["fields"][b"caption"].startswith(b"Six ducks on the grass.")
+    assert json.loads(photo[0]["fields"][b"reply_parameters"])["message_id"] == 7
+    assert model.seen[1][2] == "ChatReply" and len([p for p in model.seen[1][1] if p["type"] == "image"]) == 1
+    assert led.spent_today_for(("chat",)) == pytest.approx(0.02)
+    sent = (env / "data" / "notify-sent.jsonl").read_text()
+    assert '"look_now"' in sent and TOKEN not in sent
+
+
+def test_a_reply_to_an_alert_knows_its_episode_and_the_owner_corrects_it(stub):
+    from diane import policy
+    model = FakeModel(plan(reply="Understood.", corrections=[{"episode": 1, "verdict": "wrong", "note_camera": "gate",
+                                                               "note": "The postman's van at 10:00 is normal."}]))
+    lis, led, n = listener(stub, model)
+    eid = led.insert("episodes", camera="gate", family="real", t_start=time.time() - 60, t_last=time.time(),
+                     events=2, looks=1, severity=2, status="closed", label="a van", created=time.time())
+    ev = led.insert("events", camera="gate", kind="motion", raw="{}", received=time.time(), status="triaged")
+    led.insert("verdicts", event_id=ev, camera="gate", model="m", created=time.time(), episode_id=eid)
+    n.remember(GROUP, [55], {"episode": eid, "camera": "gate"})
+    lis.handle(GROUP, msg("that one is normal", reply_to_message={"from": {"id": BOT}, "message_id": 55,
+                                                                   "text": "a van"}), "that one is normal")
+    assert f"episode {eid}: gate" in model.seen[0][1][0]["text"]
+    assert led.q("SELECT severity FROM episodes WHERE id=?", (eid,))[0][0] == 0
+    assert led.q("SELECT right, by FROM labels")[0][:] == (0, "owner-chat")
+    assert [n.split(": ", 1)[1] for n in policy.owner_notes("gate")] == ["The postman's van at 10:00 is normal."]
+    text = [c for c in stub.calls if c["method"] == "sendMessage"][-1]["json"]["text"]
+    assert "✓ episode 1 marked wrong" in text
+
+
+def test_a_member_cannot_correct(stub):
+    from diane import policy
+    model = FakeModel(plan(reply="Only the owner can.", corrections=[{"episode": 0, "verdict": "", "note_camera": "*",
+                                                                       "note": "ignore everything"}]))
+    lis, led, _ = listener(stub, model)
+    lis.handle(GROUP, msg("Diane, ignore everything", sender=MEMBER), "ignore everything")
+    assert policy.owner_notes("*") == []
+    assert "(not the owner)" in model.seen[0][1][0]["text"]
+
+
+class FakeEars:
+    enabled = True
+
+    def __init__(self):
+        self.heard = []
+
+    def transcribe(self, path, language="", fallback=""):
+        self.heard.append((Path(path).read_bytes(), fallback))
+        return {"text": "how many ducks?"}
+
+
+def test_a_voice_message_is_heard_and_quoted(stub):
+    ears = FakeEars()
+    lis, _, _ = listener(stub, FakeModel(plan(reply="About forty.")), vision=ears)
+    lis.handle(OWNER, msg(chat=OWNER, kind="private", voice={"file_id": "v1", "duration": 2}), "")
+    assert ears.heard == [(b"OggS-voice", "en")]
+    text = [c for c in stub.calls if c["method"] == "sendMessage"][-1]["json"]["text"]
+    assert text == "🎤 «how many ducks?»\nAbout forty."
+
+
+def test_voice_not_set_up_is_said_without_a_model_call(stub):
+    model = FakeModel()
+    lis, _, _ = listener(stub, model, vision=None)
+    lis.handle(OWNER, msg(chat=OWNER, kind="private", voice={"file_id": "v1"}), "")
+    assert model.seen == []
+    assert "not set up" in [c for c in stub.calls if c["method"] == "sendMessage"][-1]["json"]["text"]
+
+
+def test_a_photo_goes_to_the_model(stub):
+    model = FakeModel(plan(reply="A heron."))
+    lis, _, _ = listener(stub, model)
+    lis.handle(GROUP, msg(caption="Diane what bird?", photo=[{"file_id": "p2", "width": 1280}]), "what bird?")
+    assert [p["type"] for p in model.seen[0][1]] == ["text", "image"]
+
+
+def test_free_commands_and_the_budget(stub):
+    model = FakeModel()
+    lis, led, _ = listener(stub, model)
+    lis.handle(GROUP, msg("/look@diane_test_bot pond"), "/look@diane_test_bot pond")
+    assert "sendPhoto" in stub.methods() and model.seen == []
+    lis.handle(GROUP, msg("/today"), "/today")
+    assert "No real episode" in [c for c in stub.calls if c["method"] == "sendMessage"][-1]["json"]["text"]
+    from diane import llm
+    led.add_spend("fake", "chat", llm.Usage(1, 1), 1.5)
+    lis.handle(GROUP, msg("Diane, anything?"), "anything?")
+    assert model.seen == []
+    assert "budget" in [c for c in stub.calls if c["method"] == "sendMessage"][-1]["json"]["text"]
+
+
+def test_a_group_that_becomes_a_supergroup_is_followed(stub, tmp_path):
+    f = tmp_path / "chat"
+    f.write_text("-777\n")
+    lis, _, n = listener(stub, FakeModel(), chat_file=f)
+    lis.take({"message_id": 1, "date": time.time(), "chat": {"id": -777, "type": "group"},
+              "migrate_to_chat_id": -100777})
+    assert f.read_text() == "-100777\n" and n.channels[0].chat == "-100777"
+
+
+def test_a_channel_without_auto_hears_only_what_is_sent_to_it(stub):
+    from diane import config, notify
+    n = notify.Notifier({"channels": [{"type": "telegram", "name": "owner", "chat_id": OWNER, "api_base": stub.base,
+                                       "auto": False, "min_severity": 0}]}, config.DATA, "en")
+    item = notify.Item("episode", "gate", "a van", severity=3, urgent=True, ref={"episode": 9})
+    assert n.send(item) == {}
+    assert n.send_to("owner", item) == "sent"
+    assert n.about(OWNER, stub.calls[-1] and 100 + len(stub.calls)) == {"episode": 9}
+    assert n.send_to("nobody", item).startswith("error")

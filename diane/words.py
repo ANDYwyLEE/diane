@@ -21,6 +21,20 @@ WORDS = {
         "applied": "applied", "not_applied": "not applied", "cost": "Cost", "calls": "{model}: {n} calls, ${cost:.3f}",
         "gallery": "Diane: {day}", "gallery_none": "No real episode yet today.", "clip": "clip",
         "timelapse": "timelapse", "picture": "picture",
+        "chat_no_model": "Diane runs without a model (dry run): only /today, /cameras and /look work.",
+        "chat_budget": "Today's chat budget is used up; /today, /cameras and /look still work.",
+        "chat_clip_failed": "(The clip of {camera} could not be made.)",
+        "chat_marked": "episode {episode} marked {word}", "chat_right": "right", "chat_wrong": "wrong (severity 0)",
+        "chat_noted": "noted for {camera}: {note}",
+        "chat_today": "Today: {n} real episodes (the {shown} that matter most):", "chat_today_none":
+            "No real episode yet today.",
+        "chat_error": "Something went wrong while answering; it is in Diane's log.",
+        "chat_look_which": "Which camera? {cameras}",
+        "chat_voice_off": "Voice messages are not set up on this Diane ([chat] voice).",
+        "chat_voice_failed": "The voice message could not be heard (Diane's log says why).",
+        "chat_help": "I am Diane, I watch the cameras. Ask me in words (in a group: start with {names}, mention me "
+            "or reply to one of my messages), by voice, or with a photo. Reply to an alert to ask about it or to "
+            "correct me.\n/today  today's real episodes\n/look CAMERA  a picture now\n/cameras  the cameras",
     },
     "ko": {
         "severity": "경중 {n}", "confirmed": "확인", "rejected": "기각", "ongoing": "진행 중",
@@ -38,6 +52,19 @@ WORDS = {
         "applied": "적용", "not_applied": "미적용", "cost": "비용", "calls": "{model}: {n}회, ${cost:.3f}",
         "gallery": "Diane: {day}", "gallery_none": "오늘은 아직 진짜 사건이 없습니다.", "clip": "영상",
         "timelapse": "타임랩스", "picture": "사진",
+        "chat_no_model": "Diane이 모델 없이 돌고 있습니다(시험 실행): /today, /cameras, /look만 됩니다.",
+        "chat_budget": "오늘의 대화 예산을 다 썼습니다. /today, /cameras, /look은 됩니다.",
+        "chat_clip_failed": "({camera} 영상을 만들지 못했습니다.)",
+        "chat_marked": "사건 {episode} 기록: {word}", "chat_right": "맞음", "chat_wrong": "틀림(경중 0)",
+        "chat_noted": "{camera} 메모로 기록: {note}",
+        "chat_today": "오늘 진짜 사건 {n}건 (중요한 {shown}건):", "chat_today_none": "오늘은 아직 진짜 사건이 없습니다.",
+        "chat_error": "답하는 중에 문제가 생겼습니다. Diane 로그에 남겼습니다.",
+        "chat_look_which": "어느 카메라요? {cameras}",
+        "chat_voice_off": "이 Diane에는 음성 메시지가 설정되어 있지 않습니다([chat] voice).",
+        "chat_voice_failed": "음성 메시지를 알아듣지 못했습니다(이유는 Diane 로그에).",
+        "chat_help": "저는 카메라를 지켜보는 Diane입니다. 글, 음성, 사진으로 물어보세요(그룹에서는 {names}(으)로 "
+            "시작하거나, 저를 멘션하거나, 제 메시지에 답장). 알림에 답장하면 그 사건에 대해 묻거나 바로잡을 수 "
+            "있습니다.\n/today  오늘의 진짜 사건\n/look 카메라  지금 사진\n/cameras  카메라 목록",
     },
 }
 

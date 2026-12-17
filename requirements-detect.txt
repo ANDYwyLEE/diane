@@ -2,3 +2,5 @@
 ultralytics>=8.4.244
 git+https://github.com/ultralytics/CLIP.git
 lap
+# voice messages in the chat ([chat] voice = "local"); audio is decoded by ffmpeg
+faster-whisper
