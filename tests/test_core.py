@@ -1,0 +1,145 @@
+"""Diane's parts that need no model and no camera."""
+import os
+import stat
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+
+@pytest.fixture(autouse=True)
+def data(tmp_path, monkeypatch):
+    monkeypatch.setenv("DIANE_DATA", str(tmp_path / "data"))
+    import importlib
+    from diane import config
+    importlib.reload(config)
+    monkeypatch.setattr(config, "DATA", tmp_path / "data")
+    return tmp_path
+
+
+def test_overlap_and_union():
+    from diane.policy import overlap, union_area
+    assert overlap((0, 0, 0.5, 0.5), (0, 0, 1, 1)) == 1
+    assert overlap((0, 0, 0.5, 0.5), (0.25, 0, 1, 1)) == pytest.approx(0.5)
+    assert overlap((0, 0, 0.1, 0.1), (0.5, 0.5, 0.1, 0.1)) == 0
+    assert union_area([(0, 0, 0.5, 0.5), (0.25, 0, 0.5, 0.5)]) == pytest.approx(0.375)
+
+
+def test_decide():
+    from diane.policy import Policy
+    p = Policy()
+    ev = {"kind": "motion", "state": "end", "seconds": 2, "region": "0.6,0,0.2,0.3"}
+    assert p.decide("cam", ev, 0).go
+    p.set_camera("cam", {"ignore": ["0.5,0,0.4,0.4"]})
+    d = p.decide("cam", ev, 0)
+    assert not d.go and "ignored" in d.reason
+    p.set_camera("cam", {"ignore": [], "watch": ["0,0.5,1,0.5"]})
+    assert not p.decide("cam", ev, 0).go
+    p.set_camera("cam", {"watch": [], "max_per_10min": 3})
+    assert not p.decide("cam", ev, 3).go
+    assert not p.decide("cam", {"kind": "sound", "state": "end"}, 0).go
+    assert p.decide("cam", {"kind": "motion", "region": None, "seconds": 1}, 0).go
+    p.set_camera("cam", {"sizes_only": "drop", "max_per_10min": 20})
+    assert not p.decide("cam", {"kind": "motion", "region": None, "seconds": 1}, 0).go
+
+
+INI = """\
+# the owner's comment
+[defaults]
+opts = --opengl --accel cuda
+
+[lounge]
+url = rtsp://user:secret@192.0.2.1:554/x
+opts = --motion-ignore 0.5625,0,0.25,0.5556 --recent 5m --events
+description = Salon "bleu"
+
+[gate]
+url = rtsp://user:secret@192.0.2.2/y
+opts = --recent 5m --ffmpeg "-rtsp_transport tcp" --events
+
+[yard]
+url = rtsp://192.0.2.3/z
+enabled = yes
+"""
+
+
+def test_write_motion_keeps_the_rest(tmp_path):
+    from diane import saracfg
+    ini = tmp_path / "cameras.ini"
+    ini.write_text(INI)
+    os.chmod(ini, 0o600)
+    assert saracfg.read_motion("lounge", str(ini))["--motion-ignore"] == ["0.5625,0,0.25,0.5556"]
+    before, after, backup = saracfg.write_motion("lounge", ["0.5,0,0.3,0.5"], [], str(ini))
+    assert before["--motion-ignore"] == ["0.5625,0,0.25,0.5556"]
+    text = ini.read_text()
+    assert "opts = --recent 5m --events --motion-ignore 0.5,0,0.3,0.5\n" in text
+    assert text.replace("opts = --recent 5m --events --motion-ignore 0.5,0,0.3,0.5",
+                        "opts = --motion-ignore 0.5625,0,0.25,0.5556 --recent 5m --events") == INI
+    assert stat.S_IMODE(os.stat(ini).st_mode) == 0o600
+    assert backup.read_text() == INI and stat.S_IMODE(os.stat(backup).st_mode) == 0o600
+    # quotes in other options stay as written
+    saracfg.write_motion("gate", [], ["0,0.3,1,0.7"], str(ini))
+    assert 'opts = --recent 5m --ffmpeg "-rtsp_transport tcp" --events --motion-area 0,0.3,1,0.7\n' in ini.read_text()
+    # a section without opts gets one
+    saracfg.write_motion("yard", ["0,0,0.2,0.2"], [], str(ini))
+    assert saracfg.read_motion("yard", str(ini))["--motion-ignore"] == ["0,0,0.2,0.2"]
+    # removing all motion options
+    saracfg.write_motion("lounge", [], [], str(ini))
+    assert saracfg.read_motion("lounge", str(ini)) == {"--motion-ignore": [], "--motion-area": []}
+
+
+def test_write_motion_refuses(tmp_path):
+    from diane import saracfg
+    ini = tmp_path / "cameras.ini"
+    ini.write_text(INI + "\n[cavanon]\nurl = rtsp://x\n")
+    with pytest.raises(PermissionError):
+        saracfg.write_motion("cavanon", [], [], str(ini))
+    with pytest.raises(ValueError):
+        saracfg.write_motion("lounge", ["0,0,0.9,0.9"], [], str(ini))      # more than 60 % ignored
+    with pytest.raises(ValueError):
+        saracfg.write_motion("lounge", ["0.9,0.9,0.5,0.5"], [], str(ini))  # out of the picture
+    with pytest.raises(ValueError):
+        saracfg.write_motion("lounge", [], ["0,0,0.2,0.2"], str(ini))      # watched area under 10 %
+    with pytest.raises(KeyError):
+        saracfg.write_motion("nosuch", [], [], str(ini))
+    assert ini.read_text() == INI + "\n[cavanon]\nurl = rtsp://x\n"
+
+
+def test_merge():
+    from diane.triage import merge
+    rows = [{"id": 1, "t_from": 10.0, "t_to": 12.0, "found_by": "pictures", "peak_ratio": None, "key_pictures": 1,
+             "region": "0.1,0.1,0.2,0.2", "region_at": 11.0},
+            {"id": 2, "t_from": 13.0, "t_to": 15.5, "found_by": "both", "peak_ratio": 4.2, "key_pictures": 2,
+             "region": "0.3,0.1,0.2,0.2", "region_at": 14.0},
+            {"id": 3, "t_from": 15.0, "t_to": 16.0, "found_by": "sizes", "peak_ratio": 2.0, "key_pictures": 0,
+             "region": None, "region_at": None}]
+    g = merge("cam", rows)
+    assert (g["t_from"], g["t_to"], g["events"], g["key_pictures"]) == (10.0, 16.0, 3, 3)
+    assert g["region"] == "0.3,0.1,0.2,0.2" and g["region_at"] == 14.0 and g["peak_ratio"] == 4.2
+
+
+def test_ledger_and_cost():
+    from types import SimpleNamespace
+    from diane import config
+    from diane.ledger import Ledger
+    led = Ledger(":memory:")
+    eid = led.add_event("cam", {"kind": "motion", "state": "end", "from": {"t": 1.0}, "to": {"t": 3.0},
+                                "seconds": 2, "region": "0,0,1,1", "region_at": {"t": 2.0}}, "queued")
+    row = led.q("SELECT * FROM events WHERE id=?", (eid,))[0]
+    assert (row["t_from"], row["t_to"], row["region_at"]) == (1.0, 3.0, 2.0)
+    u = SimpleNamespace(input_tokens=3000, output_tokens=300, cache_read_input_tokens=0, cache_creation_input_tokens=0)
+    c = config.cost_usd("claude-haiku-5-5", u)
+    assert c == pytest.approx(0.00045)
+    led.add_spend("claude-haiku-5-5", "triage", u, c)
+    assert led.spent_today() == pytest.approx(0.00045)
+
+
+def test_schemas_are_strict_enough():
+    """Structured outputs take a JSON schema made from these models: they must build."""
+    from diane.supervisor import CameraReview, Verification
+    from diane.triage import Verdict
+    for m in (Verdict, Verification, CameraReview):
+        s = m.model_json_schema()
+        assert s["type"] == "object" and set(s["required"]) == set(s["properties"])

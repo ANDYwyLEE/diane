@@ -1,0 +1,13 @@
+[Unit]
+Description=Diane: the monitoring assistant on Sara
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/diane
+ExecStart=%h/diane/venv/bin/python %h/diane/diane.py run
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target

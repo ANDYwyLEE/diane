@@ -1,0 +1,127 @@
+"""The ledger: every event Diane saw, what it decided, what each model said and cost, every change it made.
+One SQLite file in data/; the test set grows in it (the owner's labels beside the models' verdicts)."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+
+from . import config
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY,
+    camera TEXT NOT NULL, kind TEXT NOT NULL,
+    t_from REAL, t_to REAL, seconds REAL,
+    found_by TEXT, region TEXT, region_at REAL, peak_ratio REAL, key_pictures INTEGER,
+    raw TEXT NOT NULL, received REAL NOT NULL,
+    status TEXT NOT NULL,        -- dropped, queued, merged, triaged, expired, error, over_budget
+    reason TEXT, group_id INTEGER
+);
+CREATE INDEX IF NOT EXISTS events_cam_t ON events(camera, t_from);
+CREATE TABLE IF NOT EXISTS verdicts (
+    id INTEGER PRIMARY KEY,
+    event_id INTEGER NOT NULL, camera TEXT NOT NULL, model TEXT NOT NULL,
+    t_from REAL, t_to REAL, region TEXT,
+    real INTEGER, what TEXT, label TEXT, count INTEGER, severity INTEGER, confidence REAL,
+    reason TEXT, escalate INTEGER, sheet TEXT, zoom TEXT,
+    input_tokens INTEGER, output_tokens INTEGER, cost REAL, ms INTEGER, created REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS verdicts_cam ON verdicts(camera, created);
+CREATE TABLE IF NOT EXISTS incidents (
+    id INTEGER PRIMARY KEY,
+    camera TEXT NOT NULL, verdict_id INTEGER, t_from REAL, t_last REAL,
+    confirmed INTEGER, severity INTEGER, label TEXT, ongoing INTEGER, notify_now INTEGER,
+    report TEXT, pictures TEXT, cost REAL, created REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS reviews (
+    id INTEGER PRIMARY KEY,
+    camera TEXT NOT NULL, created REAL NOT NULL, since REAL, events INTEGER,
+    summary TEXT, output TEXT, cost REAL
+);
+CREATE TABLE IF NOT EXISTS changes (
+    id INTEGER PRIMARY KEY,
+    camera TEXT NOT NULL, created REAL NOT NULL, what TEXT NOT NULL,   -- policy or sara
+    by TEXT NOT NULL, before TEXT, after TEXT, reason TEXT,
+    applied INTEGER, error TEXT
+);
+CREATE TABLE IF NOT EXISTS labels (
+    event_id INTEGER NOT NULL, created REAL NOT NULL, by TEXT NOT NULL,
+    right INTEGER, what TEXT, severity INTEGER, text TEXT
+);
+CREATE TABLE IF NOT EXISTS detections (
+    id INTEGER PRIMARY KEY, verdict_id INTEGER, event_id INTEGER, full TEXT,
+    inside TEXT, outside TEXT, note TEXT, created REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS spend (
+    id INTEGER PRIMARY KEY, created REAL NOT NULL, day TEXT NOT NULL, model TEXT NOT NULL, purpose TEXT,
+    input_tokens INTEGER, output_tokens INTEGER, cost REAL
+);
+CREATE INDEX IF NOT EXISTS spend_day ON spend(day);
+"""
+
+
+def day_of(t: float | None = None) -> str:
+    return time.strftime("%Y-%m-%d", time.localtime(t if t is not None else time.time()))
+
+
+class Ledger:
+    def __init__(self, path=None):
+        config.DATA.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(path or (config.DATA / "ledger.sqlite3"), check_same_thread=False,
+                                  isolation_level=None, timeout=30)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.executescript(SCHEMA)
+        self.lock = threading.Lock()
+
+    def q(self, sql: str, args=()) -> list[sqlite3.Row]:
+        with self.lock:
+            return self.db.execute(sql, args).fetchall()
+
+    def insert(self, table: str, **values) -> int:
+        cols = ",".join(values)
+        marks = ",".join("?" for _ in values)
+        with self.lock:
+            return self.db.execute(f"INSERT INTO {table} ({cols}) VALUES ({marks})", tuple(values.values())).lastrowid
+
+    def update(self, table: str, row_id: int, **values) -> None:
+        sets = ",".join(f"{k}=?" for k in values)
+        with self.lock:
+            self.db.execute(f"UPDATE {table} SET {sets} WHERE id=?", (*values.values(), row_id))
+
+    # -- events
+    def add_event(self, camera: str, ev: dict, status: str, reason: str = "") -> int:
+        def t(m):
+            return m.get("t") if isinstance(m, dict) else None
+        return self.insert(
+            "events", camera=camera, kind=ev.get("kind", "?"), t_from=t(ev.get("from")) or ev.get("t"),
+            t_to=t(ev.get("to")) or ev.get("t"), seconds=ev.get("seconds"), found_by=ev.get("found_by"),
+            region=ev.get("region"), region_at=t(ev.get("region_at")), peak_ratio=ev.get("peak_ratio"),
+            key_pictures=ev.get("key_pictures"), raw=json.dumps(ev, ensure_ascii=False), received=time.time(),
+            status=status, reason=reason)
+
+    def looked_recently(self, camera: str, seconds: float = 600) -> int:
+        return self.q("SELECT COUNT(*) FROM verdicts WHERE camera=? AND created>?",
+                      (camera, time.time() - seconds))[0][0]
+
+    # -- money
+    def add_spend(self, model: str, purpose: str, usage, cost: float) -> None:
+        self.insert("spend", created=time.time(), day=day_of(), model=model, purpose=purpose,
+                    input_tokens=getattr(usage, "input_tokens", 0), output_tokens=getattr(usage, "output_tokens", 0),
+                    cost=cost)
+
+    def spent_today(self) -> float:
+        return self.q("SELECT COALESCE(SUM(cost),0) FROM spend WHERE day=?", (day_of(),))[0][0]
+
+    def last_change(self, camera: str, what: str) -> float | None:
+        r = self.q("SELECT MAX(created) FROM changes WHERE camera=? AND what=? AND applied=1", (camera, what))
+        return r[0][0]
+
+    def last_review(self, camera: str) -> float | None:
+        return self.q("SELECT MAX(created) FROM reviews WHERE camera=?", (camera,))[0][0]
+
+    def verifies_last_hour(self, camera: str) -> int:
+        return self.q("SELECT COUNT(*) FROM incidents WHERE camera=? AND created>?",
+                      (camera, time.time() - 3600))[0][0]

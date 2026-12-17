@@ -1,0 +1,97 @@
+"""Sara through its command line, as any agent uses it (`sara api` is the manual). Diane judges; Sara sees."""
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+from typing import Iterator
+
+from . import config
+
+
+class SaraError(Exception):
+    def __init__(self, code: str, message: str):
+        super().__init__(f"{code}: {message}")
+        self.code = code
+        self.message = message
+
+
+def _lines(out: str) -> list[dict]:
+    rows = []
+    for line in out.splitlines():
+        line = line.strip()
+        if line.startswith("{"):
+            rows.append(json.loads(line))
+    return rows
+
+
+def run(args: list[str], timeout: float = 60) -> list[dict]:
+    """One Sara command with --json; its reply lines. A line with ok false raises SaraError."""
+    p = subprocess.run([config.SARA, *args, "--json"], capture_output=True, text=True, timeout=timeout)
+    rows = _lines(p.stdout)
+    for r in rows:
+        if r.get("ok") is False:
+            raise SaraError(r.get("error", "failed"), r.get("message", ""))
+    if p.returncode != 0 and not rows:
+        raise SaraError("failed", (p.stderr or p.stdout).strip()[-400:])
+    return rows
+
+
+def cameras() -> dict[str, dict]:
+    return {r["camera"]: r for r in run(["cameras"])}
+
+
+def follow(kinds: str = "motion,sound,lost") -> Iterator[tuple[str, dict]]:
+    """Every new event record of every camera that writes event files, as (camera, record), until Sara's
+    follow ends (then the caller starts it again)."""
+    p = subprocess.Popen([config.SARA, "events", "--follow", "--kind", kinds, "--json"],
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+    try:
+        for line in p.stdout:
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            row = json.loads(line)
+            if row.get("ok") is False:
+                continue
+            for ev in row.get("events") or []:
+                yield row.get("camera"), ev
+    finally:
+        p.kill()
+        p.wait()
+
+
+def events(camera: str, t_from: float, t_to: float, kinds: str = "motion", limit: int = 1000) -> list[dict]:
+    rows = run(["events", camera, "--from", f"{t_from:.3f}", "--to", f"{t_to:.3f}", "--kind", kinds,
+                "--limit", str(limit)])
+    return rows[0].get("events", []) if rows else []
+
+
+def look_sheet(camera: str, t_from: float, t_to: float, path: Path, tiles: int = 6, width: int = 1280) -> dict:
+    return run(["look", camera, "--from", f"{t_from:.3f}", "--to", f"{t_to:.3f}", "--tiles", str(tiles),
+                "--width", str(width), "-o", str(path)])[0]
+
+
+def look_still(camera: str, at: float | str, path: Path, zoom: str | None = None, width: int = 1280) -> dict:
+    args = ["look", camera, "--at", at if isinstance(at, str) else f"{at:.3f}", "--width", str(width), "-o", str(path)]
+    if zoom:
+        args += ["--zoom", zoom]
+    return run(args)[0]
+
+
+def note(camera: str, kind: str, by: str, t_from: float, t_to: float, text: str, data: dict,
+         region: str | None = None) -> None:
+    args = ["note", camera, "--kind", kind, "--by", by, "--from", f"{t_from:.3f}", "--to", f"{t_to:.3f}",
+            "--text", text, "--data", json.dumps(data, ensure_ascii=False)]
+    if region:
+        args += ["--region", region]
+    run(args)
+
+
+def restart(camera: str) -> None:
+    """Restart one camera by its id, as it was launched (a headless camera stays headless)."""
+    if camera in config.NEVER:
+        raise SaraError("refused", f"{camera} is never restarted by Diane")
+    p = subprocess.run([config.SARA, "restart", camera], capture_output=True, text=True, timeout=120)
+    if p.returncode != 0:
+        raise SaraError("failed", (p.stderr or p.stdout).strip()[-400:])

@@ -1,0 +1,143 @@
+"""The first look: a small model judges one motion event (or a burst of them) from Sara's pictures."""
+from __future__ import annotations
+
+import base64
+import time
+from pathlib import Path
+from typing import Literal
+
+import anthropic
+from pydantic import BaseModel
+
+from . import config, sara
+from .policy import DEFAULT_SEVERITY, SITE_ORDERS, parse_region, region_text
+
+WHAT = Literal["person", "vehicle", "animal", "bird", "cat_or_dog", "light_change", "shadow", "weather",
+               "insect_or_spider", "plants_wind", "screen_or_lamp", "camera_problem", "nothing_visible", "other"]
+
+
+class Verdict(BaseModel):
+    real: bool          # something that matters to a person moved or appeared (not light, shadow, noise)
+    what: WHAT
+    label: str          # short, Korean: "멧돼지 3마리", "직원 1명", "조명 변화"
+    count: int          # how many of the thing (0 when nothing real)
+    severity: int       # 0 to 3, by the severity guide
+    confidence: float   # 0 to 1
+    reason: str         # one short sentence, Korean: what in the pictures says so
+    escalate: bool      # true when the bigger model should look (unsure and it could matter, or severity 3)
+
+
+SYSTEM = """\
+You are Diane's first look: a fast filter for motion events from the security cameras of one site. The camera
+software (Sara) finds motion by a simple rule that cannot tell what moved: most of its events are false (light
+changing, infrared switching on or off, shadows, headlight glare, rain, insects or spiders near the lens, leaves,
+screens and lamps, compression noise). From the pictures you are given, say what really happened and how much it
+matters by the severity guide.
+
+Rules:
+- Report only what you can see. If nothing in the pictures moved or appeared, it is not real (real=false,
+  what=nothing_visible or the false cause you can see, severity 0).
+- Night pictures are grey (infrared); a thing can be small and blurred: say what it most likely is and lower your
+  confidence rather than guessing boldly.
+- Count what you can see (count). Name animals as precisely as the pictures allow.
+- escalate=true when severity is 3, or when you are unsure and it could be severity 2 or 3.
+- label and reason in Korean, short (label: a few words; reason: one sentence).
+"""
+
+
+def _image(path: Path) -> dict:
+    return {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                        "data": base64.standard_b64encode(path.read_bytes()).decode()}}
+
+
+def pictures_dir(camera: str, t: float) -> Path:
+    d = config.DATA / "pictures" / time.strftime("%Y-%m-%d", time.localtime(t)) / camera
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def take_pictures(camera: str, group: dict, stem: str) -> tuple[Path | None, Path | None, list[str]]:
+    """A sheet across the event and a still of where the key pictures changed. Missing ones are said in notes
+    (memory holds the last minutes only)."""
+    d = pictures_dir(camera, group["t_from"])
+    notes = []
+    sheet = zoom = None
+    span = max(0.0, group["t_to"] - group["t_from"])
+    tiles = 4 if span < 4 else 6 if span < 20 else 9
+    try:
+        sara.look_sheet(camera, group["t_from"] - 2, group["t_to"] + 1, d / f"{stem}-sheet.jpg", tiles=tiles)
+        sheet = d / f"{stem}-sheet.jpg"
+    except sara.SaraError as e:
+        notes.append(f"sheet: {e.code}")
+    if group.get("region") and group.get("region_at"):
+        try:
+            sara.look_still(camera, group["region_at"], d / f"{stem}-zoom.jpg", zoom=group["region"], width=768)
+            zoom = d / f"{stem}-zoom.jpg"
+        except sara.SaraError as e:
+            notes.append(f"zoom: {e.code}")
+    return sheet, zoom, notes
+
+
+def describe(camera: str, cam_info: dict, group: dict, policy_cam: dict, sheet: Path | None, zoom: Path | None) -> list:
+    t0 = group["t_from"]
+    when = time.strftime("%Y-%m-%d %H:%M:%S (%A)", time.localtime(t0))
+    lines = [
+        f"Camera: {camera}" + (f" ({cam_info.get('name')})" if cam_info.get("name") else ""),
+        f"What it shows (owner's words): {cam_info.get('description') or 'not given'}",
+        f"Local time: {when}",
+        f"Event: {group['events']} motion record(s) over {max(0.0, group['t_to'] - t0):.1f} s; found by "
+        f"{', '.join(sorted(group['found_by'])) or 'unknown'}; largest size ratio {group['peak_ratio'] or 'n/a'}; "
+        f"key pictures that changed: {group['key_pictures']}; region {group.get('region') or 'none (sizes alone)'}.",
+        "",
+        "Severity guide for this camera:",
+        policy_cam.get("severity") or DEFAULT_SEVERITY,
+    ]
+    if policy_cam.get("instructions"):
+        lines += ["What to know about this camera:", policy_cam["instructions"]]
+    content: list = [{"type": "text", "text": "\n".join(lines)}]
+    if sheet:
+        content += [{"type": "text", "text": "Picture 1: stills across the event, each with its time in its corner, "
+                                             "row by row."}, _image(sheet)]
+    if zoom:
+        content += [{"type": "text", "text": "Picture 2: the region where the key pictures changed, cut out of the "
+                                             "camera's picture at that moment (the thing is inside, with a margin)."},
+                    _image(zoom)]
+    content.append({"type": "text", "text": "What happened in this event, and how much does it matter?"})
+    return content
+
+
+def judge(client: anthropic.Anthropic, model: str, effort: str, content: list) -> tuple[Verdict, object, int]:
+    t = time.monotonic()
+    resp = client.messages.parse(
+        model=model,
+        max_tokens=4096,
+        system=[{"type": "text", "text": SYSTEM + "\n" + SITE_ORDERS}],
+        messages=[{"role": "user", "content": content}],
+        output_config={"effort": effort},
+        output_format=Verdict,
+    )
+    ms = int((time.monotonic() - t) * 1000)
+    if resp.stop_reason == "refusal" or resp.parsed_output is None:
+        raise RuntimeError(f"no verdict (stop_reason {resp.stop_reason})")
+    v = resp.parsed_output
+    v.severity = max(0, min(3, int(v.severity)))
+    v.confidence = max(0.0, min(1.0, float(v.confidence)))
+    if not v.real:
+        v.severity = 0
+    return v, resp.usage, ms
+
+
+def merge(camera: str, rows: list[dict]) -> dict:
+    """Events of one camera close together, looked at as one: their stretch, the smallest region of the last
+    event that had one (where the thing was last seen whole)."""
+    g = {"camera": camera, "events": len(rows), "ids": [r["id"] for r in rows],
+         "t_from": min(r["t_from"] for r in rows), "t_to": max(r["t_to"] for r in rows),
+         "found_by": {r["found_by"] for r in rows if r.get("found_by")},
+         "peak_ratio": max((r["peak_ratio"] for r in rows if r.get("peak_ratio")), default=None),
+         "key_pictures": sum(r.get("key_pictures") or 0 for r in rows), "region": None, "region_at": None}
+    with_region = [r for r in rows if r.get("region") and r.get("region_at")]
+    if with_region:
+        last = max(with_region, key=lambda r: r["region_at"])
+        g["region"] = region_text(parse_region(last["region"]))
+        g["region_at"] = last["region_at"]
+    return g

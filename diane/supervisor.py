@@ -1,0 +1,214 @@
+"""The bigger model: verifies what the first look raised, and from time to time reviews each camera, rewriting
+its policy (and, where the owner allows, Sara's own motion regions)."""
+from __future__ import annotations
+
+import json
+import time
+from collections import Counter
+from pathlib import Path
+from typing import Literal
+
+import anthropic
+from pydantic import BaseModel
+
+from . import config, sara
+from .policy import DEFAULT_SEVERITY, SITE_ORDERS
+from .triage import _image, pictures_dir
+
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
+
+
+class Region(BaseModel):
+    x: float
+    y: float
+    w: float
+    h: float
+
+    def text(self) -> str:
+        return f"{self.x:.4g},{self.y:.4g},{self.w:.4g},{self.h:.4g}"
+
+
+class Verification(BaseModel):
+    confirmed: bool       # the first look was right that something real and of this weight happened
+    severity: int         # 0 to 3, final
+    label: str            # Korean, short
+    ongoing: bool         # still going on in the newest picture
+    notify_now: bool      # tell the owner at once (only for what cannot wait for the morning report)
+    report: str           # Korean, two or three sentences for the owner: what, when, where, how many, what next
+    best_picture: Literal["sheet", "zoom", "now"]
+
+
+class CameraReview(BaseModel):
+    summary: str                          # Korean, for the morning report: what the camera saw, what was false
+    ignore: list[Region]                  # Diane's free filter: the full new list
+    watch: list[Region]                   # empty: everywhere
+    min_seconds: float
+    sizes_only: Literal["look", "drop"]
+    sound: Literal["look", "drop"]
+    max_per_10min: int
+    detector_gate: Literal["on", "off"]   # leave out motion where the detector finds nothing in the region
+    detector_min_conf: float
+    instructions: str                     # for the small model about this camera (English or Korean, short)
+    severity: str                         # this camera's severity guide; empty keeps the default
+    change_sara: bool                     # change Sara's own motion regions for this camera
+    sara_motion_ignore: list[Region]      # when change_sara: the full new list
+    sara_motion_area: list[Region]        # when change_sara: the full new list (empty: the whole picture)
+    reason: str                           # why these changes (English or Korean, short)
+
+
+VERIFY_SYSTEM = """\
+You are Diane's second look. A fast small model looked at one motion event from a security camera of this site and
+raised it. You get its verdict, its pictures and a longer look around the event (a sheet from before the event to
+now, and a still of now). Decide whether it was right, how much it matters (severity 0-3, the guide below), whether
+it is still going on, and whether the owner must be told at once (notify_now) or it waits for the morning report.
+Be literal: only what the pictures show. Write label and report in Korean.
+"""
+
+REVIEW_SYSTEM = """\
+You are Diane's supervisor for one camera of this site. Every few hours you look at what Sara's motion rule raised
+there and what the fast small model made of it, and you set that camera's policy so that real events reach the
+small model and false ones do not, and so that the small model weighs them right.
+
+What you can set:
+1. Diane's free filter (no restart, applies at once): `ignore` regions (motion lying at least 80 % inside one is
+   left out), `watch` regions (when set, only motion touching one is looked at), `min_seconds`, `sizes_only`
+   (motion found by the pictures' sizes alone has no region: look or drop), `sound` (look or drop; the small model
+   cannot hear, it judges a still), `max_per_10min`, and `detector_gate` with `detector_min_conf`: when on,
+   motion where the local detector (YOLOv9c: COCO classes plus tractor, fox, badger, roe deer, wild boar, donkey,
+   rabbit, raccoon, animal) finds nothing in the event's region at that confidence is left out without the small
+   model. Turn it on only where the verdicts show the detector finds the real things here (it is weak on small
+   animals in night pictures).
+2. The small model's instructions for this camera (what is normal here, known false sources, what to watch for) and
+   its severity guide.
+3. Sara's own motion regions (`--motion-ignore`, `--motion-area`), only when the owner allows it and only when the
+   cause is steady (a string of lights, a screen, a tree that always moves): Sara then never raises motion there.
+   This restarts the camera (it loses its last minutes of memory and relearns its cells for 30 minutes): do it
+   rarely, and prefer Diane's own filter while you are unsure.
+
+Regions are fractions of the picture: x, y (left and top edge), w, h. Sara's motion region of an event is the box
+around the changed cells (a cell is 1/16 of the width and 1/9 of the height) widened by one cell. Never ignore a
+place where the things this site wants watched appear (a road or path people and animals take, the duck fence, a
+door). An ignore list that would hide real events is worse than false ones. When the numbers are too few to judge,
+change nothing (give the current values back) and say so in reason.
+Write summary in Korean.
+"""
+
+
+class Supervisor:
+    def __init__(self, client: anthropic.Anthropic, settings, ledger, policy):
+        self.client = client
+        self.s = settings
+        self.ledger = ledger
+        self.policy = policy
+
+    def _ask(self, purpose: str, system: str, content: list, fmt):
+        resp = self.client.beta.messages.parse(
+            model=self.s.supervisor_model,
+            max_tokens=16000,
+            betas=[FALLBACK_BETA],
+            fallbacks="default",
+            system=[{"type": "text", "text": system + "\n" + SITE_ORDERS}],
+            messages=[{"role": "user", "content": content}],
+            output_config={"effort": self.s.supervisor_effort},
+            output_format=fmt,
+        )
+        cost = config.cost_usd(self.s.supervisor_model, resp.usage)
+        self.ledger.add_spend(self.s.supervisor_model, purpose, resp.usage, cost)
+        if resp.stop_reason == "refusal" or resp.parsed_output is None:
+            raise RuntimeError(f"no answer (stop_reason {resp.stop_reason})")
+        return resp.parsed_output, cost
+
+    # -- second look at one raised event
+    def verify(self, verdict_row, cam_info: dict) -> int:
+        v = verdict_row
+        cam = v["camera"]
+        d = pictures_dir(cam, v["t_from"])
+        stem = f"v{v['id']}"
+        now = time.time()
+        content: list = []
+        pc = self.policy.camera(cam)
+        content.append({"type": "text", "text": "\n".join([
+            f"Camera: {cam} ({cam_info.get('name') or ''}); shows: {cam_info.get('description') or 'not given'}",
+            f"Event: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(v['t_from']))} to "
+            f"{time.strftime('%H:%M:%S', time.localtime(v['t_to']))}; now {time.strftime('%H:%M:%S', time.localtime(now))}",
+            f"First look: real={bool(v['real'])}, what={v['what']}, label={v['label']}, count={v['count']}, "
+            f"severity={v['severity']}, confidence={v['confidence']}, reason={v['reason']}",
+            "", "Severity guide:", pc.get("severity") or DEFAULT_SEVERITY,
+            *(["What to know about this camera:", pc["instructions"]] if pc.get("instructions") else []),
+        ])})
+        for label, p in (("The first look's sheet across the event", v["sheet"]),
+                         ("The first look's still of the changed region", v["zoom"])):
+            if p and Path(p).exists():
+                content += [{"type": "text", "text": label + ":"}, _image(Path(p))]
+        longer = d / f"{stem}-around.jpg"
+        stillnow = d / f"{stem}-now.jpg"
+        try:
+            sara.look_sheet(cam, v["t_from"] - 20, now, longer, tiles=9)
+            content += [{"type": "text", "text": "A sheet from 20 s before the event to now:"}, _image(longer)]
+        except sara.SaraError:
+            longer = None
+        try:
+            sara.look_still(cam, "now", stillnow)
+            content += [{"type": "text", "text": "A still of now:"}, _image(stillnow)]
+        except sara.SaraError:
+            stillnow = None
+        out, cost = self._ask("verify", VERIFY_SYSTEM, content, Verification)
+        out.severity = max(0, min(3, int(out.severity)))
+        pics = {"sheet": v["sheet"], "zoom": v["zoom"], "now": str(stillnow) if stillnow else None,
+                "around": str(longer) if longer else None}
+        best = pics.get(out.best_picture) or v["zoom"] or v["sheet"]
+        return self.ledger.insert(
+            "incidents", camera=cam, verdict_id=v["id"], t_from=v["t_from"], t_last=v["t_to"],
+            confirmed=int(out.confirmed), severity=out.severity, label=out.label, ongoing=int(out.ongoing),
+            notify_now=int(out.notify_now), report=out.report, pictures=json.dumps({"best": best, **pics}),
+            cost=cost, created=time.time())
+
+    # -- regular review of one camera
+    def review(self, cam: str, cam_info: dict, sara_motion: dict) -> dict:
+        since = self.ledger.last_review(cam) or (time.time() - self.s.review_every_hours * 3600)
+        evs = self.ledger.q("SELECT status, reason, found_by, region, seconds FROM events WHERE camera=? AND "
+                            "received>? AND kind='motion'", (cam, since))
+        vs = self.ledger.q("SELECT * FROM verdicts WHERE camera=? AND created>? ORDER BY created", (cam, since))
+        status = Counter(e["status"] for e in evs)
+        dropped = Counter(e["reason"] for e in evs if e["status"] == "dropped")
+        whats = Counter((bool(v["real"]), v["what"]) for v in vs)
+        sev = Counter(v["severity"] for v in vs)
+        false_regions = Counter(v["region"] for v in vs if not v["real"] and v["region"])
+        real_regions = Counter(v["region"] for v in vs if v["real"] and v["region"])
+        pc = self.policy.camera(cam)
+        text = [
+            f"Camera: {cam} ({cam_info.get('name') or ''}); shows: {cam_info.get('description') or 'not given'}",
+            f"Since {time.strftime('%Y-%m-%d %H:%M', time.localtime(since))}: {len(evs)} motion events; "
+            f"by Diane's status {dict(status)}; left out by the free filter, why: {dict(dropped.most_common(8))}",
+            f"Small model's verdicts: {len(vs)}; by (real, what): "
+            f"{ {f'{k[0]}/{k[1]}': n for k, n in whats.most_common(12)} }; by severity {dict(sev)}",
+            f"Regions of FALSE verdicts (region: count), most common: {dict(false_regions.most_common(12))}",
+            f"Regions of REAL verdicts (region: count), most common: {dict(real_regions.most_common(12))}",
+            f"Current policy: {json.dumps(pc, ensure_ascii=False)}",
+            f"Sara's motion options now: ignore {sara_motion.get('--motion-ignore')}, area {sara_motion.get('--motion-area')}",
+            f"The owner {'allows' if self.s.sara_changes == 'direct' else 'does NOT allow'} you to change Sara's regions.",
+            "", "The latest verdicts (time, real, what, label, severity, confidence, region, reason):",
+        ]
+        for v in vs[-40:]:
+            text.append(f"- {time.strftime('%H:%M:%S', time.localtime(v['t_from']))} {bool(v['real'])} {v['what']} "
+                        f"{v['label']} s{v['severity']} c{v['confidence']:.2f} {v['region']} {v['reason']}")
+        content: list = [{"type": "text", "text": "\n".join(text)}]
+        # A few pictures: the newest false ones from the commonest false regions, and the newest real ones.
+        samples = [v for v in reversed(vs) if not v["real"]][:4] + [v for v in reversed(vs) if v["real"]][:3]
+        for v in samples:
+            p = v["zoom"] or v["sheet"]
+            if p and Path(p).exists():
+                content += [{"type": "text", "text": f"{'REAL' if v['real'] else 'FALSE'} {v['label']} at "
+                                                     f"{time.strftime('%H:%M:%S', time.localtime(v['t_from']))}, region {v['region']}:"},
+                            _image(Path(p))]
+        try:
+            d = pictures_dir(cam, time.time())
+            stillnow = d / f"review-{int(time.time())}.jpg"
+            sara.look_still(cam, "now", stillnow)
+            content += [{"type": "text", "text": "The whole picture now:"}, _image(stillnow)]
+        except sara.SaraError:
+            pass
+        out, cost = self._ask("review", REVIEW_SYSTEM, content, CameraReview)
+        self.ledger.insert("reviews", camera=cam, created=time.time(), since=since, events=len(evs),
+                           summary=out.summary, output=out.model_dump_json(), cost=cost)
+        return out.model_dump()
