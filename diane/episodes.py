@@ -5,7 +5,7 @@ wind in a tree, a guest waiting at the desk). Diane keeps, for each camera, one 
 of false causes. While one is open the first look is sampled (once a minute for real things, every five minutes for
 false causes) and the events in between are only counted, unless the local models see something the episode has
 not had yet (a fox among the hens). An episode closes after some minutes of quiet (or two hours at most); a real
-one that lasted is then told in one line by the big model, from a sheet across the whole of it, and that line is
+one that lasted is then told in one line by the operator, from a sheet across the whole of it, and that line is
 what Sara's notes and the morning report carry.
 """
 from __future__ import annotations
@@ -117,7 +117,7 @@ class Episodes:
         return ep, new
 
     def second_look(self, episode_id: int) -> dict | None:
-        """The big model looked again at one of the episode's first looks: its severity now stands for that look.
+        """The operator looked again at one of the episode's first looks: its severity now stands for that look.
         Returns the episode while it is open, None when it is over (the caller mends the closed row)."""
         sev = self.ledger.episode_severity(episode_id)
         with self.lock:

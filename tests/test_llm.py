@@ -19,7 +19,7 @@ from diane import llm  # noqa: E402
 KEY = "sk-test-not-a-real-key-123456"
 
 
-# Look-alikes of Diane's schemas (triage.Verdict, supervisor.Region / CameraReview), so these tests stand alone.
+# Look-alikes of Diane's schemas (observer.Verdict, operator.Region / CameraReview), so these tests stand alone.
 class Verdict(BaseModel):
     real: bool
     what: Literal["person", "animal", "light_change", "nothing_visible", "other"]
@@ -162,8 +162,8 @@ def test_strict_schema_lookalikes():
 
 def test_strict_schema_of_diane_schemas():
     try:
-        from diane.supervisor import CameraReview, EpisodeSummary, Verification
-        from diane.triage import Verdict as RealVerdict
+        from diane.operator import CameraReview, EpisodeSummary, Verification
+        from diane.observer import Verdict as RealVerdict
     except Exception as e:      # the other modules may be mid-change
         pytest.skip(f"diane's schemas do not import now: {e}")
     for schema in (RealVerdict, Verification, EpisodeSummary, CameraReview):

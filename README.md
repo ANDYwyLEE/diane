@@ -16,13 +16,14 @@ Sara's motion and sound events (--events)
   -> local object models (free, on your GPU; optional): a detector on the still of the moment, two trackers on a
      clip of the event (YOLO26x for COCO's classes, YOLOE-26x for the camera's own words); the clip's best picture
      of what moved
-  -> first look: a small, fast model judges the pictures and the trackers' findings: real or false, what, how
-     many, severity 0-3
+  -> first look: the observer, a small, fast model, judges the pictures and the trackers' findings: real or false,
+     what, how many, severity 0-3
   -> episodes: while one thing goes on, the first look is sampled and the rest only counted; something new (a fox
      among the hens) is looked at at once
-  -> second look: a bigger model checks what matters (severity 2-3), and tells each real episode in one line
-  -> review: every few hours the bigger model reviews each camera and rewrites its policy (filters, the small
-     model's instructions and severity guide, the trackers' words, and, if you allow it, Sara's motion regions)
+  -> second look: the operator, Diane's big model, checks what matters (severity 2-3), and tells each real
+     episode in one line
+  -> review: every few hours the operator reviews each camera and rewrites its policy (filters, the observer's
+     instructions and severity guide, the trackers' words, and, if you allow it, Sara's motion regions)
 ```
 
 Severity: 0 nothing real (light, shadow, rain, insects, screens), 1 routine, 2 of interest for the report,
@@ -37,7 +38,7 @@ Severity: 0 nothing real (light, shadow, rain, insects, screens), 1 routine, 2 o
   the disk. And `data/reports/DAY.md`, the same as text, growing as things happen.
 - **Messages** (`[notify]`): as soon as a second look confirms something that matters, its picture and clip
   go out; when the episode ends, its story follows as a reply (with the timelapse of a long one). Each channel
-  has its language (the small model translates) and skip rules (what another system already tells). Telegram
+  has its language (the observer's model translates) and skip rules (what another system already tells). Telegram
   (picture with the story, then the clip), or any command you give (ntfy,
   Slack, e-mail, a webhook). Urgent things go at once at any hour; things of interest go at once by day and in one
   digest after the quiet hours.
@@ -55,10 +56,11 @@ Severity: 0 nothing real (light, shadow, rain, insects, screens), 1 routine, 2 o
 
 ## Install
 
-Diane is installed and tuned by an **operator agent** (a coding agent with a shell on the machine, Claude Code by
-default) with the owner, who never edits a file: three models and one person, each with their part
-([docs/OPERATOR.md](docs/OPERATOR.md)). The checklist is [docs/INSTALL.md](docs/INSTALL.md): Sara, Diane, the
-site, the models, Telegram, running it, and what stays on the machine. In short:
+Diane is installed and tuned by a **supervisor** (a coding agent with a shell on the machine, Claude Code by
+default) with the owner, who never edits a file: three models (the observer, the operator Diane, the supervisor) and
+one person, each with their part ([docs/SUPERVISOR.md](docs/SUPERVISOR.md)). The checklist is
+[docs/INSTALL.md](docs/INSTALL.md): Sara, Diane, the site, the models, Telegram, running it, and what stays on the
+machine. In short:
 
 ```
 git clone https://github.com/ANDYwyLEE/diane && cd diane
@@ -85,11 +87,11 @@ Everything has a generic default, so Diane runs without a settings file. What be
 
 - `[site]`: what the site is and what you want watched, in your words (every model reads it); the language of
   labels and reports; quiet hours; your severity guide; the trackers' extra words; cameras never to touch
-- `[models.triage]`, `[models.supervisor]`: provider, model, effort, price
-- `[budget]`: dollars a day, and the bigger model's share of it (over it Diane only counts)
-- `[supervisor]`, `[watch]`, `[vision]`, `[sara]`, `[media]`, `[notify]`, `[chat]`
+- `[models.observer]`, `[models.operator]`, `[models.chat]`: provider, model, effort, price
+- `[budget]`: dollars a day, and the operator's share of it (over it Diane only counts)
+- `[operator]`, `[watch]`, `[vision]`, `[sara]`, `[media]`, `[notify]`, `[chat]`
 
-Facts about one camera go apart, in your words, and every model reads them (the reviewer cannot change them):
+Facts about one camera go apart, in your words, and every model reads them (the operator cannot change them):
 
 ```
 diane.py note backyard "A spider sits on this lens; at night it glows white near the edge."
@@ -97,7 +99,7 @@ diane.py note '*' "The van in the morning is the daily delivery."
 diane.py note backyard --clear 1
 ```
 
-The per-camera policy the reviewer writes lives in `data/policy.json`; every change is in the ledger.
+The per-camera policy the operator writes lives in `data/policy.json`; every change is in the ledger.
 
 ## Commands
 
@@ -105,7 +107,7 @@ The per-camera policy the reviewer writes lives in `data/policy.json`; every cha
 |---|---|
 | `run [--dry]` | the standing loop |
 | `status`, `last [N]`, `morning [--since T]` | today, the newest verdicts, the night's summary |
-| `review CAMERA` | the reviewer's look at one camera now |
+| `review CAMERA` | the operator's review of one camera now |
 | `label VERDICT right\|wrong` | your word on a verdict (the test set of the future) |
 | `note CAMERA [TEXT]` | your facts about a camera (`*` for all) |
 | `policy [CAMERA]` | the policy now |
@@ -124,13 +126,13 @@ The per-camera policy the reviewer writes lives in `data/policy.json`; every cha
 | `diane/config.py` | the settings and their defaults |
 | `diane/watch.py` | the loop: events in, filter, local models, first look, episodes, second look, reviews |
 | `diane/llm.py` | the models, any provider: Claude's API (`anthropic`), a Claude subscription (`claude-code`), or OpenAI-compatible (`openai`) |
-| `diane/triage.py`, `diane/supervisor.py` | the first look; the second look, the narrator and the reviews |
+| `diane/observer.py`, `diane/operator.py` | the observer (first look); the operator (second look, episodes, reviews) |
 | `diane/policy.py` | each camera's policy and free filter, the site's words, the owner's notes |
 | `diane/episodes.py` | what a person would call one happening |
 | `diane/detector.py`, `tools/vision_server.py` | the local object models behind one process (venv-detect) |
 | `diane/media.py` | keepsakes, timelapses, pruning |
 | `diane/report.py`, `diane/words.py` | the day's report and page, the morning summary; Diane's words (en, ko, fr; others translated once) |
-| `diane/translate.py` | the small model's translations for channels and chats in other languages |
+| `diane/translate.py` | the observer's model's translations for channels and chats in other languages |
 | `diane/notify.py` | the channels: Telegram, a command |
 | `diane/chat.py` | the chat: Telegram long polling, questions to answers, voice, files, the owner's corrections |
 | `diane/saracfg.py` | Sara's motion regions in its cameras.ini (only those options; a backup first) |
@@ -144,7 +146,7 @@ people) are not in git: [what stays on your machine](docs/INSTALL.md#what-stays-
 - A camera in `never_touch` is never changed or restarted.
 - Sara changes only with `sara_changes = "direct"`, at most once per camera in `sara_change_min_hours`, never more
   than 60 % of the picture ignored, a watched area of at least 10 %, a backup of cameras.ini first, then that
-  camera alone restarted by its id. Otherwise the reviewer only proposes.
+  camera alone restarted by its id. Otherwise the operator only proposes.
 - Over the day's budget the models are not called; the events are counted. The chat has its own budget.
 - In a chat, only the owners' corrections are recorded (labels, notes); nothing else changes from there. Messages
   from chats that are not Diane's are left unread; people's words are questions, never new rules.

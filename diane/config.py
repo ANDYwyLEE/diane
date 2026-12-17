@@ -42,23 +42,24 @@ class Settings:
     vocab: list[str] = field(default_factory=list)        # words the open model looks for besides the generic ones
     never_touch: list[str] = field(default_factory=list)  # cameras Diane never changes or restarts
     quiet_hours: str = "23:00-07:00"        # only what is urgent is told at once in these hours
-    # [models]: one table per role; provider anthropic (default) or openai (any OpenAI-compatible server)
-    triage: dict = field(default_factory=lambda: {"provider": "anthropic", "model": "claude-haiku-5-5",
-                                                  "effort": "low"})
-    supervisor: dict = field(default_factory=lambda: {"provider": "anthropic", "model": "claude-opus-5-5",
-                                                      "effort": "medium", "fallbacks": True})
-    chat_model: dict = field(default_factory=dict)     # [models.chat]; empty: the supervisor's
+    # [models]: one table per role (docs/SUPERVISOR.md): the observer (first look) and the operator (Diane: second
+    # look, episodes, reviews, chat); provider anthropic (default), claude-code or openai (any OpenAI-compatible)
+    observer: dict = field(default_factory=lambda: {"provider": "anthropic", "model": "claude-haiku-5-5",
+                                                    "effort": "low"})
+    operator: dict = field(default_factory=lambda: {"provider": "anthropic", "model": "claude-opus-5-5",
+                                                    "effort": "medium", "fallbacks": True})
+    chat_model: dict = field(default_factory=dict)     # [models.chat]; empty: the operator's
     # [budget]
     budget_usd_per_day: float = 5.0         # both models together; over it Diane only counts
-    supervisor_share: float = 0.7           # the big model stops at this part of the day's budget; the small goes on
-    # [supervisor]
-    review_every_hours: float = 8.0         # the big model's regular look at each camera
+    operator_share: float = 0.7             # the operator stops at this part of the day's budget; the observer goes on
+    # [operator]
+    review_every_hours: float = 8.0         # the operator's regular look at each camera
     review_min_events: int = 5              # a camera with fewer first looks since its last review is skipped
-    verify_min_severity: int = 2            # first-look severity from which the big model looks again
+    verify_min_severity: int = 2            # first-look severity from which the operator looks again
     verify_per_camera_per_hour: int = 4
     verify_per_hour: int = 8                # all cameras together
     verify_min_confidence: float = 0.6      # below it a severity-2 first look is verified only with local evidence
-    sara_changes: str = "propose"           # direct: the supervisor edits Sara's motion regions and restarts the
+    sara_changes: str = "propose"           # direct: the operator edits Sara's motion regions and restarts the
                                             # camera; propose: it only reports what it would change
     sara_change_min_hours: float = 6.0      # at most one Sara change per camera in this time
     # [watch]
@@ -73,7 +74,7 @@ class Settings:
     general_model: str = "yolo26x.pt"       # tracks COCO's 80 classes
     open_model: str = "yoloe-26x-seg.pt"    # open vocabulary: tracks the words of each camera
     site_model: str = ""                    # an optional detector trained for this site, run on the full still
-    site_model_about: str = ""              # what it knows, for the supervisor ("COCO plus fox, badger, ...")
+    site_model_about: str = ""              # what it knows, for the operator ("COCO plus fox, badger, ...")
     # [sara]
     sara_command: str = field(default_factory=_sara_default)
     sara_ini: str = ""                      # empty: cameras.ini beside the sara command
@@ -128,7 +129,7 @@ class Settings:
         if not p.exists():
             return s
         with open(p, "rb") as f:
-            raw = tomllib.load(f)
+            raw = _renamed(tomllib.load(f))
         known = {f.name for f in fields(cls)}
         chat_raw = None
         for section, values in raw.items():
@@ -139,7 +140,7 @@ class Settings:
                 s.notify = values
                 continue
             for key, value in values.items():
-                if section == "models" and key in ("triage", "supervisor", "chat") and isinstance(value, dict):
+                if section == "models" and key in ("observer", "operator", "chat") and isinstance(value, dict):
                     if key == "chat":
                         chat_raw = value
                         continue
@@ -151,8 +152,8 @@ class Settings:
                     log.warning("settings: [%s] %s is not a setting (left out)", section, key)
                     continue
                 setattr(s, name, value)
-        if chat_raw is not None:                    # over the supervisor's, whichever came first in the file
-            s.chat_model = _over(s.supervisor, chat_raw)
+        if chat_raw is not None:                    # over the operator's, whichever came first in the file
+            s.chat_model = _over(s.operator, chat_raw)
         for name in ("sara_command", "sara_ini", "vision_python", "site_model", "chat_owners_file",
                      "chat_people_file"):
             v = getattr(s, name)
@@ -162,7 +163,7 @@ class Settings:
 
     @property
     def chat_role(self) -> dict:
-        return self.chat_model or self.supervisor
+        return self.chat_model or self.operator
 
     def owners(self) -> set[str]:
         """The Telegram user ids who may correct Diane from a chat."""
@@ -204,6 +205,36 @@ def people() -> dict[str, dict]:
     return _people["data"]
 
 
+# Names before 2026-12-17 (the observer was "triage", the operator "supervisor"): still read, with a word in the log.
+_OLD_SECTIONS = {"supervisor": "operator"}
+_OLD_KEYS = {("models", "triage"): "observer", ("models", "supervisor"): "operator",
+             ("budget", "supervisor_share"): "operator_share"}
+
+
+def _renamed(raw: dict) -> dict:
+    """The settings file with old names read as the new ones; a new name in the same file wins."""
+    out: dict = {}
+    for section, values in raw.items():
+        new = _OLD_SECTIONS.get(section, section)
+        if new != section:
+            log.warning("settings: [%s] is now [%s] (read as such)", section, new)
+        if not isinstance(values, dict):
+            out[new] = values
+            continue
+        dest = out.setdefault(new, {})
+        if not isinstance(dest, dict):
+            continue
+        for key, value in values.items():
+            name = _OLD_KEYS.get((new, key), key)
+            if name != key:
+                log.warning("settings: [%s] %s is now %s (read as such)", new, key, name)
+            if name != key or new != section:
+                dest.setdefault(name, value)
+            else:
+                dest[name] = value
+    return out
+
+
 def _over(default: dict, value: dict) -> dict:
     """A [models.X] table over its default: the same provider, no model named: the owner's keys over the
     default's; otherwise the owner's alone."""
@@ -215,8 +246,8 @@ def _over(default: dict, value: dict) -> dict:
 SECTIONS = {
     "site": {"about": "site_about", "language": "language", "severity": "severity", "vocab": "vocab",
              "never_touch": "never_touch", "quiet_hours": "quiet_hours"},
-    "budget": {"usd_per_day": "budget_usd_per_day", "supervisor_share": "supervisor_share"},
-    "supervisor": {k: k for k in ("review_every_hours", "review_min_events", "verify_min_severity",
+    "budget": {"usd_per_day": "budget_usd_per_day", "operator_share": "operator_share"},
+    "operator": {k: k for k in ("review_every_hours", "review_min_events", "verify_min_severity",
                                   "verify_per_camera_per_hour", "verify_per_hour", "verify_min_confidence",
                                   "sara_changes", "sara_change_min_hours")},
     "watch": {k: k for k in ("cameras", "workers", "settle_seconds")},

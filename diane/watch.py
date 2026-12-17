@@ -1,5 +1,5 @@
 """The standing loop: Sara's events in, the free filter, the detector, the first look, the second look for what
-matters, the supervisor's regular review, and the report. One process (systemd user unit diane.service)."""
+matters, the operator's regular review, and the report. One process (systemd user unit diane.service)."""
 from __future__ import annotations
 
 import json
@@ -16,8 +16,8 @@ from .episodes import Episodes, plain_label
 from .detector import Vision, anything_found, default_vocab, split_by_region, summary, track_summary, track_zoom
 from .ledger import Ledger
 from .policy import Policy, parse_region
-from .supervisor import Supervisor
-from .triage import describe, judge, merge, pictures_dir
+from .operator import Operator
+from .observer import describe, judge, merge, pictures_dir
 
 log = logging.getLogger("diane")
 
@@ -28,11 +28,11 @@ class Diane:
         self.ledger = Ledger()
         self.policy = Policy.load()
         self.dry = dry                     # dry: no model calls (pictures, detector and ledger only)
-        self.triage = None if dry else llm.Model(self.s.triage)          # any provider: diane/llm.py
+        self.observer = None if dry else llm.Model(self.s.observer)          # any provider: diane/llm.py
         self.vision = Vision()
         self.episodes = Episodes(self.ledger)
         self.storm_reviewed: set[int] = set()
-        self.sup = None if dry else Supervisor(llm.Model(self.s.supervisor), self.s, self.ledger, self.policy)
+        self.operator = None if dry else Operator(llm.Model(self.s.operator), self.s, self.ledger, self.policy)
         self.notifier = notify.Notifier({"quiet_hours": self.s.quiet_hours, **self.s.notify}, config.DATA,
                                         self.s.language)
         self.pruned_day = ""
@@ -64,14 +64,14 @@ class Diane:
     def over_budget(self) -> bool:
         return self.ledger.spent_today() >= self.s.budget_usd_per_day
 
-    def opus_over_budget(self) -> bool:
-        """The big model stops at its share of the day's budget, so the first look goes on all day."""
+    def operator_over_budget(self) -> bool:
+        """The operator stops at its share of the day's budget, so the observer goes on all day."""
         return self.over_budget() or self.ledger.spent_today_for(("verify", "episode", "review")) >= \
-            self.s.budget_usd_per_day * self.s.supervisor_share
+            self.s.budget_usd_per_day * self.s.operator_share
 
     def wants_verify(self, v, vis: dict, region: str | None) -> str | None:
-        """Why the big model should look again, or None. Severity 3 always; severity 2 (or a raised hand) when the
-        small model is fairly sure, or when the local models saw a thing in the region (a site detection or a track
+        """Why the operator should look again, or None. Severity 3 always; severity 2 (or a raised hand) when the
+        observer is fairly sure, or when the local models saw a thing in the region (a site detection or a track
         that moves). Unsure verdicts without any such evidence were false in the first trials: they stay in the
         morning report as unverified, for free."""
         if v.severity >= 3:
@@ -169,9 +169,9 @@ class Diane:
         content = describe(cam, self.info(cam), g, pc, sheet, zoom)
         content.insert(1, {"type": "text", "text": vis["text"]})
         try:
-            v, r = judge(self.triage, content)
+            v, r = judge(self.observer, content)
         except llm.AskError as e:
-            self.ledger.add_spend(e.model or self.triage.name, "triage", e.usage, e.cost)
+            self.ledger.add_spend(e.model or self.observer.name, "triage", e.usage, e.cost)
             raise
         usage, ms, cost = r.usage, r.ms, r.cost
         self.ledger.add_spend(r.model, "triage", usage, cost)
@@ -194,7 +194,7 @@ class Diane:
                            "verdict": vid}, region=g["region"])
             except sara.SaraError as e:
                 log.warning("note %s: %s", cam, e)
-        why = self.wants_verify(v, vis, g["region"]) if self.sup and (rose or not ep["verified"]) else None
+        why = self.wants_verify(v, vis, g["region"]) if self.operator and (rose or not ep["verified"]) else None
         if why and (v.severity >= 3 or (self.ledger.verifies_last_hour(cam) < self.s.verify_per_camera_per_hour
                                         and self.ledger.verifies_last_hour() < self.s.verify_per_hour)):
             self.verify_q.put(vid)
@@ -206,7 +206,7 @@ class Diane:
     def see(self, cam: str, g: dict, pc: dict, d: Path, stem: str) -> dict:
         """The middle tier: the site model (or the general one) on the full picture of the moment, both trackers on
         a clip of the event, and the clip's best picture of its main thing. Free (a local GPU); what it found goes
-        to the small model as evidence and to the vision gate; the clip and the best picture are kept to show."""
+        to the observer as evidence and to the vision gate; the clip and the best picture are kept to show."""
         vis = {"full": None, "site_in": [], "site_out": [], "general": None, "open": None, "tracks_all": [],
                "notes": [], "text": "", "clip": None, "best": None}
         at = g["region_at"] or (g["t_from"] + g["t_to"]) / 2
@@ -310,12 +310,12 @@ class Diane:
                 vid = self.verify_q.get(timeout=1)
             except queue.Empty:
                 continue
-            if self.opus_over_budget():
-                self.ledger.update("verdicts", vid, unverified="over the big model's budget")
+            if self.operator_over_budget():
+                self.ledger.update("verdicts", vid, unverified="over the operator's budget")
                 continue
             try:
                 row = self.ledger.q("SELECT * FROM verdicts WHERE id=?", (vid,))[0]
-                iid = self.sup.verify(row, self.info(row["camera"]))
+                iid = self.operator.verify(row, self.info(row["camera"]))
                 inc = self.ledger.q("SELECT * FROM incidents WHERE id=?", (iid,))[0]
                 log.info("verified %s: %s s%d confirmed=%s notify=%s", row["camera"], inc["label"], inc["severity"],
                          bool(inc["confirmed"]), bool(inc["notify_now"]))
@@ -338,7 +338,7 @@ class Diane:
             return item
         texts = {}
         for lang in sorted(langs):
-            t = translate.translate(self.triage, [item.title, item.text or ""], lang, self.ledger)
+            t = translate.translate(self.observer, [item.title, item.text or ""], lang, self.ledger)
             if t:
                 texts[lang] = {"title": t[0], "text": t[1]}
         return notify.replace(item, texts=texts or None)
@@ -390,10 +390,10 @@ class Diane:
         self.ledger.update("episodes", eid, **values)
         log.info("episode %s mended after its second look: s%s", eid, sev)
 
-    # -- the supervisor's regular review
-    def reviewer(self) -> None:
+    # -- the operator's regular review
+    def reviews(self) -> None:
         while not self.stop.wait(60):
-            if not self.sup or self.opus_over_budget():
+            if not self.operator or self.operator_over_budget():
                 continue
             for cam in self.review_due():
                 try:
@@ -417,7 +417,7 @@ class Diane:
             motion = saracfg.read_motion(cam)
         except Exception:
             motion = {"--motion-ignore": [], "--motion-area": []}
-        out = self.sup.review(cam, self.info(cam), motion)
+        out = self.operator.review(cam, self.info(cam), motion)
         new = {k: out[k] for k in ("min_seconds", "sizes_only", "sound", "max_per_10min", "instructions", "severity")}
         new["ignore"] = [f"{r['x']:.4g},{r['y']:.4g},{r['w']:.4g},{r['h']:.4g}" for r in out["ignore"]]
         new["watch"] = [f"{r['x']:.4g},{r['y']:.4g},{r['w']:.4g},{r['h']:.4g}" for r in out["watch"]]
@@ -432,7 +432,7 @@ class Diane:
             before, after = self.policy.set_camera(cam, new)
             self.policy.save()
         if before != after:
-            self.ledger.insert("changes", camera=cam, created=time.time(), what="policy", by="supervisor",
+            self.ledger.insert("changes", camera=cam, created=time.time(), what="policy", by="operator",
                                before=json.dumps(before, ensure_ascii=False), after=json.dumps(after, ensure_ascii=False),
                                reason=out["reason"], applied=1)
         if out["change_sara"]:
@@ -465,7 +465,7 @@ class Diane:
                     applied = 1
                 except Exception as e:
                     error = str(e)[:300]
-        self.ledger.insert("changes", camera=cam, created=time.time(), what="sara", by="supervisor", before=before,
+        self.ledger.insert("changes", camera=cam, created=time.time(), what="sara", by="operator", before=before,
                            after=after, reason=out["reason"], applied=applied, error=error)
         log.info("sara change %s: %s %s", cam, "applied" if applied else "not applied", error or after)
 
@@ -503,9 +503,9 @@ class Diane:
         label, rep, sev, urgent, sheet, cost, by, hint = (plain_label(ep), "", ep["severity"] if sev is None else sev,
                                                           False, None, 0.0, "plain", None)
         lasted = ep["t_last"] - ep["t_start"]
-        if ep["family"] == "real" and (ep["looks"] >= 2 or lasted >= 60) and self.sup and not self.opus_over_budget():
-            out, cost, sheet = self.sup.tell(ep, self.info(cam))
-            label, rep, sev, urgent, by = out.label, out.report, out.severity, out.notify_now, self.sup.model.name
+        if ep["family"] == "real" and (ep["looks"] >= 2 or lasted >= 60) and self.operator and not self.operator_over_budget():
+            out, cost, sheet = self.operator.tell(ep, self.info(cam))
+            label, rep, sev, urgent, by = out.label, out.report, out.severity, out.notify_now, self.operator.model.name
             hint = out.best_look or None
         elif ep["family"] == "real":
             v = self.ledger.q("SELECT label, reason FROM verdicts WHERE id=?", (ep["first_verdict"],))
@@ -553,9 +553,9 @@ class Diane:
             log.info("episode %s sent: %s", ep["id"], out)
 
     def storms(self) -> None:
-        """A camera that keeps raising false motion (wind, rain, a light) gets the supervisor's look now, not at its
+        """A camera that keeps raising false motion (wind, rain, a light) gets the operator's look now, not at its
         next regular review: once per such episode, and not within an hour of its last review."""
-        if not self.sup or self.opus_over_budget():
+        if not self.operator or self.operator_over_budget():
             return
         for (cam, fam), ep in list(self.episodes.open.items()):
             if fam != "false" or ep["events"] < 30 or ep["id"] in self.storm_reviewed:
@@ -578,18 +578,18 @@ class Diane:
     def run(self) -> None:
         signal.signal(signal.SIGTERM, lambda *_: self.stop.set())
         try:
-            words.ensure(self.languages(), None if self.dry else self.triage, self.ledger)
+            words.ensure(self.languages(), None if self.dry else self.observer, self.ledger)
         except Exception as e:
             log.warning("words: %s", e)
         threads = [threading.Thread(target=self.follow, name="follow", daemon=True)]
         threads += [threading.Thread(target=self.worker, name=f"look{i}", daemon=True) for i in range(self.s.workers)]
         threads += [threading.Thread(target=self.verifier, name="verify", daemon=True),
-                    threading.Thread(target=self.reviewer, name="review", daemon=True),
+                    threading.Thread(target=self.reviews, name="review", daemon=True),
                     threading.Thread(target=self.closer, name="episodes", daemon=True)]
         if self.s.chat:
             try:
                 model = None if self.dry else llm.Model(self.s.chat_role)
-                asker = chat.Asker(self.ledger, model, self.vision, translator=None if self.dry else self.triage)
+                asker = chat.Asker(self.ledger, model, self.vision, translator=None if self.dry else self.observer)
                 listener = chat.Listener(self.notifier, asker, self.vision, self.stop)
                 threads.append(threading.Thread(target=listener.run, name="chat", daemon=True))
             except RuntimeError as e:
@@ -598,7 +598,7 @@ class Diane:
             t.start()
         log.info("Diane runs: %s, budget $%.2f a day, spent today $%.4f; vision %s; channels %s",
                  "dry (no models)" if self.dry else
-                 f"{self.triage.provider}:{self.triage.name} + {self.sup.model.provider}:{self.sup.model.name}",
+                 f"{self.observer.provider}:{self.observer.name} + {self.operator.model.provider}:{self.operator.model.name}",
                  self.s.budget_usd_per_day, self.ledger.spent_today(), "on" if self.vision.enabled else "off",
                  [c.name for c in self.notifier.channels] or "none (data/alerts.jsonl only)")
         try:

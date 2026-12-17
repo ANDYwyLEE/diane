@@ -1,5 +1,5 @@
-"""Each camera's policy: what Diane looks at, what it leaves out for free, and what it tells the small model.
-The supervisor rewrites it; every change is in the ledger. Kept in data/policy.json (not in git: it changes)."""
+"""Each camera's policy: what Diane looks at, what it leaves out for free, and what it tells the observer.
+The operator rewrites it; every change is in the ledger. Kept in data/policy.json (not in git: it changes)."""
 from __future__ import annotations
 
 import copy
@@ -36,7 +36,7 @@ def site_orders() -> str:
 
 
 def severity_guide(policy_cam: dict | None = None) -> str:
-    """A camera's own guide (set by the supervisor), else the site's, else the generic one."""
+    """A camera's own guide (set by the operator), else the site's, else the generic one."""
     return (policy_cam or {}).get("severity") or config.current().severity or GENERIC_SEVERITY
 
 
@@ -93,7 +93,7 @@ CAMERA_DEFAULT = {
     "sizes_only": "look",    # motion found by the pictures' sizes alone (no region): look or drop
     "sound": "drop",         # sound events: drop (counted only) or look (a still is judged)
     "max_per_10min": 20,     # more triaged events than this in ten minutes: the rest are counted, not looked at
-    "instructions": "",      # what the small model should know about this camera (written by the supervisor)
+    "instructions": "",      # what the observer should know about this camera (written by the operator)
     "severity": "",          # this camera's own severity guide; empty: the default
     "episode_gap_s": 300,    # quiet that ends an episode (one happening: a flock feeding, rain, a guest waiting)
     "episode_sample_s": 60,  # inside a real episode, one first look this often; the events between are counted
@@ -140,7 +140,7 @@ class Policy:
         return before, after
 
     def decide(self, cam: str, ev: dict, recent_looked: int) -> Decision:
-        """Whether an event goes to the small model; free rules only."""
+        """Whether an event goes to the observer; free rules only."""
         c = self.camera(cam)
         kind = ev.get("kind")
         if kind == "sound":
@@ -165,8 +165,8 @@ class Policy:
 
 
 # -- the owner's notes: facts about a camera in the owner's words, in any language (a spider on the lens, a party
-# tonight, a delivery every morning). Kept in data/owner.json apart from the policy: the supervisor reads them and cannot change them, and
-# `diane.py note` edits them while Diane runs (read again when the file changes).
+# tonight, a delivery every morning). Kept in data/owner.json apart from the policy: the operator reads them and
+# cannot change them, and `diane.py note` edits them while Diane runs (read again when the file changes).
 _owner = {"mtime": None, "data": {}}
 
 

@@ -6,7 +6,7 @@ kind is a subclass of Channel entered in CHANNELS. Urgent things go at once, at 
 quiet hours, wait inside them and come as one digest after digest_at. What waits, and the day each channel's digest
 last went, live in the state folder, so a restart loses nothing.
 
-A channel with auto = false hears nothing by itself: only what is sent to it by name (Notifier.send_to: an operator's
+A channel with auto = false hears nothing by itself: only what is sent to it by name (Notifier.send_to: the owner's or the supervisor's
 message, a chat's answer). What a Telegram channel sent, with the item's ref, is kept in notify-sent.jsonl, so that a
 reply to an alert in the chat knows which episode it answers.
 
@@ -186,7 +186,7 @@ def head(item: Item, lang: str) -> str:
 
 def message(item: Item, lang: str) -> str:
     """The whole message: the head line, the title, the text, and the link when it is a URL."""
-    if item.kind in ("test", "message"):          # a test, or an operator's own message: its words alone
+    if item.kind in ("test", "message"):          # a test, or a message of the owner's or the supervisor's: its words alone
         lines = [item.title, item.text]
     else:
         link = item.link if item.link and re.match(r"https?://", item.link) else ""

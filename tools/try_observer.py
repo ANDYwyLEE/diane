@@ -1,7 +1,7 @@
-"""One real first look on events Diane already looked at, through Diane's own code, with the settings' small model or
+"""One real first look on events Diane already looked at, through Diane's own code, with the settings' observer model or
 another one: a way to try a new provider or a local model on the site's own events before switching.
 
-    venv/bin/python tools/try_triage.py [--data DIR] [--provider anthropic|openai|claude-code] [--model ID] [--base-url URL]
+    venv/bin/python tools/try_observer.py [--data DIR] [--provider anthropic|openai|claude-code] [--model ID] [--base-url URL]
                                         [--api-key-env NAME] [--json-mode schema|object|prompt] EVENT_ID ...
 
 e.g. a local model behind Ollama:  --provider openai --base-url http://localhost:11434/v1 --model qwen2.5vl:7b
@@ -30,10 +30,10 @@ if a.data:
 from diane import config, llm  # noqa: E402
 from diane.detector import summary, track_summary  # noqa: E402
 from diane.policy import Policy  # noqa: E402
-from diane.triage import describe, judge, merge  # noqa: E402
+from diane.observer import describe, judge, merge  # noqa: E402
 
 s = config.current()
-cfg = dict(s.triage)
+cfg = dict(s.observer)
 if a.provider or a.model:
     cfg = {"provider": a.provider or "anthropic", "model": a.model or cfg["model"]}
 for key, val in (("base_url", a.base_url), ("api_key_env", a.api_key_env), ("json_mode", a.json_mode)):

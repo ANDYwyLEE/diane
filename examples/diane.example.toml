@@ -1,7 +1,7 @@
 # Diane's settings: copy to data/diane.toml (or point DIANE_CONFIG at it) and keep what you change.
 # Everything left out takes the default shown here. Restart Diane after a change.
 # The owner's facts about single cameras ("a spider is on this lens", "a party tonight") are not kept here:
-#   diane.py note CAMERA "..."      (data/owner.json; every model reads them, the reviewer cannot change them)
+#   diane.py note CAMERA "..."      (data/owner.json; every model reads them, the operator cannot change them)
 
 [site]
 # What the site is and what you want watched, in your own words: every model reads this. Empty: a generic watch.
@@ -12,7 +12,7 @@ Delivery vans in the daytime are routine.
 """
 language = "en"                   # the site's language, a code (en, ko, fr, de, ...): what people read is written
                                   # in it. Diane's own words come in en, ko and fr; any other is translated once by
-                                  # the small model and kept in data/words/. Channels and people may have their own
+                                  # the observer's model and kept in data/words/. Channels and people may have their own
                                   # (docs/LANGUAGES.md)
 quiet_hours = "23:00-07:00"       # only what is urgent is told at once in these hours; the rest waits for the digest
 never_touch = []                  # cameras Diane never changes or restarts (e.g. one that streams live)
@@ -25,19 +25,19 @@ severity = ""
 # the API: `ant auth login`, or ANTHROPIC_API_KEY), "claude-code" (Claude through a Claude subscription), or
 # "openai": any server that speaks the OpenAI Chat Completions API with pictures (OpenAI, Google's Gemini, Ollama,
 # vLLM, llama.cpp, LM Studio). Both roles must see pictures.
-[models.triage]                   # the first look at every event that passes the free filters: fast and cheap
+[models.observer]                 # the first look at every event that passes the free filters: fast and cheap
 provider = "anthropic"
 model = "claude-haiku-5-5"
 effort = "low"
 
-[models.supervisor]               # second looks, the one-line story of an episode, the cameras' reviews
+[models.operator]                 # Diane: second looks, the one-line story of an episode, the cameras' reviews
 provider = "anthropic"
 model = "claude-opus-5-5"
 effort = "medium"
 fallbacks = true                  # a refusal is answered by another Claude model on the server's side
 
 # A local model instead (no key, no cost):
-# [models.triage]
+# [models.observer]
 # provider = "openai"
 # base_url = "http://localhost:11434/v1"      # Ollama
 # model = "qwen2.5vl:7b"
@@ -46,7 +46,7 @@ fallbacks = true                  # a refusal is answered by another Claude mode
 # api_key_env = "OPENAI_API_KEY"  #   its price and the variable holding its key
 
 # OpenAI (ChatGPT's models through the API):
-# [models.triage]
+# [models.observer]
 # provider = "openai"
 # model = "..."                   # a model that sees pictures, from OpenAI's list
 # api_key_env = "OPENAI_API_KEY"
@@ -54,7 +54,7 @@ fallbacks = true                  # a refusal is answered by another Claude mode
 # price = [0.0, 0.0]              # USD per million tokens (input, output), for the budget
 
 # Google's Gemini, through its OpenAI-compatible endpoint:
-# [models.triage]
+# [models.observer]
 # provider = "openai"
 # base_url = "https://generativelanguage.googleapis.com/v1beta/openai/"
 # model = "..."                   # a Gemini model id from Google's list
@@ -66,7 +66,7 @@ fallbacks = true                  # a refusal is answered by another Claude mode
 # `claude`; a fresh one for every question: no tools, no settings, nothing kept). It shares the subscription's
 # limits with your other Claude sessions: past quota_stop of the fullest window, in paid overage, or refused,
 # the role asks its fallback.
-# [models.triage]
+# [models.observer]
 # provider = "claude-code"
 # model = "claude-haiku-5-5"
 # effort = "low"
@@ -75,16 +75,16 @@ fallbacks = true                  # a refusal is answered by another Claude mode
 
 [budget]
 usd_per_day = 5.0                 # both models together; over it Diane only counts
-supervisor_share = 0.7            # the big model stops at this part of the day's budget; the small goes on
+operator_share = 0.7              # the operator stops at this part of the day's budget; the observer goes on
 
-[supervisor]
+[operator]
 review_every_hours = 8.0
 review_min_events = 5
 verify_min_severity = 2
 verify_per_camera_per_hour = 4
 verify_per_hour = 8
 verify_min_confidence = 0.6
-sara_changes = "propose"          # direct: the reviewer may change Sara's motion regions (and restart that camera)
+sara_changes = "propose"          # direct: the operator may change Sara's motion regions (and restart that camera)
 sara_change_min_hours = 6.0
 
 [watch]
@@ -127,9 +127,9 @@ digest_at = "07:30"               # what was held in the quiet hours goes as one
 # token_file = "~/.config/diane/telegram.token"
 # chat_id_file = "~/.config/diane/telegram.chat"
 # min_severity = 2                # sent at once by day, held for the digest in the quiet hours
-# urgent = true                   # what the big model says cannot wait goes at any hour
+# urgent = true                   # what the operator says cannot wait goes at any hour
 # video = true                    # the clip (or the timelapse of a long episode) after the picture
-# language = "fr"                 # this channel's language, when not the site's: the small model translates
+# language = "fr"                 # this channel's language, when not the site's: the observer's model translates
 # skip = [{camera = "gate", what = ["vehicle", "person"]}]   # what another system already tells: an item of that
 #                                 # camera that saw only these is not sent (urgent ones are, unless urgent = true)
 #
@@ -177,5 +177,5 @@ digest_at = "07:30"               # what was held in the quiet hours goes as one
 # voice_base_url = "https://api.openai.com/v1"
 # voice_api_key_env = "OPENAI_API_KEY"
 #
-# [models.chat]                   # the chat's model (default: the supervisor's)
+# [models.chat]                   # the chat's model (default: the operator's)
 # model = "claude-sonnet-5-5"

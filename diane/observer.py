@@ -1,4 +1,5 @@
-"""The first look: a small model judges one motion event (or a burst of them) from Sara's pictures."""
+"""The observer: Diane's first look. A small, fast model judges one motion event (or a burst of them) from Sara's
+pictures; what matters goes on to the operator (diane/operator.py)."""
 from __future__ import annotations
 
 import time
@@ -22,15 +23,15 @@ class Verdict(BaseModel):
     severity: int       # 0 to 3, by the severity guide
     confidence: float   # 0 to 1
     reason: str         # one short sentence, in the site's language: what in the pictures says so
-    escalate: bool      # true when the bigger model should look (unsure and it could matter, or severity 3)
+    escalate: bool      # true when the operator should look (unsure and it could matter, or severity 3)
 
 
 SYSTEM = """\
-You are Diane's first look: a fast filter for motion events from the security cameras of one site. The camera
-software (Sara) finds motion by a simple rule that cannot tell what moved: most of its events are false (light
-changing, infrared switching on or off, shadows, headlight glare, rain, insects or spiders near the lens, leaves,
-screens and lamps, compression noise). From the pictures you are given, say what really happened and how much it
-matters by the severity guide.
+You are the observer, Diane's first look: a fast filter for motion events from the security cameras of one site. The
+camera software (Sara) finds motion by a simple rule that cannot tell what moved: most of its events are false
+(light changing, infrared switching on or off, shadows, headlight glare, rain, insects or spiders near the lens,
+leaves, screens and lamps, compression noise). From the pictures you are given, say what really happened and how
+much it matters by the severity guide.
 
 Rules:
 - Report only what you can see. If nothing in the pictures moved or appeared, it is not real (real=false,
@@ -117,7 +118,7 @@ def describe(camera: str, cam_info: dict, group: dict, policy_cam: dict, sheet: 
 
 
 def judge(model: llm.Model, content: list) -> tuple[Verdict, llm.Reply]:
-    """The small model's verdict on one event (any provider: diane/llm.py)."""
+    """The observer's verdict on one event (any provider: diane/llm.py)."""
     reply = model.ask(SYSTEM + "\n" + site_orders(), content, Verdict)
     v = reply.parsed
     v.severity = max(0, min(3, int(v.severity)))

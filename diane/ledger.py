@@ -87,6 +87,7 @@ class Ledger:
                            ("detections", "best"), ("detections", "clip"), ("episodes", "media")):   # added later
             if col not in [r[1] for r in self.db.execute(f"PRAGMA table_info({table})")]:
                 self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} TEXT")
+        self.db.execute("UPDATE changes SET by='operator' WHERE by='supervisor'")   # the operator's old name
         self.lock = threading.Lock()
 
     def q(self, sql: str, args=()) -> list[sqlite3.Row]:
@@ -133,14 +134,14 @@ class Ledger:
         return r[0][0]
 
     def episode_severity(self, episode_id: int) -> int | None:
-        """The episode's severity with the big model's second look in place of the small model's first look it
+        """The episode's severity with the operator's second look in place of the observer's first look it
         checked (a first look it rejected counts 0)."""
         return self.q("SELECT MAX(CASE WHEN i.id IS NULL THEN v.severity WHEN i.confirmed THEN i.severity ELSE 0 END) "
                       "FROM verdicts v LEFT JOIN incidents i ON i.verdict_id = v.id WHERE v.episode_id=?",
                       (episode_id,))[0][0]
 
     def second_look(self, verdict_id: int):
-        """The big model's second look at a first look, or None."""
+        """The operator's second look at a first look, or None."""
         r = self.q("SELECT * FROM incidents WHERE verdict_id=? ORDER BY id DESC LIMIT 1", (verdict_id,))
         return r[0] if r else None
 
@@ -157,7 +158,7 @@ class Ledger:
         return self.q("SELECT COALESCE(SUM(cost), 0) FROM spend WHERE day=? AND model=?", (day_of(), model))[0][0]
 
     def spent_today_for(self, purposes: tuple[str, ...]) -> float:
-        """Today's spend on these purposes (the big model's: verify, episode, review), whichever model answered."""
+        """Today's spend on these purposes (the operator's: verify, episode, review), whichever model answered."""
         marks = ",".join("?" for _ in purposes)
         return self.q(f"SELECT COALESCE(SUM(cost), 0) FROM spend WHERE day=? AND purpose IN ({marks})",
                       (day_of(), *purposes))[0][0]

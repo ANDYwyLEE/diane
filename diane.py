@@ -3,7 +3,7 @@
 
   diane run [--dry]               the standing loop (diane.service); --dry: pictures, detector and ledger, no model
   diane status                    today: events, what was looked at, verdicts, incidents, money
-  diane review CAMERA             the supervisor's review of one camera now
+  diane review CAMERA             the operator's review of one camera now
   diane morning [--from WHEN]     the summary of the night (default: since 19:00 yesterday)
   diane last [N]                  the newest verdicts
   diane label VERDICT right|wrong [--what WHAT] [--severity N] [--text TEXT]   the owner's word on a verdict
@@ -192,7 +192,7 @@ def cmd_ask(a) -> None:
     from diane import chat, llm
     from diane.detector import Vision
     s = config.current()
-    asker = chat.Asker(Ledger(), llm.Model(s.chat_role), Vision(), translator=llm.Model(s.triage))
+    asker = chat.Asker(Ledger(), llm.Model(s.chat_role), Vision(), translator=llm.Model(s.observer))
     out = asker.answer(chat.Question(chat="cli", text=" ".join(a.text), owner=a.owner, pictures=a.picture or []))
     print(out.text)
     for path, cap, _ in out.photos + out.videos:

@@ -1,5 +1,5 @@
 """Diane's words in another language: the models write labels and reports in the site's language; a channel or a chat
-in another language gets them translated by the small model (cheap and fast), its cost kept as "translate"."""
+in another language gets them translated by the observer's model (cheap and fast), its cost kept as "translate"."""
 from __future__ import annotations
 
 import logging

@@ -111,7 +111,7 @@ def test_write_motion_refuses(tmp_path):
 
 
 def test_merge():
-    from diane.triage import merge
+    from diane.observer import merge
     rows = [{"id": 1, "t_from": 10.0, "t_to": 12.0, "found_by": "pictures", "peak_ratio": None, "key_pictures": 1,
              "region": "0.1,0.1,0.2,0.2", "region_at": 11.0},
             {"id": 2, "t_from": 13.0, "t_to": 15.5, "found_by": "both", "peak_ratio": 4.2, "key_pictures": 2,
@@ -140,8 +140,8 @@ def test_ledger_and_cost():
 
 def test_schemas_are_strict_enough():
     """Structured outputs take a JSON schema made from these models: they must build."""
-    from diane.supervisor import CameraReview, EpisodeSummary, Verification
-    from diane.triage import Verdict
+    from diane.operator import CameraReview, EpisodeSummary, Verification
+    from diane.observer import Verdict
     for m in (Verdict, Verification, CameraReview, EpisodeSummary):
         s = m.model_json_schema()
         assert s["type"] == "object" and set(s["required"]) == set(s["properties"])
@@ -266,16 +266,16 @@ def test_settings_file():
     from diane import config
     s = config.Settings.load()
     assert s.language == "en" and s.never_touch == [] and s.sara_changes == "propose"
-    assert s.triage["model"] == "claude-haiku-5-5" and s.supervisor["fallbacks"] is True
+    assert s.observer["model"] == "claude-haiku-5-5" and s.operator["fallbacks"] is True
     config.DATA.mkdir(parents=True, exist_ok=True)
     (config.DATA / "diane.toml").write_text('''
 [site]
 about = "A farm."
 language = "ko"
 never_touch = ["stream"]
-[models.triage]
+[models.observer]
 effort = "medium"
-[models.supervisor]
+[models.operator]
 provider = "openai"
 model = "qwen2.5vl:32b"
 base_url = "http://localhost:11434/v1"
@@ -294,8 +294,8 @@ x = 1
 ''')
     s = config.reload()
     assert s.site_about == "A farm." and s.language_name == "Korean" and s.lang == "ko" and config.never() == {"stream"}
-    assert s.triage == {"provider": "anthropic", "model": "claude-haiku-5-5", "effort": "medium"}
-    assert s.supervisor == {"provider": "openai", "model": "qwen2.5vl:32b", "base_url": "http://localhost:11434/v1"}
+    assert s.observer == {"provider": "anthropic", "model": "claude-haiku-5-5", "effort": "medium"}
+    assert s.operator == {"provider": "openai", "model": "qwen2.5vl:32b", "base_url": "http://localhost:11434/v1"}
     assert s.budget_usd_per_day == 2.5 and s.vision_device == "1" and not s.site_model.startswith("~")
     assert s.notify["channels"][0]["type"] == "command"
     from diane.policy import site_orders, severity_guide, GENERIC_SEVERITY
@@ -339,3 +339,30 @@ def test_media_keep_and_gallery(tmp_path, monkeypatch):
     old = config.DATA / "pictures" / "2000-01-01"
     old.mkdir(parents=True)
     assert media.prune() == {"pictures": ["2000-01-01"]} and not old.exists()
+
+
+def test_settings_with_the_old_names_are_read_as_the_new(caplog):
+    """[models.triage], [models.supervisor], [supervisor] and supervisor_share (before 2026-12-17) still work; a new
+    name in the same file wins."""
+    from diane import config
+    config.DATA.mkdir(parents=True, exist_ok=True)
+    (config.DATA / "diane.toml").write_text('''
+[models.triage]
+model = "old-small"
+[models.operator]
+provider = "openai"
+model = "new-big"
+[models.supervisor]
+provider = "openai"
+model = "old-big"
+[budget]
+supervisor_share = 0.5
+[supervisor]
+review_every_hours = 3.0
+sara_changes = "direct"
+''')
+    s = config.reload()
+    assert s.observer["model"] == "old-small" and s.operator["model"] == "new-big"
+    assert s.operator_share == 0.5 and s.review_every_hours == 3.0 and s.sara_changes == "direct"
+    assert s.chat_role == s.operator
+    assert "[models] triage is now observer" in caplog.text and "[supervisor] is now [operator]" in caplog.text

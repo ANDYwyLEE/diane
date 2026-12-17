@@ -1,13 +1,14 @@
 # Installing Diane
 
-Diane is installed and set up by an **operator agent** (a coding agent with a shell on the machine, Claude Code by
-default) together with the owner, who never edits a file: this guide is the agent's checklist, and
-[OPERATOR.md](OPERATOR.md) says who does what and the agent's rules. The commands below are the agent's.
+Diane is installed and set up by a **supervisor** (a coding agent with a shell on the machine, Claude Code by
+default) together with the owner, who never edits a file: this guide is the supervisor's checklist, and
+[SUPERVISOR.md](SUPERVISOR.md) says who does what (the observer, the operator Diane, the supervisor, the owner) and
+the supervisor's rules. The commands below are the supervisor's.
 
 Diane runs beside [Sara](https://github.com/ANDYwyLEE/sara) on Linux or macOS. It needs Python 3.11 or newer, one
-vision model for the first look and one for the rest, and, for messages and the chat, a Telegram bot. **Claude
-and Telegram are the defaults, not requirements**: every model role takes any provider below, and messages can go
-to any command.
+vision model for the observer (first look) and one for the operator (the rest), and, for messages and the chat, a
+Telegram bot. **Claude and Telegram are the defaults, not requirements**: every model role takes any provider below,
+and messages can go to any command.
 
 ## 1. Sara
 
@@ -40,12 +41,12 @@ In `data/diane.toml`, `[site]`:
 
 ## 4. Choose the models
 
-Two roles. The **first look** judges every event that passes the free filters: many calls, it must be fast and
-see pictures. The **big model** checks what matters, tells each episode in one line, reviews each camera every
-few hours and answers the chat. `[models.triage]` and `[models.supervisor]` (and `[models.chat]`, the
-supervisor's by default) each name a provider:
+Two roles. The **observer** gives the first look at every event that passes the free filters: many calls, it must
+be fast and see pictures. The **operator** (Diane) checks what matters, tells each episode in one line, reviews
+each camera every few hours and answers the chat. `[models.observer]` and `[models.operator]` (and
+`[models.chat]`, the operator's by default) each name a provider:
 
-| provider | first look | big model | how it is paid | set up |
+| provider | observer | operator | how it is paid | set up |
 |---|---|---|---|---|
 | `anthropic` (default) | Claude Haiku 5.5 | Claude Opus 5.5 | per token, from API credits | `ant auth login` (Anthropic's CLI), or `ANTHROPIC_API_KEY` |
 | `claude-code` | Claude Haiku 5.5 | Claude Opus 5.5 | a Claude subscription: its limits, shared with your other Claude use | Claude Code installed and signed in (`claude`); set an API `fallback` for when the subscription is near its limits |
@@ -55,7 +56,7 @@ supervisor's by default) each name a provider:
 
 The example settings show each one. Claude is what Diane is tuned and used with; the `openai` provider is tested
 against a stand-in server, not against each service: before you switch a role, try the model on your own past
-events (`venv/bin/python tools/try_triage.py --provider openai --base-url URL --model ID EVENT_ID ...`). For a
+events (`venv/bin/python tools/try_observer.py --provider openai --base-url URL --model ID EVENT_ID ...`). For a
 service with a price, give `price = [input, output]` (USD per million tokens) so the daily budget counts it.
 
 `[budget] usd_per_day` caps both models together; over it Diane only counts events. The chat has its own budget.
@@ -87,18 +88,18 @@ cp deploy/diane.service ~/.config/systemd/user/ && systemctl --user enable --now
 
 ## 7. Teaching it the site
 
-The owner says it, in the chat or to the operator agent; a model writes it down:
+The owner says it, in the chat or to the supervisor; a model writes it down:
 
-- **Facts** in the owner's words, read by every model and never changed by the reviewer: Diane records an
-  owner's correction from the chat; the agent records what the owner tells it (`diane.py note CAMERA "..."`,
+- **Facts** in the owner's words, read by every model and never changed by the operator: Diane records an
+  owner's correction from the chat; the supervisor records what the owner tells it (`diane.py note CAMERA "..."`,
   `diane.py note '*' "..."` for the whole site).
-- **Right or wrong**: the owner replies to a message in the chat; or the agent records it
+- **Right or wrong**: the owner replies to a message in the chat; or the supervisor records it
   (`diane.py label VERDICT right|wrong`).
-- **Each camera's policy** is the reviewer's: ignore and watch regions, the observer's instructions and severity
+- **Each camera's policy** is the operator's: ignore and watch regions, the observer's instructions and severity
   guide, the trackers' words. It rewrites them every `review_every_hours` from what it saw; every change is in the
   ledger (`diane.py policy CAMERA`, `diane.py review CAMERA`). Sara's own motion regions change only with
   `sara_changes = "direct"`.
-- **What another system already tells**: a channel's `skip` rules, set by the agent on the owner's word.
+- **What another system already tells**: a channel's `skip` rules, set by the supervisor on the owner's word.
 
 ## What stays on your machine
 
@@ -109,7 +110,7 @@ program and its generic defaults; your site lives in `data/` and `~/.config/dian
 |---|---|---|
 | this repository | the code, the generic defaults (`diane/config.py`), the prompts, Diane's words in English, Korean and French, the example settings, the docs, tests with made-up cameras | yes |
 | `data/diane.toml` (or `DIANE_CONFIG`) | your settings: the site's description and language, severity guide, cameras never to touch, models, budget, channels, chat | no |
-| `data/policy.json` | each camera's policy (regions, instructions, severity guide, trackers' words), written by the reviewer (Diane's big model) | no |
+| `data/policy.json` | each camera's policy (regions, instructions, severity guide, trackers' words), written by the operator (Diane) | no |
 | `data/owner.json` | your notes | no |
 | `data/ledger.sqlite3` | events, verdicts, episodes, reviews, changes, labels, spend | no |
 | `data/pictures/`, `data/media/`, `data/reports/` | pictures, each episode's keepsake, the daily pages | no |

@@ -1,5 +1,7 @@
-"""The bigger model: verifies what the first look raised, and from time to time reviews each camera, rewriting
-its policy (and, where the owner allows, Sara's own motion regions)."""
+"""The operator: Diane herself, the big model. It looks again at what the observer raised, tells each episode in one
+line, from time to time reviews each camera and rewrites its policy (and, where the owner allows, Sara's own motion
+regions), and answers the chat (diane/chat.py). Not to be confused with the supervisor, the coding agent that
+installs and tunes Diane (docs/SUPERVISOR.md)."""
 from __future__ import annotations
 
 import json
@@ -12,7 +14,7 @@ from pydantic import BaseModel
 
 from . import config, llm, sara
 from .policy import owner_text, severity_guide, site_orders
-from .triage import _image, pictures_dir
+from .observer import _image, pictures_dir
 
 
 class Region(BaseModel):
@@ -57,7 +59,7 @@ class CameraReview(BaseModel):
     vocab: list[str]                      # words the open model looks for at this camera (English); empty: default
     vision_gate: Literal["on", "off"]     # leave out motion where no local model finds a thing in the region
     vision_min_conf: float
-    instructions: str                     # for the small model about this camera (short)
+    instructions: str                     # for the observer about this camera (short)
     severity: str                         # this camera's severity guide; empty keeps the default
     change_sara: bool                     # change Sara's own motion regions for this camera
     sara_motion_ignore: list[Region]      # when change_sara: the full new list
@@ -66,11 +68,12 @@ class CameraReview(BaseModel):
 
 
 VERIFY_SYSTEM = """\
-You are Diane's second look. A fast small model looked at one motion event from a security camera of this site and
-raised it. You get its verdict, its pictures and a longer look around the event (a sheet from before the event to
-now, and a still of now). Decide whether it was right, how much it matters (severity 0-3, the guide below), whether
-it is still going on, and whether the owner must be told at once (notify_now) or it waits for the morning report.
-Be literal: only what the pictures show. Write label and report in the language the site's notes name.
+You are Diane, the operator of this site's cameras, giving a second look. The observer, a fast small model, looked
+at one motion event from a security camera of this site and raised it. You get its verdict, its pictures and a
+longer look around the event (a sheet from before the event to now, and a still of now). Decide whether it was
+right, how much it matters (severity 0-3, the guide below), whether it is still going on, and whether the owner must
+be told at once (notify_now) or it waits for the morning report. Be literal: only what the pictures show. Write
+label and report in the language the site's notes name.
 
 Things on or just in front of the lens fool both models at night: the infrared lamp makes an insect, a spider, its
 thread or a raindrop glow white and huge, blurred, often cut by the picture's edge, not standing on the ground; thin
@@ -80,36 +83,37 @@ place, or shows in more than one picture; severity 3 and notify_now need that.
 """
 
 EPISODE_SYSTEM = """\
-You are Diane's narrator. Sara, the camera software, raises motion again and again while one thing goes on; Diane
-has grouped such events into an episode and a fast small model looked at some of them. You get its looks and a
-sheet of stills across the whole episode. Say what happened in one line, the way a person would tell it ("a delivery
-van stood at the door for 5 minutes", "a guest waited at the desk for 5 minutes", "about 40 birds fed on the lawn"),
-with a fair count, and judge the episode as a whole by the severity guide. Be literal: what the pictures and looks
-support. If the looks disagree, the pictures decide; where the big model looked again, its second look stands.
-Name in best_look the look whose moment shows the episode best (the most of the main thing, clearly seen): its
-picture and clip are what the owner will see. Write label and report in the language the site's notes name.
+You are Diane, the operator of this site's cameras, telling an episode. Sara, the camera software, raises motion
+again and again while one thing goes on; such events have been grouped into an episode and the observer, a
+fast small model, looked at some of them. You get its looks and a sheet of stills across the whole episode. Say what
+happened in one line, the way a person would tell it ("a delivery van stood at the door for 5 minutes", "a guest
+waited at the desk for 5 minutes", "about 40 birds fed on the lawn"), with a fair count, and judge the episode as a
+whole by the severity guide. Be literal: what the pictures and looks support. If the looks disagree, the pictures
+decide; where you looked again, that second look stands. Name in best_look the look whose moment shows the episode
+best (the most of the main thing, clearly seen): its picture and clip are what the owner will see. Write label and
+report in the language the site's notes name.
 """
 
 REVIEW_SYSTEM = """\
-You are Diane's supervisor for one camera of this site. Every few hours you look at what Sara's motion rule raised
-there and what the fast small model made of it, and you set that camera's policy so that real events reach the
-small model and false ones do not, and so that the small model weighs them right.
+You are Diane, the operator of this site's cameras, reviewing one camera. Every few hours you look at what Sara's
+motion rule raised there and what the observer (a fast small model) made of it, and you set that camera's policy so
+that real events reach the observer and false ones do not, and so that the observer weighs them right.
 
 What you can set:
 1. Diane's free filter (no restart, applies at once): `ignore` regions (motion lying at least 80 % inside one is
    left out), `watch` regions (when set, only motion touching one is looked at), `min_seconds`, `sizes_only`
-   (motion found by the pictures' sizes alone has no region: look or drop), `sound` (look or drop; the small model
+   (motion found by the pictures' sizes alone has no region: look or drop), `sound` (look or drop; the observer
    cannot hear, it judges a still), `max_per_10min`, and the episode settings: Diane groups what goes on for a
    while (a flock feeding, rain, wind, a guest waiting) into one episode; `episode_gap_s` is the quiet that ends one,
-   `episode_sample_s` how often the small model looks again inside a real one (the events between are counted).
-2. The local object models (free, on this computer), run on every event before the small model: {site_model} on
+   `episode_sample_s` how often the observer looks again inside a real one (the events between are counted).
+2. The local object models (free, on this computer), run on every event before the observer: {site_model} on
    the full picture, and two trackers on a clip of the event: YOLO26x (COCO) and YOLOE-26x, which looks for the
    words in `vocab` (set this camera's subjects, in English: e.g. "deer", "heron", "forklift", "delivery van"). With
    `vision_gate` on, motion where none of them finds a thing in the event's region at `vision_min_conf` (a site
-   detection, or a track that moves) is left out without the small model. Turn it on only where the verdicts show
+   detection, or a track that moves) is left out without the observer. Turn it on only where the verdicts show
    the local models find this camera's real things (they are weak on small animals in night pictures).
-3. The small model's instructions for this camera (what is normal here, known false sources, what to watch for) and
-   its severity guide, both in English whatever the site's language (the small model may be a local one, and
+3. The observer's instructions for this camera (what is normal here, known false sources, what to watch for) and
+   its severity guide, both in English whatever the site's language (the observer may be a local one, and
    English is what every model reads best); the owner's notes stay in the owner's words.
 4. Sara's own motion regions (`--motion-ignore`, `--motion-area`), only when the owner allows it and only when the
    cause is steady (a string of lights, a screen, a tree that always moves): Sara then never raises motion there.
@@ -125,7 +129,7 @@ Write summary in the language the site's notes name.
 """
 
 
-class Supervisor:
+class Operator:
     def __init__(self, model: llm.Model, settings, ledger, policy):
         self.model = model
         self.s = settings
@@ -133,7 +137,7 @@ class Supervisor:
         self.policy = policy
 
     def _ask(self, purpose: str, system: str, content: list, fmt):
-        """The big model (any provider: diane/llm.py); what it cost goes to the ledger, also when it fails."""
+        """The operator's model (any provider: diane/llm.py); what it cost goes to the ledger, also when it fails."""
         try:
             r = self.model.ask(system + "\n" + site_orders(), content, fmt)
         except llm.AskError as e:
@@ -201,12 +205,12 @@ class Supervisor:
             f"Episode: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(ep['t_start']))} to "
             f"{time.strftime('%H:%M:%S', time.localtime(ep['t_last']))} "
             f"({(ep['t_last'] - ep['t_start']) / 60:.1f} min); {ep['events']} motion events, {ep['looks']} of them "
-            f"looked at by the small model (the others were counted while the episode went on); things the local "
+            f"looked at by the observer (the others were counted while the episode went on); things the local "
             f"models saw moving: {', '.join(sorted(ep['seen'])) or 'none'}.",
             "", "Severity guide:", severity_guide(pc),
             *([owner_text(cam)] if owner_text(cam) else []),
             *(["What to know about this camera:", pc["instructions"]] if pc.get("instructions") else []),
-            "", "The small model's looks (number, time, label, what, count, severity, confidence, reason):",
+            "", "The observer's looks (number, time, label, what, count, severity, confidence, reason):",
         ]
         shown = looks[-30:]
         for n, v in enumerate(shown, 1):
@@ -249,7 +253,7 @@ class Supervisor:
             f"Camera: {cam} ({cam_info.get('name') or ''}); shows: {cam_info.get('description') or 'not given'}",
             f"Since {time.strftime('%Y-%m-%d %H:%M', time.localtime(since))}: {len(evs)} motion events; "
             f"by Diane's status {dict(status)}; left out by the free filter, why: {dict(dropped.most_common(8))}",
-            f"Small model's verdicts: {len(vs)}; by (real, what): "
+            f"The observer's verdicts: {len(vs)}; by (real, what): "
             f"{ {f'{k[0]}/{k[1]}': n for k, n in whats.most_common(12)} }; by severity {dict(sev)}",
             f"Regions of FALSE verdicts (region: count), most common: {dict(false_regions.most_common(12))}",
             f"Regions of REAL verdicts (region: count), most common: {dict(real_regions.most_common(12))}",

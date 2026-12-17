@@ -7,7 +7,7 @@ any other chat are left unread.
 
 A question is text, a photo or a file, a voice message (speech to text: the local Whisper in the vision server, or
 any OpenAI-compatible transcription server), or a video (a few of its pictures). While Diane works on it, the chat
-shows "typing...". The chat model (the supervisor's unless [models.chat] names another) plans what to do from the
+shows "typing...". The chat model (the operator's unless [models.chat] names another) plans what to do from the
 question and what Diane knows (cameras, today's episodes, the chat so far, the message it replies to): look at
 cameras now and answer from their pictures, send episodes' kept picture and clip, make a clip of the last minutes.
 An owner can correct Diane: an episode right or wrong (the label is kept, a wrong episode drops to severity 0) and a

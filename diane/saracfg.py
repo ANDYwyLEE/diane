@@ -1,5 +1,5 @@
 """Sara's own motion settings for one camera (--motion-ignore, --motion-area in cameras.ini), changed on the
-supervisor's word when the owner allows it (settings.sara_changes == "direct"). The file holds camera addresses
+operator's word when the owner allows it (settings.sara_changes == "direct"). The file holds camera addresses
 and passwords: it is read and written here and never printed or logged; only the motion options are."""
 from __future__ import annotations
 
