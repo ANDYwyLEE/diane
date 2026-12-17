@@ -265,3 +265,22 @@ def test_a_channel_without_auto_hears_only_what_is_sent_to_it(stub):
     assert n.send_to("owner", item) == "sent"
     assert n.about(OWNER, stub.calls[-1] and 100 + len(stub.calls)) == {"episode": 9}
     assert n.send_to("nobody", item).startswith("error")
+
+
+def test_people_are_named_and_may_ask_in_private_but_not_correct(stub, env):
+    from diane import config, policy
+    people = env / "people.json"
+    people.write_text(json.dumps({"ana": {"name": "Ana Test", "role": "reception",
+                                          "telegram": {"chat_id": MEMBER, "alias": "ana"}}}))
+    toml = env / "data" / "diane.toml"
+    toml.write_text(toml.read_text() + f'people_file = "{people}"\n')
+    config.reload()
+    model = FakeModel(plan(reply="Only the owner can.", corrections=[{"episode": 0, "verdict": "", "note_camera": "*",
+                                                                       "note": "x"}]))
+    lis, _, _ = listener(stub, model)
+    private = msg("what is at the gate?", chat=MEMBER, sender=MEMBER, kind="private")
+    assert lis.meant(private)[0]
+    assert not lis.meant(msg("hi", chat="6262", sender="6262", kind="private"))[0]
+    lis.handle(MEMBER, private, "what is at the gate?")
+    assert "Ana Test, reception (not the owner) writes" in model.seen[0][1][0]["text"]
+    assert policy.owner_notes("*") == []

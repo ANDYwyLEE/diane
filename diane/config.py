@@ -7,6 +7,7 @@ where messages go) lives in the owner's settings file, `data/diane.toml` (or DIA
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shutil
@@ -85,6 +86,10 @@ class Settings:
     chat_channel: str = ""                  # the Telegram channel whose bot listens; empty: the first one
     chat_owners: list[str] = field(default_factory=list)  # Telegram user ids who may correct Diane from the chat
     chat_owners_file: str = ""              # the same, one id a line (kept out of the settings file)
+    chat_people_file: str = ""              # the people Diane may meet in its chats (JSON, kept out of the
+                                            # settings file): {handle: {"name", "role", "telegram": {"chat_id",
+                                            # "alias"}}}; they are named to the model when they write, and may ask
+                                            # in a private chat (only owners correct)
     chat_names: list[str] = field(default_factory=lambda: ["Diane"])  # in a group, a message starting with one
                                             # of these is for Diane (besides @its_bot, a reply to it, a /command)
     chat_usd_per_day: float = 1.0           # the chat's own model budget
@@ -141,7 +146,8 @@ class Settings:
                 setattr(s, name, value)
         if chat_raw is not None:                    # over the supervisor's, whichever came first in the file
             s.chat_model = _over(s.supervisor, chat_raw)
-        for name in ("sara_command", "sara_ini", "vision_python", "site_model", "chat_owners_file"):
+        for name in ("sara_command", "sara_ini", "vision_python", "site_model", "chat_owners_file",
+                     "chat_people_file"):
             v = getattr(s, name)
             if v:
                 setattr(s, name, str(Path(v).expanduser()))
@@ -161,6 +167,32 @@ class Settings:
             except OSError as e:
                 log.warning("settings: cannot read [chat] owners_file: %s", e.strerror or e)
         return ids
+
+
+_people: dict = {}
+
+
+def people() -> dict[str, dict]:
+    """[chat] people_file as {Telegram user id: {"handle", "name", "role", "alias"}} (read again when it changes)."""
+    f = current().chat_people_file
+    if not f:
+        return {}
+    try:
+        mtime = Path(f).stat().st_mtime
+        if _people.get("mtime") != mtime:
+            raw = json.loads(Path(f).read_text(encoding="utf-8"))
+            out = {}
+            for handle, p in (raw or {}).items():
+                tg = (p or {}).get("telegram") or {}
+                uid = str(tg.get("chat_id") or p.get("telegram_id") or "").strip()
+                if uid:
+                    out[uid] = {"handle": handle, "name": p.get("name") or handle, "role": p.get("role") or "",
+                                "alias": tg.get("alias") or ""}
+            _people.update(mtime=mtime, data=out)
+    except (OSError, ValueError, AttributeError) as e:
+        log.warning("settings: cannot read [chat] people_file: %s", getattr(e, "strerror", None) or e)
+        return _people.get("data", {})
+    return _people["data"]
 
 
 def _over(default: dict, value: dict) -> dict:
@@ -186,7 +218,7 @@ SECTIONS = {
     "media": {k: k for k in ("keep_pictures_days", "keep_media_days", "keep_false_clips", "timelapse_from_s",
                              "timelapse_seconds")},
     "chat": {"enabled": "chat", "channel": "chat_channel", "owners": "chat_owners", "owners_file": "chat_owners_file",
-             "names": "chat_names", "usd_per_day": "chat_usd_per_day", "history": "chat_history", "voice": "voice",
+             "names": "chat_names", "people_file": "chat_people_file", "usd_per_day": "chat_usd_per_day", "history": "chat_history", "voice": "voice",
              "voice_model": "voice_model", "voice_language": "voice_language", "voice_base_url": "voice_base_url",
              "voice_api_key_env": "voice_api_key_env"},
 }

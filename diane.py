@@ -12,8 +12,9 @@
   diane keep EPISODE... | --day DAY   make (again) a real episode's picture, clip and timelapse; the day's gallery
   diane gallery [DAY]             the day's page of real episodes (data/reports/DAY.html)
   diane notify-test               a test message on every channel of [notify]
-  diane send [--channel NAME] TEXT [--picture P] [--video V]   a message on the channels now (every automatic
-                                  channel, or the one named: also one with auto = false)
+  diane send [--channel NAME | --person HANDLE] TEXT [--picture P] [--video V]   a message now: on every
+                                  automatic channel, the one named (also one with auto = false), or to a person of
+                                  [chat] people_file in private (they must have pressed Start on the bot once)
   diane ask TEXT [--owner] [--picture P]   what Diane would answer in the chat (calls the chat model; prints the
                                   answer and the files it would send)
   diane telegram-setup [--wait S] after writing to your bot once (or while waiting S s for it): saves the chat
@@ -166,7 +167,15 @@ def cmd_send(a) -> None:
     title, _, rest = text.partition("\n")
     item = notify.Item(kind="message", camera="", title=title, text=rest.strip(), t_start=time.time(),
                        picture=a.picture, video=a.video, urgent=True)
-    if a.channel:
+    if a.person:
+        uid = next((u for u, p in config.people().items() if p["handle"] == a.person), None)
+        tg = next((c for c in n.channels if isinstance(c, notify.TelegramChannel)), None)
+        if not uid or not tg:
+            sys.exit(f"no {'person ' + a.person + ' in [chat] people_file' if not uid else 'Telegram channel'}")
+        ch = notify.TelegramChannel("person", {**tg.cfg, "chat_id": uid, "chat_id_file": None}, s.lang)
+        n.channels.append(ch)
+        print({a.person: n.send_to("person", item)})
+    elif a.channel:
         print({a.channel: n.send_to(a.channel, item)})
     else:
         print(n.send(item) or "no channel in [notify]")
@@ -275,6 +284,7 @@ def main() -> None:
     p = sub.add_parser("gallery"); p.add_argument("day", nargs="?"); p.set_defaults(f=cmd_gallery)
     sub.add_parser("notify-test").set_defaults(f=cmd_notify_test)
     p = sub.add_parser("send"); p.add_argument("text", nargs="+"); p.add_argument("--channel")
+    p.add_argument("--person")
     p.add_argument("--picture"); p.add_argument("--video"); p.set_defaults(f=cmd_send)
     p = sub.add_parser("ask"); p.add_argument("text", nargs="+"); p.add_argument("--owner", action="store_true")
     p.add_argument("--picture", action="append"); p.set_defaults(f=cmd_ask)

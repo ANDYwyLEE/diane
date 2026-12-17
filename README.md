@@ -43,7 +43,9 @@ Severity: 0 nothing real (light, shadow, rain, insects, screens), 1 routine, 2 o
   while it looks, answers from the live pictures, sends kept pictures and clips, and makes clips of the last
   minutes. Reply to an alert to ask about it, or (the owner) to correct it: an episode right or wrong, a standing
   fact about a camera. Voice messages are transcribed by a local Whisper (or any OpenAI-compatible transcription
-  server). `/today`, `/look CAMERA` and `/cameras` cost no model call. Nothing else changes from a chat.
+  server). `/today`, `/look CAMERA` and `/cameras` cost no model call. Nothing else changes from a chat. The
+  people Diane may meet (`[chat] people_file`: name, role, Telegram id) are named to the model when they write
+  and may ask in a private chat; only the owners correct.
 - **Sara's notes** on the camera's timeline (`diane-first-look`, `diane-second-look`, `diane-episode`, with the
   keepsake's paths), so any other agent asking Sara sees what Diane found.
 - `diane.py morning`: the night in numbers, episodes, what was false, what changed, what it cost.

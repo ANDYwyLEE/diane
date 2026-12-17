@@ -106,6 +106,7 @@ class Question:
     text: str = ""
     owner: bool = False
     group: bool = False
+    who: str = ""                                           # the person, when [chat] people_file knows them
     pictures: list[str] = field(default_factory=list)       # paths (the person's photos, a video's pictures)
     files: list[str] = field(default_factory=list)          # what else came: text of a file, a file not read
     heard: str = ""                                         # the transcript of a voice message
@@ -192,7 +193,8 @@ class Asker:
             parts.append(f"The message replies to Diane's message about {about or 'something'}: «{q.replied[:600]}»")
         elif q.replied:
             parts.append(f"The message replies to this message: «{q.replied[:600]}»")
-        who = "The owner" if q.owner else "A member of the chat (not the owner)"
+        role = "the owner" if q.owner else "not the owner"
+        who = f"{q.who} ({role})" if q.who else "The owner" if q.owner else "A member of the chat (not the owner)"
         said = q.text or ""
         if q.heard:
             said = (said + "\n" if said else "") + f"(voice message, as heard) {q.heard}"
@@ -444,8 +446,9 @@ class Listener:
         """Whether a message is for Diane, and its text without the address."""
         chat = m.get("chat") or {}
         text = m.get("text") or m.get("caption") or ""
-        if chat.get("type") == "private":
-            return str((m.get("from") or {}).get("id")) in self.owners, text
+        if chat.get("type") == "private":             # the owners, and the people Diane knows
+            sender = str((m.get("from") or {}).get("id"))
+            return sender in self.owners or sender in config.people(), text
         name = self.me.get("username") or ""
         if text.startswith("/"):
             return True, text
@@ -586,13 +589,15 @@ class Listener:
         mid = m.get("message_id")
         sender = str((m.get("from") or {}).get("id"))
         owner = sender in self.owners
+        person = config.people().get(sender)
         group = (m.get("chat") or {}).get("type") != "private"
         if text.startswith("/"):
             if self.command(chat, mid, text):
                 return
             text = re.sub(r"^/\w+(@\w+)?\s*", "", text)
         with Typing(self.bot, chat) as typing:
-            q = Question(chat=chat, text=text.strip(), owner=owner, group=group)
+            q = Question(chat=chat, text=text.strip(), owner=owner, group=group,
+                         who=", ".join(x for x in (person["name"], person["role"]) if x) if person else "")
             self.attachments(m, q)
             reply = m.get("reply_to_message") or {}
             if reply:
@@ -607,11 +612,12 @@ class Listener:
             out = self.asker.answer(q, list(hist))
             if q.heard:
                 out.text = f"🎤 «{notify.cut(q.heard, 300)}»\n{out.text}"
-            hist.append(("owner" if owner else "member", (q.text + " " + q.heard).strip()[:500] or "(a picture)"))
+            speaker = person["name"] if person else "owner" if owner else "member"
+            hist.append((speaker, (q.text + " " + q.heard).strip()[:500] or "(a picture)"))
             hist.append(("Diane", out.text[:500]))
             self.send(chat, mid, out, typing)
         log.info("chat: answered %s in %.1f s ($%.4f; %d picture(s), %d clip(s))",
-                 "the owner" if owner else "a member", time.time() - t0, out.cost, len(out.photos), len(out.videos))
+                 "the owner" if owner else "someone known" if person else "a member", time.time() - t0, out.cost, len(out.photos), len(out.videos))
 
     def send(self, chat: str, mid: int | None, out: Out, typing: Typing | None = None) -> None:
         ref = {"chat_answer": True, "episodes": out.episodes}

@@ -125,6 +125,10 @@ digest_at = "07:30"               # what was held in the quiet hours goes as one
 # channel = "events"              # the channel whose bot listens (default: the first telegram channel)
 # owners = []                     # Telegram user ids (a person's id is their private chat's id with the bot)
 # owners_file = "~/.config/diane/telegram.owner"
+# people_file = "~/.config/diane/people.json"   # who Diane may meet, kept private (chmod 600):
+#                                 # {"ana": {"name": "Ana", "role": "reception", "telegram": {"chat_id": "123", "alias": "ana"}}}
+#                                 # named to the model when they write; may ask in a private chat; only owners correct;
+#                                 # `diane.py send --person ana TEXT` once they pressed Start on the bot
 # names = ["Diane"]
 # usd_per_day = 1.0               # the chat's own model budget
 # history = 6                     # earlier exchanges of a chat it keeps in mind
