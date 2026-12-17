@@ -577,6 +577,8 @@ class Diane:
 
     def run(self) -> None:
         signal.signal(signal.SIGTERM, lambda *_: self.stop.set())
+        if hasattr(signal, "SIGHUP"):                     # the terminal it was started from closed
+            signal.signal(signal.SIGHUP, lambda *_: self.stop.set())
         try:
             words.ensure(self.languages(), None if self.dry else self.observer, self.ledger)
         except Exception as e:
@@ -606,6 +608,7 @@ class Diane:
                 pass
         except KeyboardInterrupt:
             self.stop.set()
+        sara.end_followers()
         self.vision.close()
         log.info("Diane stopped")
 

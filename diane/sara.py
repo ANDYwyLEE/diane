@@ -42,11 +42,15 @@ def cameras() -> dict[str, dict]:
     return {r["camera"]: r for r in run(["cameras"])}
 
 
+_followers: set[subprocess.Popen] = set()   # live `sara events --follow`, ended by end_followers() at Diane's stop
+
+
 def follow(kinds: str = "motion,sound,lost") -> Iterator[tuple[str, dict]]:
     """Every new event record of every camera that writes event files, as (camera, record), until Sara's
     follow ends (then the caller starts it again)."""
     p = subprocess.Popen([config.current().sara_command, "events", "--follow", "--kind", kinds, "--json"],
                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", bufsize=1)
+    _followers.add(p)
     try:
         for line in p.stdout:
             line = line.strip()
@@ -58,6 +62,15 @@ def follow(kinds: str = "motion,sound,lost") -> Iterator[tuple[str, dict]]:
             for ev in row.get("events") or []:
                 yield row.get("camera"), ev
     finally:
+        _followers.discard(p)
+        _end(p)
+
+
+def end_followers() -> None:
+    """At Diane's stop: the follow thread waits in a read while no event comes, and its own finally would never run
+    (a daemon thread ends with the process, its child would not)."""
+    for p in list(_followers):
+        _followers.discard(p)
         _end(p)
 
 

@@ -381,3 +381,24 @@ def test_files_written_with_a_bom_are_read(tmp_path):
     token.write_bytes("﻿123:abc\n".encode("utf-8"))
     token.chmod(0o600)
     assert notify._secret_file(str(token), "token") == "123:abc"
+
+
+def test_a_stopped_diane_ends_sara_follower_that_waits_for_a_line(tmp_path, monkeypatch):
+    """With no event coming, the follow thread waits in a read and never reaches its finally: end_followers() ends
+    Sara's process at Diane's stop all the same."""
+    import sys
+    import threading
+    from diane import config, sara
+    quiet = tmp_path / "quiet.py"
+    quiet.write_text("import time\nprint('started', flush=True)\ntime.sleep(60)\n", encoding="utf-8")
+    monkeypatch.setattr(config.current(), "sara_command", sys.executable)
+    real = sara.subprocess.Popen
+    monkeypatch.setattr(sara.subprocess, "Popen", lambda args, **kw: real([sys.executable, str(quiet)], **kw))
+    threading.Thread(target=lambda: list(sara.follow()), daemon=True).start()
+    for _ in range(100):
+        if sara._followers:
+            break
+        __import__("time").sleep(0.05)
+    (p,) = list(sara._followers)
+    sara.end_followers()
+    assert p.poll() is not None and not sara._followers
