@@ -273,7 +273,7 @@ def test_people_are_named_and_may_ask_in_private_but_not_correct(stub, env):
     people.write_text(json.dumps({"ana": {"name": "Ana Test", "role": "reception",
                                           "telegram": {"chat_id": MEMBER, "alias": "ana"}}}))
     toml = env / "data" / "diane.toml"
-    toml.write_text(toml.read_text() + f'people_file = "{people}"\n')
+    toml.write_text(toml.read_text() + f'people_file = "{people.as_posix()}"\n')
     config.reload()
     model = FakeModel(plan(reply="Only the owner can.", corrections=[{"episode": 0, "verdict": "", "note_camera": "*",
                                                                        "note": "x"}]))
@@ -396,7 +396,7 @@ def test_a_private_chat_speaks_the_persons_language_and_a_group_its_own(stub, en
     people.write_text(json.dumps({"ana": {"name": "Ana Test", "role": "reception", "language": "fr",
                                           "telegram": {"chat_id": MEMBER}}}))
     toml = env / "data" / "diane.toml"
-    toml.write_text(toml.read_text().replace('language = "en"', 'language = "ko"') + f'people_file = "{people}"\n')
+    toml.write_text(toml.read_text().replace('language = "en"', 'language = "ko"') + f'people_file = "{people.as_posix()}"\n')
     config.reload()
     n = notify.Notifier({"channels": [{"type": "telegram", "name": "events", "api_base": stub.base, "chat_id": GROUP,
                                        "language": "fr"}]}, config.DATA, "ko")

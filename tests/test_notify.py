@@ -1,6 +1,7 @@
 """diane/notify.py against a stub Telegram on 127.0.0.1 and a stub command; nothing leaves the machine."""
 import json
 import logging
+import os
 import re
 import sys
 import threading
@@ -320,18 +321,18 @@ def test_command_channel_gets_json(tmp_path):
     it = Item("episode", "etang", "청둥오리 떼", "밀을 먹음", severity=2, t_start=at(7, 57), t_end=at(8, 31),
               picture="/x/p.jpg", video="/x/v.mp4", link="/x/report.md")
     assert n.send(it, now=at(8, 32)) == {"hook": "sent"}
-    got = json.loads(out.read_text().splitlines()[0])
+    got = json.loads(out.read_text(encoding="utf-8").splitlines()[0])
     assert got == {"kind": "episode", "camera": "etang", "title": "청둥오리 떼", "text": "밀을 먹음", "severity": 2,
                    "t_start": at(7, 57), "t_end": at(8, 31), "time": "2026-12-17 07:57", "picture": "/x/p.jpg",
                    "video": "/x/v.mp4", "urgent": False, "link": "/x/report.md"}
 
     assert n.send(Item("episode", "gate", "고양이", severity=1, t_start=at(2)), now=at(2)) == {"hook": "held"}
     assert n.tick(now=at(7, 45)) == {"hook": "sent"}
-    dig = json.loads(out.read_text().splitlines()[1])
+    dig = json.loads(out.read_text(encoding="utf-8").splitlines()[1])
     assert dig["kind"] == "digest" and dig["title"] == "밤사이 1건"
     assert [i["title"] for i in dig["items"]] == ["고양이"] and dig["items"][0]["time"] == "2026-12-17 02:00"
     assert n.test() == {"hook": "sent"}
-    assert json.loads(out.read_text().splitlines()[2])["kind"] == "test"
+    assert json.loads(out.read_text(encoding="utf-8").splitlines()[2])["kind"] == "test"
 
     cfg["channels"][0]["command"] = [sys.executable, str(hook), str(out), "3"]
     assert Notifier(cfg, tmp_path / "state").send(it, now=at(12)) == {"hook": "error: exit 3: boom"}
@@ -360,7 +361,7 @@ def test_channel_without_token_or_chat_is_disabled(tmp_path, stub, caplog):
     chat.write_text("777\n")
     cfg = {"channels": [tg(stub, chat_id=None, chat_id_file=str(chat), token_file=str(secret))]}
     n = Notifier(cfg, tmp_path / "state")
-    assert "readable by others" in caplog.text
+    assert ("readable by others" in caplog.text) == (os.name != "nt")     # Windows: an ACL, not these bits
     assert n.test() == {"owner": "sent"}
     assert stub.calls[0]["token"] == TOKEN and stub.calls[0]["json"]["chat_id"] == "777"
     assert stub.calls[0]["json"]["text"] == "Diane test message\nIf you read this, the channel owner works."

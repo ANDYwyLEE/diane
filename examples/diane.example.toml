@@ -102,7 +102,7 @@ site_model = ""                   # a detector trained for your site, run on the
 site_model_about = ""             # what it knows: "COCO plus fox, badger, wild boar"
 
 [sara]
-command = "sara"                  # the sara command (default: on PATH, else ~/sara/sara)
+# command = "~/sara/sara"         # the sara command (default: on PATH, else ~/sara/sara; on Windows ~/sara/sara.bat)
 ini = ""                          # its cameras.ini (default: beside the command)
 recent_minutes = 10               # what Sara's memory holds (its --recent): clips of the last minutes in the chat
 

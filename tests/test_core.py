@@ -77,8 +77,9 @@ def test_write_motion_keeps_the_rest(tmp_path):
     assert "opts = --recent 5m --events --motion-ignore 0.5,0,0.3,0.5\n" in text
     assert text.replace("opts = --recent 5m --events --motion-ignore 0.5,0,0.3,0.5",
                         "opts = --motion-ignore 0.5625,0,0.25,0.5556 --recent 5m --events") == INI
-    assert stat.S_IMODE(os.stat(ini).st_mode) == 0o600
-    assert backup.read_text() == INI and stat.S_IMODE(os.stat(backup).st_mode) == 0o600
+    assert backup.read_text() == INI
+    if os.name != "nt":                         # Windows has no such bits (an ACL keeps who may read)
+        assert stat.S_IMODE(os.stat(ini).st_mode) == 0o600 and stat.S_IMODE(os.stat(backup).st_mode) == 0o600
     # quotes in other options stay as written
     saracfg.write_motion("gate", [], ["0,0.3,1,0.7"], str(ini))
     assert 'opts = --recent 5m --ffmpeg "-rtsp_transport tcp" --events --motion-area 0,0.3,1,0.7\n' in ini.read_text()

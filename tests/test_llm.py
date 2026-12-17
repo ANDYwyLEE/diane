@@ -1,6 +1,7 @@
 """diane.llm against a stub Chat Completions server on 127.0.0.1 and a fake Anthropic client: no real provider."""
 import base64
 import json
+import os
 import socket
 import sys
 import threading
@@ -172,7 +173,7 @@ def test_strict_schema_of_diane_schemas():
 
 def test_parts():
     assert llm.text("hi") == {"type": "text", "text": "hi"}
-    assert llm.image(Path("/a/b.jpg")) == {"type": "image", "path": "/a/b.jpg"}
+    assert llm.image(Path("/a/b.jpg")) == {"type": "image", "path": str(Path("/a/b.jpg"))}
 
 
 # -- OpenAI-compatible
@@ -494,6 +495,8 @@ class Bird(BaseModel):
 
 @pytest.fixture
 def fake_claude(tmp_path, monkeypatch):
+    if os.name == "nt":
+        pytest.skip("the stand-in claude is a script with a #! line; Windows runs Claude Code's claude.exe")
     exe = tmp_path / "claude"
     exe.write_text(FAKE_CLAUDE)
     exe.chmod(0o755)

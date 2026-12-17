@@ -40,7 +40,7 @@ def whole(box) -> bool:
 class Vision:
     def __init__(self):
         s = config.current()
-        self.python = s.vision_python or str(config.HOME / "venv-detect" / "bin" / "python")
+        self.python = s.vision_python or str(config.venv_python(config.HOME / "venv-detect"))
         self.enabled = bool(s.vision) and Path(self.python).exists()
         if s.vision and not self.enabled:
             log.warning("vision: %s is missing; the models judge from pictures alone (README: venv-detect)", self.python)

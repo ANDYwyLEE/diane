@@ -440,7 +440,8 @@ def _secret_file(path: str, what: str, private: bool = True) -> str:
     except OSError as e:
         log.warning("notify: cannot read the %s file %s: %s", what, p, e.strerror or e)
         return ""
-    if private and mode & (stat.S_IRGRP | stat.S_IROTH) and str(p) not in _warned:
+    # Windows keeps who may read a file in its ACL, not in these bits (always "readable by others" there)
+    if private and os.name != "nt" and mode & (stat.S_IRGRP | stat.S_IROTH) and str(p) not in _warned:
         _warned.add(str(p))
         log.warning("notify: the %s file %s is readable by others than its owner (chmod 600 it)", what, p)
     return value

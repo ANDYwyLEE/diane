@@ -29,7 +29,13 @@ LANG_NAMES = {"en": "English", "ko": "Korean", "fr": "French", "de": "German", "
 
 
 def _sara_default() -> str:
-    return shutil.which("sara") or str(Path.home() / "sara" / "sara")
+    """The sara command: on PATH, else where Sara's install page puts it (~/sara; on Windows its sara.bat)."""
+    return shutil.which("sara") or str(Path.home() / "sara" / ("sara.bat" if os.name == "nt" else "sara"))
+
+
+def venv_python(venv: Path) -> Path:
+    """A venv's Python: bin/python, or Scripts\\python.exe on Windows."""
+    return venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
 @dataclass
@@ -68,7 +74,7 @@ class Settings:
     settle_seconds: float = 3.0             # wait this long after an event for its neighbours, to look at them as one
     # [vision]: the free local object models (tools/vision_server.py in venv-detect)
     vision: bool = True                     # off, or venv-detect missing: the models judge from pictures alone
-    vision_python: str = ""                 # empty: venv-detect/bin/python beside this file
+    vision_python: str = ""                 # empty: venv-detect's Python beside this file
     vision_device: str = "auto"             # auto (the first GPU, else the CPU), cpu, 0, 1, ...
     vision_conf: float = 0.20
     general_model: str = "yolo26x.pt"       # tracks COCO's 80 classes
