@@ -167,16 +167,22 @@ def cmd_telegram_setup(a) -> None:
         token = Path(ch["token_file"]).expanduser().read_text().strip()
     if not token:
         sys.exit("no token: put the bot's token in token_file (chmod 600) or the token_env variable")
-    chats = notify.telegram_chats(token, ch.get("api_base", "https://api.telegram.org"))
+    api = ch.get("api_base", "https://api.telegram.org")
+
+    def wanted():                       # the chats of the kind asked for (a person's, or a group's with --group)
+        return [c for c in notify.telegram_chats(token, api) if (c["type"] != "private") == a.group]
+
+    chats = wanted()
     deadline = time.time() + a.wait
     if not chats and a.wait:
-        print(f"waiting up to {a.wait:.0f} s for a message to the bot", flush=True)
+        print(f"waiting up to {a.wait:.0f} s for {'the bot to be added to a group' if a.group else 'a message to the bot'}",
+              flush=True)
     while not chats and time.time() < deadline:
         time.sleep(3)
-        chats = notify.telegram_chats(token, ch.get("api_base", "https://api.telegram.org"))
+        chats = wanted()
     if not chats:
-        sys.exit("the bot has no message yet: write anything to it in Telegram, then run this again (--wait S)")
-    chats = [c for c in chats if (c["type"] != "private") == a.group] or chats
+        sys.exit("nothing yet: " + ("add the bot to the group and write in it" if a.group else
+                                    "write anything to the bot") + ", then run this again (--wait S)")
     if len(chats) > 1:
         print(f"{len(chats)} {'group' if a.group else 'private'} chats wrote to the bot; the newest is used")
     chat = chats[-1]
