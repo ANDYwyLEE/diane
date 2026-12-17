@@ -80,6 +80,16 @@ def cmd_review(a) -> None:
     print(json.dumps(out, indent=2, ensure_ascii=False))
 
 
+def cmd_note(a) -> None:
+    from diane.policy import owner_all, owner_set
+    if a.text or a.clear:
+        owner_set(a.camera, " ".join(a.text) if a.text else None, a.clear)
+    for cam, notes in sorted(owner_all().items()):
+        if a.camera in (cam, None):
+            for i, n in enumerate(notes, 1):
+                print(f"{cam} {i}. {n['since']}: {n['text']}")
+
+
 def cmd_run(a) -> None:
     from diane.watch import Diane
     Diane(dry=a.dry).run()
@@ -98,6 +108,9 @@ def main() -> None:
     p = sub.add_parser("last"); p.add_argument("n", nargs="?", type=int, default=20); p.set_defaults(f=cmd_last)
     p = sub.add_parser("label"); p.add_argument("verdict", type=int); p.add_argument("word", choices=["right", "wrong"])
     p.add_argument("--what"); p.add_argument("--severity", type=int); p.add_argument("--text"); p.set_defaults(f=cmd_label)
+    p = sub.add_parser("note", help="the owner's facts about a camera (* for all); --clear N removes one")
+    p.add_argument("camera"); p.add_argument("text", nargs="*"); p.add_argument("--clear", type=int)
+    p.set_defaults(f=cmd_note)
     p = sub.add_parser("policy"); p.add_argument("camera", nargs="?"); p.set_defaults(f=cmd_policy)
     a = ap.parse_args()
     a.f(a)

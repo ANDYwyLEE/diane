@@ -12,7 +12,7 @@ import anthropic
 from pydantic import BaseModel
 
 from . import config, sara
-from .policy import DEFAULT_SEVERITY, SITE_ORDERS
+from .policy import DEFAULT_SEVERITY, SITE_ORDERS, owner_text
 from .triage import _image, pictures_dir
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
@@ -73,6 +73,12 @@ raised it. You get its verdict, its pictures and a longer look around the event 
 now, and a still of now). Decide whether it was right, how much it matters (severity 0-3, the guide below), whether
 it is still going on, and whether the owner must be told at once (notify_now) or it waits for the morning report.
 Be literal: only what the pictures show. Write label and report in Korean.
+
+Things on or just in front of the lens fool both models at night: the infrared lamp makes an insect, a spider, its
+thread or a raindrop glow white and huge, blurred, often cut by the picture's edge, not standing on the ground; thin
+bright straight or diagonal lines are a web's threads. Such a shape is not a person or an animal, however its blobs
+look like legs, a body or raised arms. Confirm a person only when one stands on the ground at a size that fits the
+place, or shows in more than one picture; severity 3 and notify_now need that.
 """
 
 EPISODE_SYSTEM = """\
@@ -159,6 +165,7 @@ class Supervisor:
             f"First look: real={bool(v['real'])}, what={v['what']}, label={v['label']}, count={v['count']}, "
             f"severity={v['severity']}, confidence={v['confidence']}, reason={v['reason']}",
             "", "Severity guide:", pc.get("severity") or DEFAULT_SEVERITY,
+            *([owner_text(cam)] if owner_text(cam) else []),
             *(["What to know about this camera:", pc["instructions"]] if pc.get("instructions") else []),
         ])})
         for label, p in (("The first look's sheet across the event", v["sheet"]),
@@ -202,6 +209,7 @@ class Supervisor:
             f"looked at by the small model (the others were counted while the episode went on); things the local "
             f"models saw moving: {', '.join(sorted(ep['seen'])) or 'none'}.",
             "", "Severity guide:", pc.get("severity") or DEFAULT_SEVERITY,
+            *([owner_text(cam)] if owner_text(cam) else []),
             *(["What to know about this camera:", pc["instructions"]] if pc.get("instructions") else []),
             "", "The small model's looks (time, label, what, count, severity, confidence, reason):",
         ]
@@ -247,6 +255,8 @@ class Supervisor:
             f"Regions of FALSE verdicts (region: count), most common: {dict(false_regions.most_common(12))}",
             f"Regions of REAL verdicts (region: count), most common: {dict(real_regions.most_common(12))}",
             f"Current policy: {json.dumps(pc, ensure_ascii=False)}",
+            (owner_text(cam) + "\n(These are the owner's: keep your instructions consistent with them; you cannot change them.)")
+            if owner_text(cam) else "The owner has left no notes about this camera.",
             f"Sara's motion options now: ignore {sara_motion.get('--motion-ignore')}, area {sara_motion.get('--motion-area')}",
             f"The owner {'allows' if self.s.sara_changes == 'direct' else 'does NOT allow'} you to change Sara's regions.",
             "", "The latest verdicts (time, real, what, label, severity, confidence, region, reason):",

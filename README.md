@@ -21,12 +21,13 @@ Sara의 동작/소리 이벤트 (--events, 공짜, 매초)
 경중: 0 가짜(빛, 그림자, 비, 벌레, 화면 등), 1 일상(고양이, 낮의 직원과 손님, 새), 2 아침 보고(야생동물, 오리 떼,
 드문 시간의 사람이나 차), 3 즉시(밤의 침입자, 오리 울타리의 포식자, 연기나 불, 카메라 훼손).
 현장의 상시 지시는 `diane/policy.py`의 `SITE_ORDERS`에 있다(주인의 말, 2026-12-16 밤). 주인이 고친다.
+카메라별 주인 메모(`diane.py note`, `data/owner.json`)는 두 모델과 감독이 다 읽고, 감독은 바꾸지 못한다(렌즈의 거미, 오늘 밤 행사 같은 사실).
 
 ## 파일
 
 | 파일 | 하는 일 |
 |---|---|
-| `diane.py` | 명령: `run`, `status`, `last`, `review`, `morning`, `label`, `policy` |
+| `diane.py` | 명령: `run`, `status`, `last`, `review`, `morning`, `label`, `policy`, `note` (주인 메모: `note 카메라 "사실"`, `--clear N`) |
 | `diane/watch.py` | 상주 루프: 이벤트 받기, 묶기(같은 카메라에서 3초 안의 것), 탐지기, 첫눈, 둘째 눈, 감독 |
 | `diane/triage.py` | 첫눈(Haiku)의 입력과 답의 형식 |
 | `diane/supervisor.py` | 둘째 눈과 감독(Opus)의 입력과 답의 형식. 거절 시 서버 쪽 대체 모델(`fallbacks: "default"`) |

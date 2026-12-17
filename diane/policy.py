@@ -161,3 +161,54 @@ class Policy:
         if recent_looked >= c["max_per_10min"]:
             return Decision(False, f"more than {c['max_per_10min']} looked at in ten minutes")
         return Decision(True, "")
+
+
+# -- the owner's notes: facts about a camera in the owner's words (a spider on the lens, a party tonight, the ducks'
+# feeding time). Kept in data/owner.json apart from the policy: the supervisor reads them and cannot change them, and
+# `diane.py note` edits them while Diane runs (read again when the file changes).
+_owner = {"mtime": None, "data": {}}
+
+
+def owner_path():
+    from . import config
+    return config.DATA / "owner.json"
+
+
+def owner_all() -> dict:
+    p = owner_path()
+    try:
+        m = p.stat().st_mtime
+    except FileNotFoundError:
+        return {}
+    if m != _owner["mtime"]:
+        _owner["data"] = json.loads(p.read_text(encoding="utf-8") or "{}")
+        _owner["mtime"] = m
+    return _owner["data"]
+
+
+def owner_notes(cam: str) -> list[str]:
+    return [f"{n['since']}: {n['text']}" for n in owner_all().get(cam, []) + owner_all().get("*", [])]
+
+
+def owner_text(cam: str) -> str:
+    notes = owner_notes(cam)
+    return ("The owner's notes about this camera (facts in his words; they override what you would guess):\n"
+            + "\n".join(f"- {n}" for n in notes)) if notes else ""
+
+
+def owner_set(cam: str, text: str | None = None, clear: int | None = None) -> list[dict]:
+    import time as _t
+    data = dict(owner_all())
+    notes = list(data.get(cam, []))
+    if text:
+        notes.append({"since": _t.strftime("%Y-%m-%d %H:%M"), "text": text})
+    if clear is not None and 1 <= clear <= len(notes):
+        notes.pop(clear - 1)
+    data[cam] = notes
+    if not notes:
+        data.pop(cam, None)
+    p = owner_path()
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(p)
+    return notes

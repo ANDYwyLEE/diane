@@ -10,7 +10,7 @@ import anthropic
 from pydantic import BaseModel
 
 from . import config, sara
-from .policy import DEFAULT_SEVERITY, SITE_ORDERS, parse_region, region_text
+from .policy import DEFAULT_SEVERITY, SITE_ORDERS, owner_text, parse_region, region_text
 
 WHAT = Literal["person", "vehicle", "animal", "bird", "cat_or_dog", "light_change", "shadow", "weather",
                "insect_or_spider", "plants_wind", "screen_or_lamp", "camera_problem", "nothing_visible", "other"]
@@ -44,8 +44,12 @@ Rules:
   they give wrong names (a cat called "rat", a planter called "potted plant", fixed objects called "toilet") and boxes
   over the whole picture. A track that moves where the pictures show a thing supports it; the name comes from what
   you see. A thing they did not find can still be there (small, far, dark).
-- A small bright blur that appears in one picture only, near the lens or against a wall, is usually an insect, a
-  spider or dust lit by the infrared lamp, not a bird.
+- Things ON or just in front of the lens: at night the infrared lamp makes an insect, a spider, its thread or a drop
+  of rain glow white and huge, blurred, often cut by the picture's edge, in one or a few pictures, not standing on the
+  ground; thin bright straight or diagonal lines are threads of a web. Such a shape is never a person or an animal,
+  however its blobs look like legs, a body or raised arms: what=insect_or_spider, real=false.
+- A person or an animal stands on the ground at a size that fits the place (feet or paws on the ground, smaller far
+  away), and usually shows in more than one picture. Severity 3 for a person needs that.
 - escalate=true when severity is 3, or when you are unsure and it could be severity 2 or 3.
 - label and reason in Korean, short (label: a few words; reason: one sentence).
 """
@@ -98,6 +102,8 @@ def describe(camera: str, cam_info: dict, group: dict, policy_cam: dict, sheet: 
         "Severity guide for this camera:",
         policy_cam.get("severity") or DEFAULT_SEVERITY,
     ]
+    if owner_text(camera):
+        lines += [owner_text(camera)]
     if policy_cam.get("instructions"):
         lines += ["What to know about this camera:", policy_cam["instructions"]]
     content: list = [{"type": "text", "text": "\n".join(lines)}]
