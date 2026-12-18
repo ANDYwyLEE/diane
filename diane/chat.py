@@ -630,8 +630,10 @@ class Listener:
             return
         ok, text = self.meant(m)
         if not ok:
+            if self.mind is not None and not private and chat in self.chats():
+                self.q.put((chat, m, text, False))      # overheard: the mind hears all of its groups, answers none
             return
-        self.q.put((chat, m, text))
+        self.q.put((chat, m, text, True))
 
     def migrate(self, old: str, new: str) -> None:
         """A group that became a supergroup has a new id: the channels follow it (and their chat id file)."""
@@ -648,14 +650,20 @@ class Listener:
     def worker(self) -> None:
         while not self.stop.is_set():
             try:
-                chat, m, text = self.q.get(timeout=1)
+                chat, m, text, meant = self.q.get(timeout=1)
             except queue.Empty:
                 continue
             lock = self.locks.setdefault(chat, threading.Lock())
             with lock:
                 try:
-                    self.handle(chat, m, text)
+                    if meant:
+                        self.handle(chat, m, text)
+                    else:
+                        self.overheard(chat, m, text)
                 except Exception as e:
+                    if not meant:
+                        log.warning("chat: an overheard message: %s", self.bot.mask(str(e))[:200])
+                        continue
                     log.exception("chat: %s", self.bot.mask(str(e))[:200])
                     try:
                         private = (m.get("chat") or {}).get("type") == "private"
@@ -705,7 +713,23 @@ class Listener:
         log.info("chat: answered %s in %.1f s ($%.4f; %d picture(s), %d clip(s))",
                  "the owner" if owner else "someone known" if person else "a member", time.time() - t0, out.cost, len(out.photos), len(out.videos))
 
-    def to_mind(self, chat: str, m: dict, q: Question, person: dict | None) -> bool:
+    def overheard(self, chat: str, m: dict, text: str) -> None:
+        """A group's message not meant for Diane: to the mind as heard (mention=n), without 'typing...' and without
+        opening the group to an answer (the owner's word 12-18: "단톡방 메세지 모두 네가 청취해")."""
+        sender = str((m.get("from") or {}).get("id"))
+        person = config.people().get(sender)
+        q = Question(chat=chat, text=text.strip(), owner=sender in self.owners, group=True,
+                     language=self.language_of(chat, False, sender),
+                     who=", ".join(x for x in (person["name"], person["role"]) if x) if person else "")
+        self.attachments(m, q)
+        reply = m.get("reply_to_message") or {}
+        if reply:
+            q.replied = reply.get("text") or reply.get("caption") or ""
+        if q.text or q.heard or q.pictures or q.files:
+            if self.to_mind(chat, m, q, person, meant=False):
+                log.info("chat: a group's message went to the mind (overheard)")
+
+    def to_mind(self, chat: str, m: dict, q: Question, person: dict | None, meant: bool = True) -> bool:
         """The message as one line to Diane's mind, who answers with `diane.py say`. False: the mind is not running
         (the asker answers)."""
         from . import mind
@@ -725,9 +749,11 @@ class Listener:
             text += f" (replying to the message{about}: «{mind.one_line(q.replied, 200)}»)"
         text += "".join(f" ({mind.one_line(f, 300)})" for f in q.files)
         kind = "voice" if q.heard else f"Image {len(q.pictures)}" if q.pictures else ""
-        line = mind.telegram_line(who, text, where, mention=bool(where), kind=kind, files=q.pictures)
+        line = mind.telegram_line(who, text, where, mention=bool(where) and meant, kind=kind, files=q.pictures)
         if not self.mind.submit(line):
             return False
+        if not meant:                       # overheard: no "typing...", and the group is not opened to an answer
+            return True
         mind.typing_start(chat)             # "typing..." until `diane.py say` answers here (or her turn ends)
         if where:
             mind.asked(where)

@@ -354,7 +354,7 @@ def camera_line(row, why: str = "a second look") -> str:
 def telegram_line(who: str, text: str, where: str = "", mention: bool = False, kind: str = "",
                   files: list[str] | None = None) -> str:
     head = f"[Telegram{'(' + kind + ')' if kind else ''} - {who}{' @' + where if where else ''}" \
-           f"{', mention=y' if mention and where else ''}]"
+           f"{(', mention=y' if mention else ', mention=n') if where else ''}]"
     tail = f" — files: {', '.join(files)}" if files else ""
     return f"{head} {one_line(text, 1200)}{tail}"
 

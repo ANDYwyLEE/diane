@@ -254,3 +254,21 @@ def test_typing_lasts_until_the_answer_or_the_end_of_the_minds_turn(tmp_path):
     assert mind.typing_chats(lambda: False, now) == ["111"]             # her turn ended: only the fresh one
     mind.typing_stop("111")                                             # `diane.py say` answered
     assert mind.typing_chats(lambda: False, now) == []
+
+
+def test_a_groups_message_not_meant_for_diane_is_overheard_by_the_mind(tmp_path):
+    from types import SimpleNamespace
+    from diane import chat, mind
+    (tmp_path / "data").mkdir(exist_ok=True)
+    lines = []
+    lst = chat.Listener.__new__(chat.Listener)
+    lst.mind = SimpleNamespace(submit=lambda line: lines.append(line) or True)
+    lst.owners, lst.me = set(), {"id": 1, "username": "dianebot"}
+    lst.channels = [SimpleNamespace(name="events", chat="-100")]
+    lst.attachments = lambda m, q: None
+    lst.language_of = lambda *a: "fr"
+    m = {"chat": {"id": -100, "type": "supergroup"}, "from": {"id": 7}, "text": "Je nettoie les caméras demain"}
+    lst.overheard("-100", m, m["text"])
+    assert lines == ["[Telegram - a member of the group @events, mention=n] Je nettoie les caméras demain"]
+    assert not (tmp_path / "data" / "typing").exists()                     # no "typing..." for what was overheard
+    assert not mind.may_answer("events")                                   # and the group is not opened
