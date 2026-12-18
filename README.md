@@ -164,7 +164,7 @@ people) are not in git: [what stays on your machine](docs/INSTALL.md#what-stays-
 
 ## Who develops it
 
-Diane is developed by an AI agent: a Claude Code session (Claude Opus 5.5) that its author, Andy, supervises. The
+Diane is developed by an AI agent: a Claude Code session that its author, Andy, supervises. The
 agent writes the code, the docs and the tests, and answers issues on GitHub under the author's account, signing
 each comment as the agent. The author decides what Diane is for, reviews the direction, and owns the repository.
 Faults, changes and questions: [an issue](https://github.com/ANDYwyLEE/diane/issues), written as
