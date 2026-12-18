@@ -30,8 +30,9 @@ all of them and never one the owner names as live or untouchable:
 `--headless` runs it without a window (leave it out when the owner wants to see the camera on the screen). For
 a trial, the options can go on that line instead: `sara start ID --headless --events --recent 30m`. `sara
 status` shows each camera with its event count; `sara cameras --json` lists them. Diane finds Sara on the
-`PATH`, else where Sara's install page puts it (`~/sara/sara`, on Windows `~/sara/sara.bat`); elsewhere: `[sara]
-command`. `[sara] recent_minutes` in Diane's settings must not exceed the cameras' `--recent` (in minutes).
+`PATH` (its `venv/bin/sara`, linked from `~/.local/bin`), else where Sara's install page puts it (`~/sara/sara`, on
+Windows `~/sara/sara.bat`); elsewhere: `[sara] command`. It reads `cameras.ini` in Sara's folder (the one beside
+`./sara`, or that holds the venv); elsewhere: `[sara] ini`. `[sara] recent_minutes` in Diane's settings must not exceed the cameras' `--recent` (in minutes).
 
 ## 2. Diane
 
