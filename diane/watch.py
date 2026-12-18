@@ -370,16 +370,22 @@ class Diane:
                 log.exception("verify %s: %s", vid, e)
 
     def localize(self, item: notify.Item) -> notify.Item:
-        """The item with its title and text in the languages of the channels that are not the site's (the small
-        model translates), when a channel will take it."""
+        """The item with its title and text in the languages of the channels that are not the site's, when a channel
+        will take it: what people read is Diane's own voice, so the operator's model translates it (a few messages a
+        day); the observer's when the operator cannot. Never sent in the site's language instead: a channel without
+        its translation gets the site's text only when neither model could."""
         langs = self.notifier.languages() - {self.s.language}
         if not langs or self.dry or not self.notifier.wants(item):
             return item
+        models = [m for m in ((self.operator.model if self.operator and not self.operator_over_budget() else None),
+                              self.observer) if m is not None]
         texts = {}
         for lang in sorted(langs):
-            t = translate.translate(self.observer, [item.title, item.text or ""], lang, self.ledger)
-            if t:
-                texts[lang] = {"title": t[0], "text": t[1]}
+            for m in models:
+                t = translate.translate(m, [item.title, item.text or ""], lang, self.ledger, source=self.s.language)
+                if t:
+                    texts[lang] = {"title": t[0], "text": t[1]}
+                    break
         return notify.replace(item, texts=texts or None)
 
     def morning_words(self, items: list[notify.Item], language: str, now: float) -> str | None:

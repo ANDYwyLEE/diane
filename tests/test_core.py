@@ -508,3 +508,25 @@ def test_the_same_thing_is_not_told_again_from_a_camera_for_three_hours():
     assert not _told_lately(told, notify.Item("incident", "lounge", "사람", severity=3, t_start=now,
                                               what=["cat_or_dog"], urgent=True), now)   # urgent always goes
     assert not _told_lately([(now - 60, {"other"}, 2)], cat, now)       # weightier than what was told
+
+
+def test_a_translation_still_in_the_source_script_is_no_translation():
+    from diane import llm, translate
+
+    class Echo:                       # a small model that hands the texts back, or half-translates them
+        name = "stub"
+
+        def __init__(self, answers):
+            self.answers, self.bodies = list(answers), []
+
+        def ask(self, system, content, schema):
+            self.bodies.append(content[0]["text"])
+            return llm.Reply(parsed=schema(texts=self.answers.pop(0)), usage=llm.Usage(), cost=0.0, ms=1, model="stub")
+
+    ko = ["리셉션에 들어온 고양이", "7시 조금 넘어서 리셉션에 고양이가 있었어요."]
+    echo = Echo([ko, ["Un chat à la réception", "Vers 7 h, un 고양이 était à la réception."]])
+    assert translate.translate(echo, ko, "fr", source="ko") is None
+    assert echo.bodies[0].startswith("Translate these 2 texts from Korean into French")
+    fr = ["Un chat à la réception", "Un peu après 7 h, un chat était à la réception."]
+    assert translate.translate(Echo([fr]), ko, "fr", source="ko") == fr
+    assert translate._foreign_script(["un chat"], "fr") is False and translate._foreign_script(["고양이"], "ja") is False
