@@ -477,6 +477,14 @@ used = float(os.environ.get("FAKE_USED", "0.4"))
 print(json.dumps({"type": "system", "apiKeySource": "none"}))
 print(json.dumps({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "isUsingOverage": False,
       "unifiedWindows": {"seven_day": {"utilization": used}, "five_hour": {"utilization": used / 2}}}}))
+sys.stdout.flush()
+if mode == "killed":                       # Diane stopping: the call is ended by a signal before its result
+    import signal
+    os.kill(os.getpid(), signal.SIGTERM)
+elif mode == "crash":
+    sys.exit("Error: something broke")
+elif mode == "login":
+    sys.exit("Invalid API key. Please run /login")
 if mode == "limit":
     print(json.dumps({"type": "result", "subtype": "success", "is_error": True,
                       "result": "Claude usage limit reached. Your limit will reset at 3pm"}))
@@ -557,3 +565,20 @@ def test_claude_code_at_its_limit_falls_back_or_fails(fake_claude, monkeypatch):
     with pytest.raises(llm.AskError) as e:
         m.ask("s", [llm.text("q")], Bird)
     assert e.value.unavailable and e.value.cost == 0.0
+
+
+@pytest.mark.parametrize("mode, unavailable", [("killed", False), ("crash", False), ("login", True)])
+def test_claude_code_without_an_answer_falls_back_only_when_refused(fake_claude, monkeypatch, mode, unavailable):
+    """A call ended by Diane's stop is no refusal, though the stream already told the rate limit (12-18 09:10: it went
+    to the API); claude's own words of the sign-in are."""
+    monkeypatch.setenv("FAKE_MODE", mode)
+    m = llm.Model({"provider": "claude-code", "model": "claude-haiku-5-5", "command": str(fake_claude)})
+    stand = Stand()
+    m.fallback = stand
+    if unavailable:
+        assert m.ask("s", [llm.text("q")], Bird).parsed.answer == "from the API" and stand.asked == 1
+        return
+    with pytest.raises(llm.AskError) as e:
+        m.ask("s", [llm.text("q")], Bird)
+    assert not e.value.unavailable and stand.asked == 0
+    assert ("signal 15" in str(e.value)) == (mode == "killed")

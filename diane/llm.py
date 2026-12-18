@@ -380,9 +380,15 @@ class Model:
                 result = r
         if result is None:
             tail = (p.stderr or p.stdout).strip().splitlines()
+            if p.returncode is not None and p.returncode < 0:     # killed (Diane stopping): no refusal, no fallback
+                raise self._fail(f"claude-code: stopped by signal {-p.returncode}", Usage(), self.name)
             err = self._fail("claude-code: " + (tail[-1][:200] if tail else f"exit {p.returncode}"), Usage(),
                              self.name)
-            err.unavailable = bool(_LIMIT_WORDS.search(" ".join(tail[-3:])))
+            # what claude says of a limit or the sign-in: its error words, not the stream's own events (each answer
+            # streams a rate_limit_event, which is no refusal: a stopped call was once taken for one, 12-18)
+            said = (p.stderr or "").strip().splitlines()[-3:] + [ln for ln in p.stdout.splitlines()[-3:]
+                                                                  if not ln.lstrip().startswith("{")]
+            err.unavailable = bool(_LIMIT_WORDS.search(" ".join(said)))
             raise err
         u = result.get("usage") or {}
         usage = Usage(int(u.get("input_tokens") or 0), int(u.get("output_tokens") or 0),
