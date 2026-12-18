@@ -32,7 +32,7 @@ the owner talks to Diane in Telegram. What reaches it:
   until the answer goes out.
 - `[Diane] ...` (the watcher), `[Developer] ...` (Diane's developer, when one works on the same machine).
 
-Its commands are in its `CLAUDE.md`, written once from [diane/session.md](../diane/session.md) and its own after
+Its commands are in its `CLAUDE.md`, written once from [src/diane/session.md](../src/diane/session.md) and its own after
 that. Guard rails stay in the code, not in the notes: a group hears from the session only within 15 minutes of a
 message there, or on the owner's word (`say --owner-asked`, within 30 minutes of his message in his private chat);
 the watcher announces second looks by the channels' rules; Claude Code's deny rules in the folder keep the session

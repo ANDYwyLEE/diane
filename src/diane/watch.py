@@ -67,7 +67,7 @@ class Diane:
         self.ledger = Ledger()
         self.policy = Policy.load()
         self.dry = dry                     # dry: no model calls (pictures, detector and ledger only)
-        self.observer = None if dry else llm.Model(self.s.observer)          # any provider: diane/llm.py
+        self.observer = None if dry else llm.Model(self.s.observer)          # any provider: src/diane/llm.py
         self.vision = Vision()
         self.episodes = Episodes(self.ledger)
         self.storm_reviewed: set[int] = set()
@@ -79,7 +79,7 @@ class Diane:
         self.pending: dict[str, list[dict]] = defaultdict(list)   # camera -> events waiting to be looked at
         self.told: dict[str, list[tuple[float, set, int]]] = defaultdict(list)  # camera -> (when, kinds, severity) sent
         self.recall_told()
-        self.session = session.Session(self.s) if self.s.session and not dry else None   # diane/session.py
+        self.session = session.Session(self.s) if self.s.session and not dry else None   # src/diane/session.py
         self.pending_lock = threading.Lock()
         self.ready: queue.Queue[str] = queue.Queue()               # cameras with something waiting
         self.verify_q: queue.Queue[int] = queue.Queue()

@@ -33,7 +33,7 @@ from pathlib import Path
 
 HOME = Path(__file__).resolve().parent.parent
 MODELS = {"site": None, "general": "yolo26x.pt", "open": "yoloe-26x-seg.pt"}
-MOVED = 0.02   # as diane/detector.py: a track whose centre travels less stood still
+MOVED = 0.02   # as src/diane/detector.py: a track whose centre travels less stood still
 WHOLE = 0.8    # a box over more of the picture is the picture itself (night noise)
 
 

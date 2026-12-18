@@ -29,7 +29,7 @@ for line in sys.stdin:
         out({"type": "result", "subtype": "success", "is_error": False, "duration_ms": 10, "result": ""})
         continue
     out({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash",
-                                                        "input": {"command": "diane.py rules"}}],
+                                                        "input": {"command": "diane rules"}}],
                                           "usage": {"input_tokens": 3, "cache_read_input_tokens": 1000,
                                                     "cache_creation_input_tokens": 20}}})
     if "SLEEP" in words:

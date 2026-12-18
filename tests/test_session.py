@@ -62,7 +62,7 @@ def test_the_host_hands_lines_to_claude_code_and_keeps_its_state_and_log(tmp_pat
     assert lines[0].startswith("[Diane] You start as Diane's session")
     assert lines[1:] == ["[Camera lounge 04:36:12 · look 1259] a second look SLEEP 1", "/compact"]   # one line
     log = se.screen()
-    assert "» [Camera lounge" in log and "⎿ Bash: diane.py rules" in log and "● ok: [Camera" in log and "✓ 2 s" in log
+    assert "» [Camera lounge" in log and "⎿ Bash: diane rules" in log and "● ok: [Camera" in log and "✓ 2 s" in log
     assert se.stop(wait_s=20) == "stopped"
     t.join(10)
     assert code == [0] and not se.alive() and se.state()["claude"] is None and se.stop() == "not running"
@@ -147,11 +147,12 @@ def test_the_sessions_first_notes_and_what_it_is_denied(tmp_path):
     notes = (tmp_path / "session" / "CLAUDE.md").read_text(encoding="utf-8")
     assert notes.startswith("# Diane") and "diane.py case" not in notes and "D case N" in notes and "{" not in notes
     d = notes.split("(D = `")[1].split("`")[0]
-    assert d.rsplit("/", 1)[-1] in ("diane", "diane.exe", "diane.py") and "\\" not in d   # one path, every shell
+    assert (d.rsplit("/", 1)[-1] in ("diane", "diane.exe") or d.endswith(" -m diane")) and "\\" not in d  # every shell
     deny = json.loads((tmp_path / "session" / ".claude" / "settings.json").read_text(encoding="utf-8"))
     deny = deny["permissions"]["deny"]
     assert "Read(~/.config/diane/**)" in deny and "Bash(git push:*)" in deny
-    assert any(r.startswith("Edit(//") and r.endswith("/diane/**)") for r in deny)
+    assert any(r.startswith("Edit(//") and r.endswith("/src/**)") for r in deny)
+    assert any(r.endswith("/pyproject.toml)") for r in deny)
     (tmp_path / "session" / "CLAUDE.md").write_text("# mine now", encoding="utf-8")
     se.prepare()                                                           # never written over
     assert (tmp_path / "session" / "CLAUDE.md").read_text(encoding="utf-8") == "# mine now"

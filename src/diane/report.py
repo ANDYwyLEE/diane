@@ -1,6 +1,6 @@
 """What Diane tells the owner: a report file per day (data/reports/DAY.md) that grows as things happen, a gallery
 page per day (data/reports/DAY.html: each real episode's picture and clips, opened straight from the disk), the
-morning summary of the night, and alerts that cannot wait (data/alerts.jsonl; the channels in diane/notify.py)."""
+morning summary of the night, and alerts that cannot wait (data/alerts.jsonl; the channels in src/diane/notify.py)."""
 from __future__ import annotations
 
 import json

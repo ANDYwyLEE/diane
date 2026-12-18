@@ -67,8 +67,7 @@ mkdir data && copy examples\diane.example.toml data\diane.toml
 
 `pip install -e .` installs Diane in the venv as the command `diane`, with the venv's Python:
 `venv/bin/diane` (Windows: `venv\Scripts\diane`, in cmd and PowerShell alike). The code stays in this folder, beside
-its `data/`, so a `git pull` updates it. pip warns of "folders in your working directory with the same name as your
-package": that folder is Diane's own code, and the warning changes nothing. Every `diane ...` below means that command.
+its `data/` (the code is in `src/diane/`), so a `git pull` updates it. Every `diane ...` below means that command.
 To call it as `diane` from anywhere, put a link in `~/.local/bin`, the folder for one's own commands (Linux puts it on
 the `PATH` at login when it exists; macOS needs it added): `ln -s "$PWD/venv/bin/diane" ~/.local/bin/diane`. Or, in place
 of the venv lines, `uv tool install -e .` (or `pipx install -e .`): that makes a venv of its own and puts `diane` in
@@ -168,7 +167,7 @@ Telegram can wait: without a channel, what would be sent goes to `data/alerts.js
 says "channels none"), and there is no chat.
 
 Another app: a `type = "command"` channel runs any program with the message (ntfy, Slack's webhook, e-mail). The
-chat itself is Telegram's; another chat app is a new listener beside `diane/chat.py`.
+chat itself is Telegram's; another chat app is a new listener beside `src/diane/chat.py`.
 
 ## 6. Run
 
@@ -259,7 +258,7 @@ program and its generic defaults; your site lives in `data/` and `~/.config/dian
 
 | where | what | in git |
 |---|---|---|
-| this repository | the code, the generic defaults (`diane/config.py`), the prompts, Diane's words in English, Korean and French, the example settings, the docs, tests with made-up cameras | yes |
+| this repository | the code, the generic defaults (`src/diane/config.py`), the prompts, Diane's words in English, Korean and French, the example settings, the docs, tests with made-up cameras | yes |
 | `data/diane.toml` (or `DIANE_CONFIG`) | your settings: the site's description and language, severity guide, cameras never to touch, models, budget, channels, chat | no |
 | `data/policy.json` | each camera's policy (regions, instructions, severity guide, trackers' words), written by the operator (Diane) | no |
 | `data/owner.json` | your notes | no |

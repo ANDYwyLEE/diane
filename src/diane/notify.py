@@ -497,7 +497,7 @@ class TelegramChannel(Channel):
         self.mask = _masker(token)
 
     @property
-    def token(self) -> str:             # for the chat listener in this process (diane/chat.py); never printed
+    def token(self) -> str:             # for the chat listener in this process (src/diane/chat.py); never printed
         return self._token
 
     @property

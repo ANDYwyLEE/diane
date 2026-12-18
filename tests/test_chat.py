@@ -9,7 +9,6 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 TOKEN = "123456:TEST-secret_token-abcdef"
 GROUP, OWNER, MEMBER, BOT = "-100777", "4242", "5151", 999

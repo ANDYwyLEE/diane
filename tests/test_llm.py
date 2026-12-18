@@ -13,7 +13,6 @@ from typing import Literal
 import pytest
 from pydantic import BaseModel, Field
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from diane import llm  # noqa: E402
 

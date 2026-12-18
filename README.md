@@ -131,22 +131,22 @@ The per-camera policy the operator writes lives in `data/policy.json`; every cha
 
 | file | does |
 |---|---|
-| `diane/cli.py` | the commands (`diane`, made by `pip install -e .` from `pyproject.toml`; `python diane.py` in the checkout) |
-| `diane/config.py` | the settings and their defaults |
-| `diane/watch.py` | the loop: events in, filter, local models, first look, episodes, second look, reviews |
-| `diane/llm.py` | the models, any provider: Claude's API (`anthropic`), a Claude subscription (`claude-code`), or OpenAI-compatible (`openai`) |
-| `diane/observer.py`, `diane/operator.py` | the observer (first look); the operator (second look, episodes, reviews) |
-| `diane/policy.py` | each camera's policy and free filter, the site's words, the owner's notes |
-| `diane/episodes.py` | what a person would call one happening |
-| `diane/detector.py`, `tools/vision_server.py` | the local object models behind one process (venv-detect) |
-| `diane/media.py` | keepsakes, timelapses, pruning |
-| `diane/report.py`, `diane/words.py` | the day's report and page, the morning summary; Diane's words (en, ko, fr; others translated once) |
-| `diane/translate.py` | the observer's model's translations for channels and chats in other languages |
-| `diane/notify.py` | the channels: Telegram, a command |
-| `diane/chat.py` | the chat: Telegram long polling, questions to answers, voice, files, the owner's corrections |
-| `diane/session.py`, `diane/session.md` | Diane's session: one Claude Code session fed over stream-json, its host, its first notes |
-| `diane/saracfg.py` | Sara's motion regions in its cameras.ini (only those options; a backup first) |
-| `diane/ledger.py` | the ledger (SQLite): events, verdicts, second looks, episodes, reviews, changes, labels, spend |
+| `src/diane/cli.py` | the commands (`diane`, made by `pip install -e .` from `pyproject.toml`; `python -m diane` too) |
+| `src/diane/config.py` | the settings and their defaults |
+| `src/diane/watch.py` | the loop: events in, filter, local models, first look, episodes, second look, reviews |
+| `src/diane/llm.py` | the models, any provider: Claude's API (`anthropic`), a Claude subscription (`claude-code`), or OpenAI-compatible (`openai`) |
+| `src/diane/observer.py`, `src/diane/operator.py` | the observer (first look); the operator (second look, episodes, reviews) |
+| `src/diane/policy.py` | each camera's policy and free filter, the site's words, the owner's notes |
+| `src/diane/episodes.py` | what a person would call one happening |
+| `src/diane/detector.py`, `tools/vision_server.py` | the local object models behind one process (venv-detect) |
+| `src/diane/media.py` | keepsakes, timelapses, pruning |
+| `src/diane/report.py`, `src/diane/words.py` | the day's report and page, the morning summary; Diane's words (en, ko, fr; others translated once) |
+| `src/diane/translate.py` | the observer's model's translations for channels and chats in other languages |
+| `src/diane/notify.py` | the channels: Telegram, a command |
+| `src/diane/chat.py` | the chat: Telegram long polling, questions to answers, voice, files, the owner's corrections |
+| `src/diane/session.py`, `src/diane/session.md` | Diane's session: one Claude Code session fed over stream-json, its host, its first notes |
+| `src/diane/saracfg.py` | Sara's motion regions in its cameras.ini (only those options; a backup first) |
+| `src/diane/ledger.py` | the ledger (SQLite): events, verdicts, second looks, episodes, reviews, changes, labels, spend |
 
 `data/` (the settings, ledger, policy, notes, pictures, media, reports) and `~/.config/diane/` (token, chat ids,
 people) are not in git: [what stays on your machine](docs/INSTALL.md#what-stays-on-your-machine).

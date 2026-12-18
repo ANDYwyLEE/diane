@@ -11,7 +11,6 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from diane import notify                                            # noqa: E402
 from diane.notify import Item, Notifier, cut, in_span, parse_span, telegram_chats   # noqa: E402

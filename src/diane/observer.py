@@ -1,5 +1,5 @@
 """The observer: Diane's first look. A small, fast model judges one motion event (or a burst of them) from Sara's
-pictures; what matters goes on to the operator (diane/operator.py)."""
+pictures; what matters goes on to the operator (src/diane/operator.py)."""
 from __future__ import annotations
 
 import time
@@ -54,7 +54,7 @@ Rules:
 """
 
 
-_image = llm.image          # a picture for any provider (diane/llm.py turns it into that provider's form)
+_image = llm.image          # a picture for any provider (src/diane/llm.py turns it into that provider's form)
 
 
 def pictures_dir(camera: str, t: float) -> Path:
@@ -118,7 +118,7 @@ def describe(camera: str, cam_info: dict, group: dict, policy_cam: dict, sheet: 
 
 
 def judge(model: llm.Model, content: list) -> tuple[Verdict, llm.Reply]:
-    """The observer's verdict on one event (any provider: diane/llm.py)."""
+    """The observer's verdict on one event (any provider: src/diane/llm.py)."""
     reply = model.ask(SYSTEM + "\n" + site_orders(), content, Verdict)
     v = reply.parsed
     v.severity = max(0, min(3, int(v.severity)))

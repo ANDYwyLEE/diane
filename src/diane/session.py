@@ -2,7 +2,7 @@
 
 The observer's first looks stay one-shot questions, and so does the operator's question when the session cannot
 answer. The session is the operator as a colleague who stays: one Claude Code session that keeps what it saw, said
-and was told today, with notes of its own (CLAUDE.md in its folder, written from diane/session.md the first time and
+and was told today, with notes of its own (CLAUDE.md in its folder, written from src/diane/session.md the first time and
 its own after that, Claude Code's memory, a journal) and Diane's commands (`diane case / decide / say / note ...`).
 
 Claude Code runs in print mode with stream-json input and output, the way its SDK drives it: one process that reads
@@ -77,13 +77,13 @@ def find_tool(name: str) -> str | None:
 
 def command() -> str:
     """How a shell runs Diane's commands: the `diane` command beside this Python (`pip install -e .` puts it in the
-    venv, `uv tool install` in its own), else this Python with the checkout's diane.py. Forward slashes: the same
-    path in a POSIX shell and in Git Bash (Claude Code's shell on Windows)."""
+    venv, `uv tool install` in its own), else this Python with -m diane. Forward slashes: the same path in a POSIX
+    shell and in Git Bash (Claude Code's shell on Windows)."""
     py = Path(sys.executable)
     for name in ("diane.exe", "diane") if os.name == "nt" else ("diane",):
         if (py.parent / name).is_file():
             return (py.parent / name).as_posix()
-    return f"{py.as_posix()} {(Path(__file__).resolve().parent.parent / 'diane.py').as_posix()}"
+    return f"{py.as_posix()} -m diane"
 
 
 def one_line(text: str, limit: int = 1500) -> str:
@@ -190,7 +190,7 @@ class Session:
 
     # -- its folder
     def prepare(self) -> None:
-        """The session's folder: its CLAUDE.md (from diane/session.md, once: after that it is the session's own), its
+        """The session's folder: its CLAUDE.md (from src/diane/session.md, once: after that it is the session's own), its
         journal, and Claude Code's settings there (what it is denied, whatever the permission mode allows)."""
         (self.folder / "journal").mkdir(parents=True, exist_ok=True)
         notes = self.folder / "CLAUDE.md"
@@ -203,7 +203,7 @@ class Session:
                                 encoding="utf-8")
 
     def first_notes(self) -> str:
-        diane = Path(__file__).resolve().parent.parent
+        diane = config.HOME
         text = (Path(__file__).with_name("session.md")).read_text(encoding="utf-8")
         return text.format(D=command(),
                            diane=diane.as_posix(), data=Path(config.DATA).as_posix(),
@@ -213,11 +213,11 @@ class Session:
 
     def denied(self) -> list[str]:
         """Claude Code's deny rules for the session: secrets, Diane's code (the developer's), pushing."""
-        diane = Path(__file__).resolve().parent.parent
+        diane = config.HOME
         rules = ["Read(~/.config/diane/**)", "Read(~/.claude/.credentials.json)", "Read(~/.config/anthropic/**)",
                  "Bash(git push:*)", "Bash(sudo:*)"]
-        for p in ("diane", "tests", "docs", "deploy", "examples", "tools", "diane.py", "pyproject.toml", "README.md"):
-            rules.append(f"Edit({rule_path(diane / p)}{'' if p.endswith(('.py', '.md')) else '/**'})")  # and Write
+        for p in ("src", "tests", "docs", "deploy", "examples", "tools", "pyproject.toml", "README.md"):
+            rules.append(f"Edit({rule_path(diane / p)}{'' if '.' in p else '/**'})")  # and Write
         return rules
 
     # -- Claude Code
@@ -273,8 +273,8 @@ class Session:
     def spawn_host(self) -> None:
         """`diane session run`, apart from this process: its own session (POSIX) or detached, out of the job an
         ssh session puts it in when Windows allows (it ends with the ssh session otherwise)."""
-        diane = Path(__file__).resolve().parent.parent
-        args = [sys.executable, str(diane / "diane.py"), "session", "run"]
+        diane = config.HOME
+        args = [sys.executable, "-m", "diane", "session", "run"]
         with open(self.run_dir / HOST_ERR, "ab") as err:
             kw = dict(cwd=str(diane), stdin=subprocess.DEVNULL, stdout=err, stderr=err, close_fds=True)
             if os.name == "nt":

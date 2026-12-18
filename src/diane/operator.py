@@ -1,6 +1,6 @@
 """The operator: Diane herself, the big model. It looks again at what the observer raised, tells each episode in one
 line, from time to time reviews each camera and rewrites its policy (and, where the owner allows, Sara's own motion
-regions), and answers the chat (diane/chat.py). Not to be confused with the supervisor, the coding agent that
+regions), and answers the chat (src/diane/chat.py). Not to be confused with the supervisor, the coding agent that
 installs and tunes Diane (docs/SUPERVISOR.md)."""
 from __future__ import annotations
 
@@ -182,7 +182,7 @@ class Operator:
         self.policy = policy
 
     def _ask(self, purpose: str, system: str, content: list, fmt):
-        """The operator's model (any provider: diane/llm.py); what it cost goes to the ledger, also when it fails."""
+        """The operator's model (any provider: src/diane/llm.py); what it cost goes to the ledger, also when it fails."""
         try:
             r = self.model.ask(system + "\n" + site_orders(), content, fmt)
         except llm.AskError as e:

@@ -35,7 +35,7 @@ local model as the observer, write `[site] about` and the notes in English, or c
 
 ## Diane's own words
 
-English, Korean and French come with Diane (`diane/words.py`, `diane/notify.py`). For any other language in use
+English, Korean and French come with Diane (`src/diane/words.py`, `src/diane/notify.py`). For any other language in use
 (the site's, a channel's, a person's), Diane asks the observer's model once, at start, to translate the English words,
 and keeps them in `data/words/<code>.json`. That file is yours: correct a word there and Diane keeps it. A word
 whose `{places}` the translation changed stays English. Until a translation works, the words are English.

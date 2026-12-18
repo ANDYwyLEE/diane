@@ -20,7 +20,7 @@
                                   id (never shown) for [notify]
   diane prune                     deletes pictures and media older than the settings keep
   diane session start|stop|status|screen|send TEXT   Diane's session: one lasting Claude Code session that takes
-                                  the second looks and the chat (diane/session.py; `session run` is its host, for
+                                  the second looks and the chat (src/diane/session.py; `session run` is its host, for
                                   a service)
   diane rules | case LOOK | decide LOOK ... | say --to WHO TEXT | dev TEXT   the session's commands: the rules of a
                                   second look, its case, its answer, a message, a word to Diane's developer

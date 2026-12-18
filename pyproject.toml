@@ -23,8 +23,8 @@ Homepage = "https://github.com/ANDYwyLEE/diane"
 [project.scripts]
 diane = "diane.cli:main"
 
-[tool.setuptools]
-packages = ["diane"]
+[tool.setuptools.packages.find]
+where = ["src"]
 
 [tool.setuptools.package-data]
 diane = ["*.md"]

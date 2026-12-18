@@ -15,7 +15,7 @@ import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
-HOME = Path(__file__).resolve().parent.parent
+HOME = Path(__file__).resolve().parents[2]      # the checkout (src/diane/ is the code): data/, venv-detect, tools
 DATA = Path(os.environ.get("DIANE_DATA", HOME / "data"))
 
 log = logging.getLogger("diane")
@@ -92,9 +92,9 @@ class Settings:
     keep_false_clips: bool = False          # keep the tracking clip of a first look that found nothing real
     timelapse_from_s: float = 180.0         # an episode at least this long gets a timelapse
     timelapse_seconds: float = 30.0         # how long the timelapse plays
-    # [notify]: the owner's channels (diane/notify.py); none: messages go only to data/alerts.jsonl
+    # [notify]: the owner's channels (src/diane/notify.py); none: messages go only to data/alerts.jsonl
     notify: dict = field(default_factory=dict)
-    # [chat]: Diane answers in its Telegram chats (diane/chat.py)
+    # [chat]: Diane answers in its Telegram chats (src/diane/chat.py)
     chat: bool = False
     chat_channel: str = ""                  # the Telegram channel whose bot listens; empty: the first one
     chat_owners: list[str] = field(default_factory=list)  # Telegram user ids who may correct Diane from the chat
@@ -115,7 +115,7 @@ class Settings:
     voice_language: str = ""                # empty: detected (the site's language when unsure)
     voice_base_url: str = "https://api.openai.com/v1"
     voice_api_key_env: str = "OPENAI_API_KEY"
-    # Diane's session (diane/session.py): one lasting Claude Code session that takes the second looks and the chat
+    # Diane's session (src/diane/session.py): one lasting Claude Code session that takes the second looks and the chat
     session: bool = False                   # off: the one-shot questions only
     session_folder: str = "~/.local/share/diane/session"   # its CLAUDE.md, journal, Claude Code settings and the
                                             # host's files in run/ (never inside the repository)

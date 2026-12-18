@@ -1,6 +1,6 @@
 """The chat: Diane answers people in its Telegram chats.
 
-The bot of a Telegram channel (diane/notify.py) listens by long polling (no public address needed). In a private chat
+The bot of a Telegram channel (src/diane/notify.py) listens by long polling (no public address needed). In a private chat
 it answers the owners; in its groups (the chats of the Telegram channels with the same bot), what is meant for it: a
 /command, @its_name, a reply to one of its messages, or a message starting with one of [chat] names. Messages from
 any other chat are left unread.
@@ -468,7 +468,7 @@ class Listener:
                  session=None):
         self.s = config.current()
         self.notifier, self.asker, self.vision = notifier, asker, vision
-        self.session = session      # Diane's session (diane/session.py): when it runs, messages go to it, not the asker
+        self.session = session      # Diane's session (src/diane/session.py): when it runs, messages go to it, not the asker
         self.stop = stop or threading.Event()
         tg = [c for c in notifier.channels if isinstance(c, notify.TelegramChannel)]
         main = next((c for c in tg if c.name == self.s.chat_channel), tg[0] if tg else None)
@@ -519,7 +519,7 @@ class Listener:
         return False, text
 
     def typing(self) -> None:
-        """'typing...' in each chat whose message the session is working on (diane/session.py's flags)."""
+        """'typing...' in each chat whose message the session is working on (src/diane/session.py's flags)."""
         from . import session
         while not self.stop.wait(TYPING_EVERY_S):
             try:
