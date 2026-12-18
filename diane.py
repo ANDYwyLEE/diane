@@ -20,8 +20,10 @@
   diane telegram-setup [--wait S] after writing to your bot once (or while waiting S s for it): saves the chat
                                   id (never shown) for [notify]
   diane prune                     deletes pictures and media older than the settings keep
-  diane mind start|stop|status|send TEXT   Diane's mind: one lasting Claude Code session in tmux (diane/mind.py)
-  diane rules | case LOOK | decide LOOK ... | say --to WHO TEXT | dev TEXT   the mind's commands: the rules of a
+  diane session start|stop|status|screen|send TEXT   Diane's session: one lasting Claude Code session that takes
+                                  the second looks and the chat (diane/session.py; `session run` is its host, for
+                                  a service)
+  diane rules | case LOOK | decide LOOK ... | say --to WHO TEXT | dev TEXT   the session's commands: the rules of a
                                   second look, its case, its answer, a message, a word to Diane's developer
 """
 from __future__ import annotations
@@ -291,7 +293,7 @@ def cmd_rules(a) -> None:
     from diane.operator import MESSAGE_RULE, VERIFY_SYSTEM
     from diane.policy import site_orders
     print(VERIFY_SYSTEM.strip(), MESSAGE_RULE.strip(), site_orders().strip(),
-          "In Diane's mind, the second look's answer is given with: " + DECIDE_SYNTAX, sep="\n\n")
+          "In Diane's session, the second look's answer is given with: " + DECIDE_SYNTAX, sep="\n\n")
 
 
 def cmd_case(a) -> None:
@@ -334,7 +336,7 @@ def cmd_decide(a) -> None:
 
 
 def cmd_say(a) -> None:
-    from diane import mind, notify
+    from diane import notify, session
     s = config.current()
     n = notify.Notifier({"quiet_hours": s.quiet_hours, **s.notify}, config.DATA, s.language)
     item = notify.Item(kind="message", camera="", title=" ".join(a.text), text="", t_start=time.time(),
@@ -344,19 +346,17 @@ def cmd_say(a) -> None:
         ch = n.channel(a.to)
         own = Path(str(ch.cfg.get("chat_id_file") or "")).expanduser()
         owner = bool(s.chat_owners_file) and own == Path(s.chat_owners_file).expanduser()
-        if not (ch.auto or owner or a.to == "owner") and not mind.may_answer(a.to):
+        if not (ch.auto or owner or a.to == "owner") and not session.may_answer(a.to):
             if not a.owner_asked:
                 sys.exit(f"{a.to} takes no announcement now: answer there only within "
-                         f"{mind.ANSWER_WINDOW_S / 60:.0f} minutes of a question asked there, or, when the owner "
+                         f"{session.ANSWER_WINDOW_S / 60:.0f} minutes of a question asked there, or, when the owner "
                          f"asked for this message in his private chat, add --owner-asked")
-            said = mind.Mind(s).console_word()
-            if not (mind.may_answer(mind.OWNER_WORD, window=mind.OWNER_WINDOW_S)
-                    or (said and time.time() - said < mind.OWNER_WINDOW_S)):
-                sys.exit(f"--owner-asked: the owner has not written in his private chat or in your console in the "
-                         f"last {mind.OWNER_WINDOW_S / 60:.0f} minutes; ask him first")
+            if not session.may_answer(session.OWNER_WORD, window=session.OWNER_WINDOW_S):
+                sys.exit(f"--owner-asked: the owner has not written in his private chat in the last "
+                         f"{session.OWNER_WINDOW_S / 60:.0f} minutes; ask him first")
             logging.getLogger("diane").warning("say: to %s on the owner's word (a channel that takes no announcement now)", a.to)
         print({a.to: n.send_to(a.to, item)})
-        mind.typing_stop(getattr(ch, "chat", ""))
+        session.typing_stop(getattr(ch, "chat", ""))
         return
     uid = next((u for u, p in config.people().items() if p["handle"] == a.to), None)
     tg = next((c for c in n.channels if isinstance(c, notify.TelegramChannel)), None)
@@ -365,39 +365,41 @@ def cmd_say(a) -> None:
     ch = notify.TelegramChannel("person", {**tg.cfg, "chat_id": uid, "chat_id_file": None}, s.lang)
     n.channels.append(ch)
     print({a.to: n.send_to("person", item)})
-    mind.typing_stop(uid)
+    session.typing_stop(uid)
 
 
 def cmd_dev(a) -> None:
-    from diane import mind
+    from diane import session
     text = sys.stdin.read() if a.text == ["-"] else " ".join(a.text)
-    how, f = mind.to_developer(text)
-    if how == "submitted":
-        print(f"the developer has it: {f}")
-    elif how == "queued":
-        print(f"kept in {f}; the developer's session did not take the line now (busy or not running): it reads the "
-              "outbox when it next looks")
+    how, f = session.to_developer(text)
+    if how == "kept":
+        print(f"kept in {f}; {config.current().session_developer.strip()} reads the outbox on this machine")
     else:
-        print(f"kept in {f}; no developer on this machine: open an issue at {mind.ISSUES} (public: no addresses, "
+        print(f"kept in {f}; no developer on this machine: open an issue at {session.ISSUES} (public: no addresses, "
               "passwords, tokens, ids, plates, names or pictures of people)")
 
 
-def cmd_mind(a) -> None:
-    from diane import mind
-    m = mind.Mind()
+def cmd_session(a) -> None:
+    from diane import session
+    se = session.Session()
     if a.action == "start":
-        print(m.start())
+        print(se.start())
+    elif a.action == "run":                 # the host, in the foreground: what a service runs
+        sys.exit(session.Host(se).run())
     elif a.action == "stop":
-        print(m.stop())
+        print(se.stop())
     elif a.action == "status":
-        n = m.context_tokens()
-        print(f"{'running' if m.alive() else 'not running'}; context {n if n is not None else '?'} tokens; "
-              f"folder {m.folder}; attach: {m.attach_line()} (Ctrl-b d leaves it); its screen: diane.py mind screen")
+        st, n = se.state(), se.context_tokens()
+        up = se.alive()
+        print(f"{('running, ' + ('working on a turn' if st.get('busy') else 'waiting')) if up else 'not running'}; "
+              f"context {n if n is not None else '?'} tokens; {st.get('turns') or 0} turns since "
+              f"{time.strftime('%m-%d %H:%M', time.localtime(st['started'])) if st.get('started') else '?'}; "
+              f"folder {se.folder}; its log: diane.py session screen")
     elif a.action == "screen":
-        print(m.plain_screen())
+        print(se.screen())
     elif a.action == "send":
         line = " ".join(a.text)
-        print(m.type_line(mind.one_line(line if line.startswith("[") else "[Diane] " + line)))
+        print("sent" if se.submit(line if line.startswith("[") else "[Diane] " + line) else "not running")
 
 
 def main() -> None:
@@ -430,10 +432,10 @@ def main() -> None:
     p.add_argument("--wait", type=float, default=0, help="seconds to wait for the first message to the bot")
     p.set_defaults(f=cmd_telegram_setup)
     sub.add_parser("prune").set_defaults(f=cmd_prune)
-    sub.add_parser("rules", help="how second looks and messages are weighed (for Diane's mind)").set_defaults(f=cmd_rules)
+    sub.add_parser("rules", help="how second looks and messages are weighed (for Diane's session)").set_defaults(f=cmd_rules)
     p = sub.add_parser("case", help="a second look's case: text and pictures"); p.add_argument("look", type=int)
     p.set_defaults(f=cmd_case)
-    p = sub.add_parser("decide", help="a second look's answer (Diane's mind)"); p.add_argument("look", type=int)
+    p = sub.add_parser("decide", help="a second look's answer (Diane's session)"); p.add_argument("look", type=int)
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("--confirmed", dest="real", action="store_true",
                    help="the first look was right: something real of that kind and weight happened")
@@ -444,16 +446,17 @@ def main() -> None:
     p.add_argument("--report", required=True); p.add_argument("--message", default="")
     p.add_argument("--notify-now", action="store_true"); p.add_argument("--ongoing", action="store_true")
     p.add_argument("--best", choices=["sheet", "zoom", "around", "now"], default="zoom"); p.set_defaults(f=cmd_decide)
-    p = sub.add_parser("say", help="a message now from Diane's mind"); p.add_argument("text", nargs="+")
+    p = sub.add_parser("say", help="a message now from Diane's session"); p.add_argument("text", nargs="+")
     p.add_argument("--to", required=True); p.add_argument("--picture"); p.add_argument("--video")
     p.add_argument("--owner-asked", action="store_true",
-                   help="the owner asked for this message in his private chat or in the console (in the last 30 "
+                   help="the owner asked for this message in his private chat (in the last 30 "
                         "minutes): it may go to a channel that takes no announcement now; logged")
     p.set_defaults(f=cmd_say)
-    p = sub.add_parser("dev", help="the mind's word to Diane's developer (TEXT, or - for standard input)")
+    p = sub.add_parser("dev", help="the session's word to Diane's developer (TEXT, or - for standard input)")
     p.add_argument("text", nargs="+"); p.set_defaults(f=cmd_dev)
-    p = sub.add_parser("mind", help="Diane's mind session"); p.add_argument("action", choices=["start", "stop", "status", "screen", "send"])
-    p.add_argument("text", nargs="*"); p.set_defaults(f=cmd_mind)
+    p = sub.add_parser("session", help="Diane's session (run: its host, in the foreground)")
+    p.add_argument("action", choices=["start", "stop", "status", "screen", "send", "run"])
+    p.add_argument("text", nargs="*"); p.set_defaults(f=cmd_session)
     a = ap.parse_args()
     from diane import words
     words.load_all()

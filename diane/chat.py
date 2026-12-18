@@ -465,10 +465,10 @@ class Listener:
     """Long polling on one bot; each message meant for Diane is answered by a worker, one at a time per chat."""
 
     def __init__(self, notifier: notify.Notifier, asker: Asker, vision=None, stop: threading.Event | None = None,
-                 mind=None):
+                 session=None):
         self.s = config.current()
         self.notifier, self.asker, self.vision = notifier, asker, vision
-        self.mind = mind            # Diane's mind (diane/mind.py): when it runs, the messages go to it, not the asker
+        self.session = session      # Diane's session (diane/session.py): when it runs, messages go to it, not the asker
         self.stop = stop or threading.Event()
         tg = [c for c in notifier.channels if isinstance(c, notify.TelegramChannel)]
         main = next((c for c in tg if c.name == self.s.chat_channel), tg[0] if tg else None)
@@ -519,11 +519,11 @@ class Listener:
         return False, text
 
     def typing(self) -> None:
-        """'typing...' in each chat whose message the mind is working on (diane/mind.py's flags)."""
-        from . import mind
+        """'typing...' in each chat whose message the session is working on (diane/session.py's flags)."""
+        from . import session
         while not self.stop.wait(TYPING_EVERY_S):
             try:
-                for chat in mind.typing_chats(self.mind.busy):
+                for chat in session.typing_chats(self.session.busy):
                     self.bot.action(chat, "typing")
             except Exception as e:
                 log.debug("chat: typing: %s", e)
@@ -531,7 +531,7 @@ class Listener:
     def run(self) -> None:
         for _ in range(2):
             threading.Thread(target=self.worker, name="chat", daemon=True).start()
-        if self.mind is not None:
+        if self.session is not None:
             threading.Thread(target=self.typing, name="typing", daemon=True).start()
         backoff = 5
         while not self.stop.is_set():
@@ -630,8 +630,8 @@ class Listener:
             return
         ok, text = self.meant(m)
         if not ok:
-            if self.mind is not None and not private and chat in self.chats():
-                self.q.put((chat, m, text, False))      # overheard: the mind hears all of its groups, answers none
+            if self.session is not None and not private and chat in self.chats():
+                self.q.put((chat, m, text, False))      # overheard: the session hears all its groups, answers none
             return
         self.q.put((chat, m, text, True))
 
@@ -698,8 +698,8 @@ class Listener:
                 if q.problem:
                     self.bot.text(chat, q.problem, mid)
                 return
-            if self.mind is not None and self.to_mind(chat, m, q, person):
-                log.info("chat: %s's message went to the mind", "the owner" if owner else
+            if self.session is not None and self.to_session(chat, m, q, person):
+                log.info("chat: %s's message went to the session", "the owner" if owner else
                          "someone known" if person else "a member")
                 return
             hist = self.history.setdefault(chat, deque(maxlen=2 * max(0, self.s.chat_history)))
@@ -714,7 +714,7 @@ class Listener:
                  "the owner" if owner else "someone known" if person else "a member", time.time() - t0, out.cost, len(out.photos), len(out.videos))
 
     def overheard(self, chat: str, m: dict, text: str) -> None:
-        """A group's message that does not address Diane: to the mind as heard (mention=n), without 'typing...' (the
+        """A group's message that does not address Diane: to the session as heard (mention=n), without 'typing...' (the
         owner's word 12-18: "단톡방 메세지 모두 네가 청취해"; she answers what is meant for her by context)."""
         sender = str((m.get("from") or {}).get("id"))
         person = config.people().get(sender)
@@ -726,13 +726,13 @@ class Listener:
         if reply:
             q.replied = reply.get("text") or reply.get("caption") or ""
         if q.text or q.heard or q.pictures or q.files:
-            if self.to_mind(chat, m, q, person, meant=False):
-                log.info("chat: a group's message went to the mind (overheard)")
+            if self.to_session(chat, m, q, person, meant=False):
+                log.info("chat: a group's message went to the session (overheard)")
 
-    def to_mind(self, chat: str, m: dict, q: Question, person: dict | None, meant: bool = True) -> bool:
-        """The message as one line to Diane's mind, who answers with `diane.py say`. False: the mind is not running
+    def to_session(self, chat: str, m: dict, q: Question, person: dict | None, meant: bool = True) -> bool:
+        """The message as one line to Diane's session, which answers with `diane.py say`. False: it is not running
         (the asker answers)."""
-        from . import mind
+        from . import session
         if q.owner:
             who = "owner" + (f" ({person['name']})" if person and person.get("name") else "")
         elif person:
@@ -746,21 +746,21 @@ class Listener:
             about = ""
             if q.replied_ref and q.replied_ref.get("episode"):
                 about = f" about episode {q.replied_ref['episode']}"
-            text += f" (replying to the message{about}: «{mind.one_line(q.replied, 200)}»)"
-        text += "".join(f" ({mind.one_line(f, 300)})" for f in q.files)
+            text += f" (replying to the message{about}: «{session.one_line(q.replied, 200)}»)"
+        text += "".join(f" ({session.one_line(f, 300)})" for f in q.files)
         kind = "voice" if q.heard else f"Image {len(q.pictures)}" if q.pictures else ""
-        line = mind.telegram_line(who, text, where, mention=bool(where) and meant, kind=kind, files=q.pictures)
-        if not self.mind.submit(line):
+        line = session.telegram_line(who, text, where, mention=bool(where) and meant, kind=kind, files=q.pictures)
+        if not self.session.submit(line):
             return False
         if not meant:                       # overheard: no "typing...", but she may answer what is meant for her by
             if where:                       # context (the owner's word 12-18 16:26), within the question window
-                mind.asked(where)
+                session.asked(where)
             return True
-        mind.typing_start(chat)             # "typing..." until `diane.py say` answers here (or her turn ends)
+        session.typing_start(chat)             # "typing..." until `diane.py say` answers here (or her turn ends)
         if where:
-            mind.asked(where)
+            session.asked(where)
         elif q.owner:
-            mind.asked(mind.OWNER_WORD)     # what he asks here may be posted elsewhere: diane.py say --owner-asked
+            session.asked(session.OWNER_WORD)     # what he asks here may be posted elsewhere: diane.py say --owner-asked
         return True
 
     def send(self, chat: str, mid: int | None, out: Out, typing: Typing | None = None) -> None:

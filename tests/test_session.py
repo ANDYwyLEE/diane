@@ -1,0 +1,300 @@
+"""Diane's session (diane/session.py) without Claude Code: its host fed and read through a stand-in that speaks
+stream-json (tests/fake_claude.py), the lines it is handed, the second looks it takes and the one-shot question
+when it does not answer."""
+import json
+import os
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+FAKE = Path(__file__).with_name("fake_claude.py")
+
+
+@pytest.fixture(autouse=True)
+def data(tmp_path, monkeypatch):
+    monkeypatch.setenv("DIANE_DATA", str(tmp_path / "data"))
+    import importlib
+    from diane import config
+    importlib.reload(config)
+    monkeypatch.setattr(config, "DATA", tmp_path / "data")
+    return tmp_path
+
+
+def settings(tmp_path):
+    from diane import config
+    s = config.Settings()
+    s.session_folder = str(tmp_path / "session")
+    s.session_command = [sys.executable, str(FAKE)]
+    return s
+
+
+def until(cond, timeout=15.0):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        if cond():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_the_host_hands_lines_to_claude_code_and_keeps_its_state_and_log(tmp_path, monkeypatch):
+    from diane import session
+    heard = tmp_path / "heard.txt"
+    monkeypatch.setenv("FAKE_CLAUDE_HEARD", str(heard))
+    se = session.Session(settings(tmp_path))
+    assert not se.alive() and not se.submit("[Diane] nobody there")          # not running: the one-shot way
+    host = session.Host(se)
+    code = []
+    t = threading.Thread(target=lambda: code.append(host.run()), daemon=True)
+    t.start()
+    assert until(lambda: se.alive() and se.state().get("session_id") == "fake-session")
+    assert until(lambda: not se.busy())                                       # the first words: read your notes
+    assert se.submit("[Camera lounge 04:36:12 · look 1259] a second look\nSLEEP 1")
+    assert until(se.busy, 5)                                                  # a turn under way: "typing..."
+    assert until(lambda: not se.busy(), 10)
+    assert se.context_tokens() == 1235                                        # the last answer's usage
+    assert se.submit("/compact")
+    assert until(lambda: "compacted" in se.screen())
+    lines = heard.read_text(encoding="utf-8").splitlines()
+    assert lines[0].startswith("[Diane] You start as Diane's session")
+    assert lines[1:] == ["[Camera lounge 04:36:12 · look 1259] a second look SLEEP 1", "/compact"]   # one line
+    log = se.screen()
+    assert "» [Camera lounge" in log and "⎿ Bash: diane.py rules" in log and "● ok: [Camera" in log and "✓ 2 s" in log
+    assert se.stop(wait_s=20) == "stopped"
+    t.join(10)
+    assert code == [0] and not se.alive() and se.state()["claude"] is None and se.stop() == "not running"
+
+
+def test_the_host_ends_when_claude_code_does(tmp_path):
+    from diane import session
+    se = session.Session(settings(tmp_path))
+    host = session.Host(se)
+    code = []
+    t = threading.Thread(target=lambda: code.append(host.run()), daemon=True)
+    t.start()
+    assert until(se.alive)
+    se.submit("[Diane] EXIT 3")
+    t.join(15)
+    assert code == [1] and not se.alive() and se.state()["exit"] == 3        # a service starts a fresh one
+    assert "Claude Code exited with 3" in se.screen()
+
+
+def test_start_puts_the_host_in_the_background_and_stop_ends_it(tmp_path, monkeypatch):
+    from diane import session
+    s = settings(tmp_path)
+    toml = tmp_path / "diane.toml"
+    toml.write_text(f"[session]\nenabled = true\nfolder = {json.dumps(s.session_folder)}\n"
+                    f"command = {json.dumps(s.session_command)}\n", encoding="utf-8")
+    monkeypatch.setenv("DIANE_CONFIG", str(toml))
+    se = session.Session(s)
+    assert se.start(wait_s=30) == "started"
+    try:
+        assert se.start() == "running" and se.submit("[Diane] hello")
+        assert until(lambda: "● ok: [Diane] hello" in se.screen())
+    finally:
+        assert se.stop(wait_s=30) == "stopped"
+
+
+def test_claude_code_is_run_in_print_mode_with_the_owners_subscription(tmp_path, monkeypatch):
+    from diane import config, session
+    s = config.Settings()
+    s.session_folder = str(tmp_path / "session")
+    se = session.Session(s)
+    monkeypatch.setattr(session, "find_tool", lambda name: "/opt/claude/bin/claude")
+    cmd = se.command()
+    assert cmd[0] == "/opt/claude/bin/claude" and cmd[1:7] == ["-p", "--input-format", "stream-json",
+                                                             "--output-format", "stream-json", "--verbose"]
+    assert "auto" in cmd and "--strict-mcp-config" in cmd and cmd[-2:] == ["--effort", "high"]
+    for k, v in (("ANTHROPIC_API_KEY", "k"), ("CLAUDECODE", "1"), ("CLAUDE_CODE_SESSION_ID", "x"),
+                 ("CLAUDE_CODE_MESSAGING_SOCKET", "/s"), ("CLAUDE_CODE_USE_BEDROCK", "1")):
+        monkeypatch.setenv(k, v)
+    env = se.env()
+    assert "ANTHROPIC_API_KEY" not in env and "CLAUDECODE" not in env and "CLAUDE_CODE_SESSION_ID" not in env
+    assert "CLAUDE_CODE_MESSAGING_SOCKET" not in env and env["CLAUDE_CODE_USE_BEDROCK"] == "1"
+    assert env["PATH"].split(os.pathsep)[0] == str(Path("/opt/claude/bin")) and env["DISABLE_AUTOUPDATER"] == "1"
+
+
+def test_lines_are_one_safe_line():
+    from diane import session
+    assert session.one_line("a\nb\t c\x07") == "a b c"
+    line = session.telegram_line("Marie (marie, réception)", "Le chat est où ?\nmerci", "events", mention=True)
+    assert line == "[Telegram - Marie (marie, réception) @events, mention=y] Le chat est où ? merci"
+    assert session.telegram_line("owner", "regarde", kind="Image 1", files=["/p/a.jpg"]) == \
+        "[Telegram(Image 1) - owner] regarde — files: /p/a.jpg"
+    row = {"t_from": time.mktime((2026, 12, 18, 4, 36, 12, 0, 0, -1)), "camera": "lounge", "id": 1259,
+           "what": "person", "severity": 3, "label": "새벽 라운지 소파에 사람"}
+    assert session.camera_line(row) == ("[Camera lounge 04:36:12 · look 1259] a second look: the first look says "
+                                        "person, s3, «새벽 라운지 소파에 사람» → case 1259")
+
+
+def test_a_group_hears_from_the_session_only_soon_after_a_question_there():
+    from diane import session
+    now = 1797580000.0
+    assert not session.may_answer("events", now)
+    session.asked("events", now)
+    assert session.may_answer("events", now + 60) and not session.may_answer("events",
+                                                                              now + session.ANSWER_WINDOW_S + 1)
+
+
+def test_the_sessions_first_notes_and_what_it_is_denied(tmp_path):
+    from diane import session
+    s = settings(tmp_path)
+    se = session.Session(s)
+    se.prepare()
+    notes = (tmp_path / "session" / "CLAUDE.md").read_text(encoding="utf-8")
+    assert notes.startswith("# Diane") and "diane.py case" not in notes and "D case N" in notes and "{" not in notes
+    assert "\\" not in notes.split("(D = `")[1].split("`")[0]                 # one path for every shell
+    deny = json.loads((tmp_path / "session" / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    deny = deny["permissions"]["deny"]
+    assert "Read(~/.config/diane/**)" in deny and "Bash(git push:*)" in deny
+    assert any(r.startswith("Edit(//") and r.endswith("/diane/**)") for r in deny)
+    (tmp_path / "session" / "CLAUDE.md").write_text("# mine now", encoding="utf-8")
+    se.prepare()                                                           # never written over
+    assert (tmp_path / "session" / "CLAUDE.md").read_text(encoding="utf-8") == "# mine now"
+    assert session.rule_path(Path("/home/a/diane/diane")) == "//home/a/diane/diane"
+    assert session.rule_path("C:\\Users\\a\\diane\\diane") == "//c/Users/a/diane/diane"
+
+
+def test_the_old_mind_settings_are_read_as_the_sessions(tmp_path, caplog):
+    from diane import config
+    toml = tmp_path / "diane.toml"
+    toml.write_text('[mind]\nenabled = true\nsession = "diane"\nremote_control = true\nanswer_seconds = 200\n'
+                    'developer = "tmux:creator-bot"\n', encoding="utf-8")
+    s = config.Settings.load(toml)
+    assert s.session and s.session_answer_s == 200 and s.session_developer == "tmux:creator-bot"
+    said = caplog.text
+    assert "[mind] is now [session]" in said and "remote_control is no longer read" in said
+    assert "is not a setting" not in said
+
+
+def test_the_context_says_when_to_compact(tmp_path):
+    from diane import session
+    se = session.Session(settings(tmp_path))
+    se.run_dir.mkdir(parents=True)
+    (se.run_dir / session.STATE).write_text(json.dumps({"claude": 1, "beat": time.time(), "context": 251005}),
+                                            encoding="utf-8")
+    assert se.context_tokens() == 251005 and se.alive()
+    assert se.maybe_compact(now=10_000.0)
+    assert [f.read_text(encoding="utf-8") for f in (se.run_dir / session.INBOX).glob("*.line")] == ["/compact"]
+    assert not se.maybe_compact(now=10_000.0 + 60)                        # not again so soon
+    (se.run_dir / session.STATE).write_text(json.dumps({"claude": 1, "beat": time.time() - 60}), encoding="utf-8")
+    assert not se.alive() and not se.submit("[Diane] x")                  # a stale state: no host runs
+
+
+def test_second_looks_go_to_the_session_and_fall_back_when_it_does_not_decide(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from diane import config
+    from diane.ledger import Ledger
+    from diane.watch import Diane
+    led = Ledger(tmp_path / "l.sqlite3")
+    t = time.time()
+    v1 = led.insert("verdicts", event_id=1, camera="lounge", model="m", real=1, what="person", severity=3,
+                    t_from=t, t_to=t + 5, created=t)
+    v2 = led.insert("verdicts", event_id=2, camera="lounge", model="m", real=1, what="person", severity=3,
+                    t_from=t, t_to=t + 5, created=t)
+    d = Diane.__new__(Diane)
+    d.ledger, d.s = led, config.Settings()
+    after, asked = [], []
+    d.after_second_look = lambda row, iid: after.append((row["id"], iid))
+    d.info = lambda cam: {}
+    d.operator = SimpleNamespace(verify=lambda row, info: asked.append(row["id"]) or 99)
+    told = []
+    d.tell_session_of = lambda row, iid, waited: told.append((row["id"], iid))
+    waiting = {v1: t, v2: t}
+    i1 = led.insert("incidents", camera="lounge", verdict_id=v1, confirmed=0, severity=0, label="un chat",
+                    created=t + 30)                                       # the session's `diane.py decide`
+    d.session_answers(waiting, now=t + 31)
+    assert after == [(v1, i1)] and waiting == {v2: t} and not asked
+    d.session_answers(waiting, now=t + 91)                               # severity 3: 90 s at most
+    assert asked == [v2] and after[-1] == (v2, 99) and not waiting
+    assert told == [(v2, 99)]                                             # it hears what went in its name
+    led.update("verdicts", v2, severity=2)
+    waiting = {v2: t}
+    d.session_answers(waiting, now=t + 91)
+    assert waiting == {v2: t}                                             # severity 2 may take its time
+    d.session_answers(waiting, now=t + d.s.session_answer_s + 1)
+    assert asked == [v2, v2] and not waiting
+
+
+def test_record_keeps_a_second_look_whoever_gave_it(tmp_path):
+    from diane import config
+    from diane.ledger import Ledger
+    from diane.operator import Operator, Verification
+    from diane.policy import Policy
+    led = Ledger(tmp_path / "l.sqlite3")
+    vid = led.insert("verdicts", event_id=1, camera="lounge", model="m", real=1, what="person", severity=3,
+                     t_from=1.0, t_to=2.0, sheet="/p/s.jpg", zoom="/p/z.jpg", created=1.0)
+    op = Operator(None, config.Settings(), led, Policy())
+    out = Verification(confirmed=False, severity=5, label="un chat", ongoing=False, notify_now=False,
+                       report="r", message="", best_picture="around")
+    iid = op.record(led.q("SELECT * FROM verdicts WHERE id=?", (vid,))[0], out,
+                    {"sheet": "/p/s.jpg", "zoom": "/p/z.jpg", "around": "/p/a.jpg", "now": None})
+    inc = led.q("SELECT * FROM incidents WHERE id=?", (iid,))[0]
+    assert inc["severity"] == 3 and json.loads(inc["pictures"])["best"] == "/p/a.jpg"
+
+
+def test_a_word_to_the_developer_is_kept_in_the_outbox(tmp_path):
+    from diane import session
+    s = settings(tmp_path)
+    how, f = session.to_developer("The cats: a door sensor?\nThe salon door was open all night.", s)
+    assert how == "github" and f.parent.name == "outbox" and "salon door" in f.read_text(encoding="utf-8")
+    s.session_developer = "creator-bot"                                   # a developer reads the outbox here
+    how, f2 = session.to_developer("Please look at look 1259.", s)
+    assert how == "kept" and f2.parent == f.parent
+
+
+def test_a_look_at_an_old_event_marks_the_owners_notes_written_after_it(tmp_path):
+    from diane import policy
+    (tmp_path / "data").mkdir()
+    policy.owner_set("lounge", "A dark shape behind the sofa is a cat.")
+    now = time.time()
+    assert policy.owner_notes("lounge", now - 86400)[0].endswith("(written after this event)")
+    assert not policy.owner_notes("lounge", now + 120)[0].endswith("(written after this event)")
+    assert not policy.owner_notes("lounge")[0].endswith(")")
+
+
+def test_the_owners_word_opens_a_quiet_channel_for_a_while(tmp_path):
+    from diane import session
+    (tmp_path / "data").mkdir(exist_ok=True)
+    now = time.time()
+    w = session.OWNER_WINDOW_S
+    assert not session.may_answer(session.OWNER_WORD, now, w)
+    session.asked(session.OWNER_WORD, now - 1200)
+    assert session.may_answer(session.OWNER_WORD, now, w)                   # 20 min: yes
+    assert not session.may_answer(session.OWNER_WORD, now)                  # not the question window
+    assert not session.may_answer(session.OWNER_WORD, now + 700, w)         # 31 min: no
+
+
+def test_typing_lasts_until_the_answer_or_the_end_of_the_sessions_turn(tmp_path):
+    from diane import session
+    (tmp_path / "data").mkdir(exist_ok=True)
+    now = time.time()
+    for chat, age in (("111", 3), ("222", 30), ("333", 400)):
+        session.typing_start(chat)
+        f = tmp_path / "data" / "typing" / chat
+        os.utime(f, (now - age, now - age))
+    assert session.typing_chats(lambda: True, now) == ["111", "222"]       # working: both; 400 s: gone
+    assert session.typing_chats(lambda: False, now) == ["111"]             # its turn ended: only the fresh one
+    session.typing_stop("111")                                             # `diane.py say` answered
+    assert session.typing_chats(lambda: False, now) == []
+
+
+def test_a_groups_message_not_meant_for_diane_is_overheard_by_the_session(tmp_path):
+    from types import SimpleNamespace
+    from diane import chat, session
+    (tmp_path / "data").mkdir(exist_ok=True)
+    lines = []
+    lst = chat.Listener.__new__(chat.Listener)
+    lst.session = SimpleNamespace(submit=lambda line: lines.append(line) or True)
+    lst.owners, lst.me = set(), {"id": 1, "username": "dianebot"}
+    lst.channels = [SimpleNamespace(name="events", chat="-100")]
+    lst.attachments = lambda m, q: None
+    lst.language_of = lambda *a: "fr"
+    m = {"chat": {"id": -100, "type": "supergroup"}, "from": {"id": 7}, "text": "Je nettoie les caméras demain"}
+    lst.overheard("-100", m, m["text"])
+    assert lines == ["[Telegram - a member of the group @events, mention=n] Je nettoie les caméras demain"]
+    assert not (tmp_path / "data" / "typing").exists()                     # no "typing..." for what was overheard
+    assert session.may_answer("events")                                    # but it may answer it, by context

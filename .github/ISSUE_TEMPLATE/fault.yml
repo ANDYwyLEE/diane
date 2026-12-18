@@ -13,7 +13,7 @@ body:
     id: what
     attributes:
       label: What happened, and what did you expect instead?
-      placeholder: 'A second look decided by the mind was announced twice, 64 s apart, for one episode.'
+      placeholder: 'A second look decided by Diane's session was announced twice, 64 s apart, for one episode.'
     validations:
       required: true
   - type: textarea
@@ -39,6 +39,6 @@ body:
     id: system
     attributes:
       label: Machine and models
-      placeholder: "Ubuntu 26.04, Python 3.14; observer claude-code Haiku 5.5, operator: mind (Claude Code 2.1.351, Opus 5.5)"
+      placeholder: "Ubuntu 26.04, Python 3.14; observer claude-code Haiku 5.5, operator: session (Claude Code 2.1.351, Opus 5.5)"
     validations:
       required: true

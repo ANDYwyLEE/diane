@@ -12,7 +12,7 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-from . import chat, config, llm, media, mind, notify, report, sara, saracfg, translate, words
+from . import chat, config, llm, media, notify, report, sara, saracfg, session, translate, words
 from .episodes import Episodes, plain_label
 from .detector import Vision, anything_found, default_vocab, split_by_region, summary, track_summary, track_zoom
 from .ledger import Ledger
@@ -34,7 +34,7 @@ def _message(msg: str | None, report: str, severity: int, urgent: bool) -> str:
     return " ".join(sentences[:2 if severity >= 3 or urgent else 1])
 
 
-URGENT_ANSWER_S = 90.0   # a first look of severity 3 waits no longer than this for the mind's second look
+URGENT_ANSWER_S = 90.0   # a first look of severity 3 waits no longer than this for the session's second look
 REPEAT_S = 3 * 3600      # a thing told from a camera is not told again from there for this long, unless urgent
 
 
@@ -79,7 +79,7 @@ class Diane:
         self.pending: dict[str, list[dict]] = defaultdict(list)   # camera -> events waiting to be looked at
         self.told: dict[str, list[tuple[float, set, int]]] = defaultdict(list)  # camera -> (when, kinds, severity) sent
         self.recall_told()
-        self.mind = mind.Mind(self.s) if self.s.mind and not dry else None     # the lasting session (diane/mind.py)
+        self.session = session.Session(self.s) if self.s.session and not dry else None   # diane/session.py
         self.pending_lock = threading.Lock()
         self.ready: queue.Queue[str] = queue.Queue()               # cameras with something waiting
         self.verify_q: queue.Queue[int] = queue.Queue()
@@ -346,15 +346,15 @@ class Diane:
                            note=note or None, created=time.time())
 
     # -- the second look
-    def mind_takes(self, route: str) -> bool:
-        return self.mind is not None and route in self.s.mind_routes
+    def session_takes(self, route: str) -> bool:
+        return self.session is not None and route in self.s.session_routes
 
     def verifier(self) -> None:
-        """Second looks: by Diane's mind when it runs (its answer comes through `diane.py decide`; past mind_answer_s
-        without one, the one-shot question), else by the one-shot question."""
-        waiting: dict[int, float] = {}          # look -> when it went to the mind
+        """Second looks: by Diane's session when it runs (its answer comes through `diane.py decide`; past
+        session_answer_s without one, the one-shot question), else by the one-shot question."""
+        waiting: dict[int, float] = {}          # look -> when it went to the session
         while not self.stop.is_set():
-            self.mind_answers(waiting)
+            self.session_answers(waiting)
             try:
                 vid = self.verify_q.get(timeout=1)
             except queue.Empty:
@@ -364,15 +364,16 @@ class Diane:
                 continue
             try:
                 row = self.ledger.q("SELECT * FROM verdicts WHERE id=?", (vid,))[0]
-                if self.mind_takes("second_looks") and self.mind.submit(mind.camera_line(row)):
+                if self.session_takes("second_looks") and self.session.submit(session.camera_line(row)):
                     waiting[vid] = time.time()
                     continue
                 self.after_second_look(row, self.operator.verify(row, self.info(row["camera"])))
             except Exception as e:
                 log.exception("verify %s: %s", vid, e)
 
-    def mind_answers(self, waiting: dict[int, float], now: float | None = None) -> None:
-        """The second looks the mind has decided since they went to it; those it left too long: the one-shot way."""
+    def session_answers(self, waiting: dict[int, float], now: float | None = None) -> None:
+        """The second looks the session has decided since they went to it; those it left too long: the one-shot
+        way."""
         now = time.time() if now is None else now
         for vid, sent in list(waiting.items()):
             try:
@@ -380,33 +381,34 @@ class Diane:
                 inc = self.ledger.second_look(vid)
                 if inc is not None and inc["created"] >= sent - 1:
                     del waiting[vid]
-                    log.info("the mind decided look %s in %.0f s", vid, now - sent)
+                    log.info("the session decided look %s in %.0f s", vid, now - sent)
                     self.after_second_look(row, inc["id"])
-                elif now - sent > (self.s.mind_answer_s if int(row["severity"] or 0) < 3 else
-                                   min(self.s.mind_answer_s, URGENT_ANSWER_S)):
+                elif now - sent > (self.s.session_answer_s if int(row["severity"] or 0) < 3 else
+                                   min(self.s.session_answer_s, URGENT_ANSWER_S)):
                     del waiting[vid]
-                    log.warning("the mind left look %s for %.0f s: asked the one-shot way", vid, now - sent)
+                    log.warning("the session left look %s for %.0f s: asked the one-shot way", vid, now - sent)
                     iid = self.operator.verify(row, self.info(row["camera"]))
                     self.after_second_look(row, iid)
-                    self.tell_mind_of(row, iid, now - sent)
+                    self.tell_session_of(row, iid, now - sent)
             except Exception as e:
                 waiting.pop(vid, None)
                 log.exception("verify %s: %s", vid, e)
 
-    def tell_mind_of(self, row, iid: int, waited: float) -> None:
-        """A second look decided the one-shot way in the mind's place: the mind hears what was decided in its name,
-        so that it can say otherwise (to the owner, in a correction) and keeps the episode's thread."""
-        if self.mind is None:
+    def tell_session_of(self, row, iid: int, waited: float) -> None:
+        """A second look decided the one-shot way in the session's place: the session hears what was decided in its
+        name, so that it can say otherwise (to the owner, in a correction) and keeps the episode's thread."""
+        if self.session is None:
             return
         inc = self.ledger.q("SELECT confirmed, severity, label, notify_now FROM incidents WHERE id=?", (iid,))
         if not inc:
             return
         i = inc[0]
         t = time.strftime("%H:%M:%S", time.localtime(row["t_from"]))
-        self.mind.submit(f"[Diane] look {row['id']} ({row['camera']} {t}) went the one-shot way after {waited:.0f} s "
-                         f"without your decision: {'confirmed' if i['confirmed'] else 'rejected'}, s{i['severity']}, "
-                         f"«{mind.one_line(i['label'] or '', 120)}»{', told at once' if i['notify_now'] else ''}. "
-                         f"If you see it otherwise, say so to the owner and note it (case {row['id']}).")
+        self.session.submit(
+            f"[Diane] look {row['id']} ({row['camera']} {t}) went the one-shot way after {waited:.0f} s "
+            f"without your decision: {'confirmed' if i['confirmed'] else 'rejected'}, s{i['severity']}, "
+            f"«{session.one_line(i['label'] or '', 120)}»{', told at once' if i['notify_now'] else ''}. "
+            f"If you see it otherwise, say so to the owner and note it (case {row['id']}).")
 
     def after_second_look(self, row, iid: int) -> None:
         inc = self.ledger.q("SELECT * FROM incidents WHERE id=?", (iid,))[0]
@@ -613,8 +615,8 @@ class Diane:
                     log.exception("episode %s: %s", ep["id"], e)
             self.storms()
             try:
-                if self.mind is not None:
-                    self.mind.maybe_compact()                # every turn re-reads the whole context
+                if self.session is not None:
+                    self.session.maybe_compact()                # every turn re-reads the whole context
                 self.notifier.tick()                         # the morning digest of what was held overnight
                 self.save_quota()
                 today = time.strftime("%Y-%m-%d")
@@ -769,7 +771,7 @@ class Diane:
                 model = None if self.dry else llm.Model(self.s.chat_role)
                 asker = chat.Asker(self.ledger, model, self.vision, translator=None if self.dry else self.observer)
                 listener = chat.Listener(self.notifier, asker, self.vision, self.stop,
-                                         mind=self.mind if self.mind_takes("chat") else None)
+                                         session=self.session if self.session_takes("chat") else None)
                 threads.append(threading.Thread(target=listener.run, name="chat", daemon=True))
             except RuntimeError as e:
                 log.warning("chat: %s", e)

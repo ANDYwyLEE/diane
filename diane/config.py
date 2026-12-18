@@ -115,20 +115,18 @@ class Settings:
     voice_language: str = ""                # empty: detected (the site's language when unsure)
     voice_base_url: str = "https://api.openai.com/v1"
     voice_api_key_env: str = "OPENAI_API_KEY"
-    # Diane's mind (diane/mind.py): one lasting Claude Code session in tmux that takes the second looks and the chat
-    mind: bool = False                      # off: the one-shot questions only
-    mind_folder: str = "~/.local/share/diane/mind"     # its CLAUDE.md, journal and Claude Code settings (never
-                                            # inside the repository)
-    mind_session: str = "diane"             # its tmux session (in tmux's own server `-L diane`) and Remote Control name
-    mind_command: str = "claude"
-    mind_model: str = "claude-opus-5-5"
-    mind_effort: str = "high"
-    mind_remote_control: bool = True        # the owner can open the session from the Claude app
-    mind_routes: list[str] = field(default_factory=lambda: ["second_looks", "chat"])   # what goes to the mind
-    mind_answer_s: float = 240.0            # a second look not decided by then is asked as a one-shot question
-    mind_compact_at: int = 200_000          # context tokens past which /compact is typed in (at most every 45 min)
-    mind_developer: str = ""                # "tmux:SESSION": the developer's Claude Code session on this machine
-                                            # (tmux's default server), reached by `diane.py dev`; empty: a GitHub issue
+    # Diane's session (diane/session.py): one lasting Claude Code session that takes the second looks and the chat
+    session: bool = False                   # off: the one-shot questions only
+    session_folder: str = "~/.local/share/diane/session"   # its CLAUDE.md, journal, Claude Code settings and the
+                                            # host's files in run/ (never inside the repository)
+    session_command: str | list[str] = "claude"   # Claude Code; a list for a command with its own arguments
+    session_model: str = "claude-opus-5-5"
+    session_effort: str = "high"
+    session_routes: list[str] = field(default_factory=lambda: ["second_looks", "chat"])   # what goes to it
+    session_answer_s: float = 240.0         # a second look not decided by then is asked as a one-shot question
+    session_compact_at: int = 200_000       # context tokens past which /compact is sent (at most every 45 min)
+    session_developer: str = ""             # who reads the session's outbox on this machine (Diane's developer:
+                                            # `diane.py dev` keeps a file there); empty: a GitHub issue is the way
 
     @property
     def language_name(self) -> str:
@@ -227,10 +225,13 @@ def people() -> dict[str, dict]:
     return _people["data"]
 
 
-# Names before 2026-12-17 (the observer was "triage", the operator "supervisor"): still read, with a word in the log.
-_OLD_SECTIONS = {"supervisor": "operator"}
+# Names before 2026-12-17 (the observer was "triage", the operator "supervisor") and 12-18 (Diane's session was her
+# "mind", in tmux): still read, with a word in the log.
+_OLD_SECTIONS = {"supervisor": "operator", "mind": "session"}
 _OLD_KEYS = {("models", "triage"): "observer", ("models", "supervisor"): "operator",
              ("budget", "supervisor_share"): "operator_share"}
+_GONE_KEYS = {("session", "session"): "the session has no tmux session's name now",
+              ("session", "remote_control"): "the session runs without Remote Control now"}
 
 
 def _renamed(raw: dict) -> dict:
@@ -247,6 +248,9 @@ def _renamed(raw: dict) -> dict:
         if not isinstance(dest, dict):
             continue
         for key, value in values.items():
+            if (new, key) in _GONE_KEYS:
+                log.warning("settings: [%s] %s is no longer read: %s", new, key, _GONE_KEYS[(new, key)])
+                continue
             name = _OLD_KEYS.get((new, key), key)
             if name != key:
                 log.warning("settings: [%s] %s is now %s (read as such)", new, key, name)
@@ -284,10 +288,10 @@ SECTIONS = {
              "group_replies": "chat_group_replies",
              "voice_model": "voice_model", "voice_language": "voice_language", "voice_base_url": "voice_base_url",
              "voice_api_key_env": "voice_api_key_env"},
-    "mind": {"enabled": "mind", "folder": "mind_folder", "session": "mind_session", "command": "mind_command",
-             "model": "mind_model", "effort": "mind_effort", "remote_control": "mind_remote_control",
-             "routes": "mind_routes", "answer_seconds": "mind_answer_s", "compact_at": "mind_compact_at",
-             "developer": "mind_developer"},
+    "session": {"enabled": "session", "folder": "session_folder", "command": "session_command",
+                "model": "session_model", "effort": "session_effort", "routes": "session_routes",
+                "answer_seconds": "session_answer_s", "compact_at": "session_compact_at",
+                "developer": "session_developer"},
 }
 
 _current: list[Settings] = []

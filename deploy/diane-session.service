@@ -1,0 +1,19 @@
+[Unit]
+Description=Diane's session: one lasting Claude Code session (diane.py session; its log: diane.py session screen)
+After=network-online.target
+
+[Service]
+# The host owns Claude Code's process, apart from diane.service: a restart of the watcher does not end the session.
+# It ends by itself only when Claude Code does (then a fresh session starts a minute later); `diane.py session stop`
+# or stopping this unit ends it for good.
+Type=simple
+WorkingDirectory=%h/diane
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/diane/venv/bin/python %h/diane/diane.py session run
+Restart=on-failure
+RestartSec=60
+KillMode=mixed
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target
