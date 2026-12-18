@@ -70,6 +70,9 @@ In `data/diane.toml`, `[site]`:
 - `language`: the language you read (`en` by default; [LANGUAGES.md](LANGUAGES.md)).
 - `quiet_hours`, `never_touch` (cameras Diane must never restart, e.g. one that streams live), `severity` (your
   own guide; the generic one: 0 nothing real, 1 routine, 2 for the report, 3 urgent).
+- `persona`: how Diane speaks to people (messages, the morning message, answers in the chat), a character in your
+  words; empty, she is a calm, attentive colleague of the team who writes whole natural sentences, never like a
+  machine.
 
 ## 4. Choose the models
 
@@ -101,16 +104,28 @@ Through a subscription the models cost nothing per call; `diane.py status` shows
 
 ## 5. Messages and the chat (Telegram by default)
 
-1. Make a bot with @BotFather; put its token in a file only you can read:
+1. Make a bot with @BotFather; put its token in a file only you can read. Linux and macOS:
    `mkdir -p ~/.config/diane && install -m 600 /dev/null ~/.config/diane/telegram.token`, then paste the token
-   into it with an editor.
-2. Write to the bot once, then `venv/bin/python diane.py telegram-setup`: it saves your private chat's id without
-   showing it. For a group: add the bot, `diane.py telegram-setup --group --wait 600`, write in the group. If
-   people should call the bot by name without @, turn its privacy mode off in @BotFather (`/setprivacy`).
+   into it with an editor. Windows, from the home folder where a terminal or ssh starts: `mkdir .config\diane`,
+   then, at the PC itself (over ssh Notepad opens no window), `notepad .config\diane\telegram.token` and paste the
+   token there. Both lines work in cmd and PowerShell alike; a Windows home folder is open only to its user and the
+   administrators, so the files in it need no chmod.
+2. Write to the bot once, then `venv/bin/python diane.py telegram-setup` (on Windows `venv\Scripts\python diane.py
+   telegram-setup`; so for every `diane.py` line): it saves your private chat's id without showing it. For a group:
+   add the bot, `diane.py telegram-setup --group --wait 600`, write in the group. If people should call the bot by
+   name without @, turn its privacy mode off in @BotFather (`/setprivacy`). A Diane already running on the same bot
+   takes its messages first: telegram-setup then reads the chats it met.
 3. Uncomment a `[[notify.channels]]` block (`type = "telegram"`, with its `language` and `skip` rules) and
-   `[chat]`; `diane.py notify-test` tries every channel.
-4. The people Diane may meet go in a private file (`[chat] people_file`, chmod 600): name, role, language,
-   Telegram id. Only the owners (`[chat] owners_file`) may correct Diane from a chat.
+   `[chat]`; `diane.py notify-test` tries every channel. What goes at once is `min_severity` and up (and what is
+   `urgent`); with `digest_min_severity` below it, the band between waits for the next digest (`digest_at`, the
+   morning message) instead. `video` sends the clip with the picture as one album. What follows an earlier message
+   (an episode's end, an answer in a group) comes as a new message, not as a reply quoting it: `replies = true` on a
+   channel and `group_replies = true` in `[chat]` quote, which helps only a busy group.
+4. The people Diane may meet go in a private file (`[chat] people_file`, chmod 600 on Linux and macOS): name, role,
+   language, Telegram id. Only the owners (`[chat] owners_file`) may correct Diane from a chat.
+
+Steps 1 to 3 were run on the Windows PC above (2026-12-18): the lines in cmd and in PowerShell, then the test
+message and a picture with its clip as one album to the owner's private chat; step 1's macOS line on the iMac.
 
 Another app: a `type = "command"` channel runs any program with the message (ntfy, Slack's webhook, e-mail). The
 chat itself is Telegram's; another chat app is a new listener beside `diane/chat.py`.
