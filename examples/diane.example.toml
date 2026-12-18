@@ -37,7 +37,8 @@ effort = "low"
 provider = "anthropic"
 model = "claude-opus-5-5"
 effort = "medium"
-fallbacks = true                  # a refusal is answered by another Claude model on the server's side
+fallbacks = true                  # anthropic only: a refusal is answered by another Claude model on the server's
+                                  # side (not the claude-code roles' `fallback`, below)
 
 # A local model instead (no key, no cost):
 # [models.observer]
@@ -197,7 +198,9 @@ digest_at = "07:30"               # what was held in the quiet hours goes as one
 # enabled = true
 # routes = ["second_looks", "chat"]
 # folder = "~/.local/share/diane/mind"   # its CLAUDE.md (written once from diane/mind.md, then its own), journal/
-# session = "diane"               # tmux -L diane attach -t diane; and its name in the Claude app (Remote Control)
+# session = "diane"               # tmux -L diane attach -t diane; its name in the Claude app (Remote Control):
+#                                 # one per site
+# command = "claude"              # Claude Code; found on the PATH or in ~/.local/bin, /opt/local/bin, ...
 # model = "claude-opus-5-5"
 # effort = "high"
 # remote_control = true

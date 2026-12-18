@@ -6,8 +6,9 @@ are Diane, the operator. [OPERATOR.md](OPERATOR.md) says who does what (the owne
 developer) and the rules. The owner never edits a file: the commands below are yours, except the sign-ins and the
 bot's token, which are theirs.
 
-The owner starts it by opening the agent on the machine where the cameras run (Claude Code: `claude`, signed in
-with their Claude subscription) and saying, in their own words: "Install Diane: https://github.com/ANDYwyLEE/diane".
+The owner starts it by opening the agent on the machine where the cameras run (Claude Code: `claude`, or
+`~/.local/bin/claude` when its installer's folder is not on the `PATH`, signed in with their Claude subscription)
+and saying, in their own words: "Install Diane: https://github.com/ANDYwyLEE/diane".
 
 Diane runs beside [Sara](https://github.com/ANDYwyLEE/sara) on Linux, macOS or Windows. It needs Python 3.11 or newer, one
 vision model for the observer (first look) and one for the operator (the rest), and, for messages and the chat, a
@@ -17,9 +18,20 @@ and messages can go to any command.
 ## 1. Sara
 
 Each camera Diane watches must run in Sara with `--events` (event files) and `--recent` (memory for stills and
-clips, e.g. `--recent 30m`). Check with `sara cameras --json` and `sara events --follow`. Diane finds Sara on the
+clips). For the cameras to keep them across restarts, add them to the camera's `opts` line in Sara's
+`cameras.ini` (or to `[defaults] opts` for every camera): `opts = --events --recent 30m`. Edit that line alone,
+without printing the file: its `url` lines hold the cameras' passwords. Then start the camera by its id, never
+all of them and never one the owner names as live or untouchable:
+
+```
+~/sara/sara start ID --headless          # Windows: sara\sara.bat start ID --headless
+```
+
+`--headless` runs it without a window (leave it out when the owner wants to see the camera on the screen). For
+a trial, the options can go on that line instead: `sara start ID --headless --events --recent 30m`. `sara
+status` shows each camera with its event count; `sara cameras --json` lists them. Diane finds Sara on the
 `PATH`, else where Sara's install page puts it (`~/sara/sara`, on Windows `~/sara/sara.bat`); elsewhere: `[sara]
-command`.
+command`. `[sara] recent_minutes` in Diane's settings must not exceed the cameras' `--recent` (in minutes).
 
 ## 2. Diane
 
@@ -72,10 +84,12 @@ In `data/diane.toml`, `[site]`:
 
 Ask the owner, and write their answers, in their words:
 
+- `[watch] cameras`: the cameras to watch (empty: every camera that writes event files).
+- `vocab`: words of the site the open object model should look for (`["heron", "tractor"]`).
 - `about`: what the place is and what they want watched; every model reads it.
 - `language`: the language the owner reads (`en` by default; [LANGUAGES.md](LANGUAGES.md)).
-- `quiet_hours`, `never_touch` (cameras Diane must never restart, e.g. one that streams live), `severity` (your
-  own guide; the generic one: 0 nothing real, 1 routine, 2 for the report, 3 urgent).
+- `quiet_hours`, `never_touch` (cameras Diane must never restart, e.g. one that streams live), `severity` (the
+  owner's own guide; the generic one: 0 nothing real, 1 routine, 2 for the report, 3 urgent).
 - `persona`: how Diane speaks to people (messages, the morning message, answers in the chat), a character in the
   owner's words; empty, she is a calm, attentive colleague of the team who writes whole natural sentences, never like a
   machine.
@@ -106,7 +120,15 @@ events (`venv/bin/python tools/try_observer.py --provider openai --base-url URL 
 service with a price, give `price = [input, output]` (USD per million tokens) so the daily budget counts it.
 
 `[budget] usd_per_day` caps both models together; over it Diane only counts events. The chat has its own budget.
-Through a subscription the models cost nothing per call; `diane.py status` shows how full the subscription is.
+Through a subscription the models cost nothing per call, so the budget caps only a fallback's spend: what limits
+a `claude-code` role is the subscription itself. `diane.py status` shows how full it is. Past `quota_stop` of its
+fullest window (or when it refuses), a role with a `fallback` asks that model; a role without one keeps asking the
+subscription, and a refused question leaves that event unlooked (`failed` in `diane.py status`). `fallbacks =
+true` is another thing, for the `anthropic` provider only: Anthropic's server answers a refusal with another
+Claude model.
+
+To check that the subscription answers: `venv/bin/python diane.py ask "What does camera ID show now?"`. Not
+`claude auth status`: it prints account ids, which go nowhere.
 
 ## 5. Messages and the chat (Telegram by default)
 
@@ -133,6 +155,9 @@ Through a subscription the models cost nothing per call; `diane.py status` shows
 Steps 1 to 3 were run on the Windows PC above (2026-12-18): the lines in cmd and in PowerShell, then the test
 message and a picture with its clip as one album to the owner's private chat; step 1's macOS line on the iMac.
 
+Telegram can wait: without a channel, what would be sent goes to `data/alerts.jsonl` only (the run's first line
+says "channels none"), and there is no chat.
+
 Another app: a `type = "command"` channel runs any program with the message (ntfy, Slack's webhook, e-mail). The
 chat itself is Telegram's; another chat app is a new listener beside `diane/chat.py`.
 
@@ -143,20 +168,31 @@ venv/bin/python diane.py run --dry     # pictures, local models and the ledger, 
 venv/bin/python diane.py run
 ```
 
-On Windows: `venv\Scripts\python diane.py run --dry`. A dry run shows the install whole without a model: Diane
+On Windows: `venv\Scripts\python diane.py run --dry`. In the background, for an agent:
+`nohup venv/bin/python diane.py run --dry > data/run.log 2>&1 &` (stop it by its pid). A dry run shows the install whole without a model: Diane
 follows Sara's events, takes their pictures and fills the ledger (`diane.py status`), and calls no model; it ran so,
 with the example settings as they are, on the iMac and the Windows PC above. With both roles on `claude-code` (signed in there by the owner) the same machines answered `diane.py ask` on a camera's still through Opus in 4 to 5 seconds and gave Haiku's first look to live events.
+
+A good dry run: events arrive as something moves (`diane.py status`: "dry run" counts above zero after a few
+minutes of motion), pictures appear under `data/pictures/DAY/CAMERA/`, and nothing is looked at (`diane.py last` is
+empty: no model was asked). Without venv-detect every command warns that its Python is missing: set `[vision]
+enabled = false`, or install it.
 
 As a service, on Linux: `cp deploy/diane.service ~/.config/systemd/user/ && systemctl --user enable --now diane`.
 On macOS and Windows Diane runs in a terminal for now (no service file for launchd or the Task Scheduler yet).
 
 ## 7. Diane's mind
 
-The operator as one lasting session ([why](OPERATOR.md#why-one-lasting-session)). Linux and macOS, with tmux
-(Linux: the distribution's package; macOS: `sudo port install tmux`) and Claude Code signed in by the owner (if you
-are Claude Code, the sign-in you run on is that one).
+The operator as one lasting session ([why](OPERATOR.md#why-one-lasting-session)): Claude Code in tmux, with
+`--permission-mode auto` (Claude Code's own judgement allows or refuses each action; deny rules keep it out of the
+secrets and Diane's code) and Remote Control (the owner sees and answers it in the Claude app). Tell the owner both
+before they say yes. Linux and macOS, with tmux (Linux: the distribution's package; macOS: `sudo port install
+tmux`) and Claude Code signed in by the owner (if you are Claude Code, the sign-in you run on is that one).
+Diane finds both on the `PATH` or in `~/.local/bin`, `/opt/local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`.
 
 1. In `data/diane.toml`, the table `[mind]` with `enabled = true` (the example file shows every setting).
+   `session` names it in tmux and in the owner's Claude app: one per site, so an owner with two Dianes gives each
+   its own (and, on one machine, its own `folder`).
 2. Start it. On Linux, as a service that starts at boot:
 
    ```
@@ -166,14 +202,12 @@ are Claude Code, the sign-in you run on is that one).
    On macOS: `venv/bin/python diane.py mind start`, again after each login (no launchd file yet).
 
    It makes the mind's folder (`~/.local/share/diane/mind`: `CLAUDE.md`, `journal/`, Claude Code's deny rules in
-   `.claude/settings.json`), starts Claude Code there in tmux, answers Claude Code's first-start question about
-   trusting the folder, and the mind reads its notes and Diane's rules. `diane.py mind status` says whether it
-   runs and how full its context is; `tmux -L diane attach -t diane` shows it (Ctrl-b d leaves it running).
+   `.claude/settings.json`), starts Claude Code there in tmux, passes the questions of a first start (the text
+   style, the security notes, trusting the folder), and the mind reads its notes and Diane's rules. `diane.py mind
+   status` says whether it runs, how full its context is and the line to attach to it; `diane.py mind screen`
+   prints what it shows.
 3. Restart Diane (Linux: `systemctl --user restart diane`; macOS: stop `diane.py run` and start it again). Second
    looks and Telegram messages now go to the mind.
-
-User services on Linux run without anyone logged in only with lingering on: `loginctl show-user $USER -p Linger`;
-if it says `no`, ask the owner to run `sudo loginctl enable-linger $USER`.
 
 ## 8. Handing over
 
@@ -192,7 +226,7 @@ Then tell the mind:
 venv/bin/python diane.py mind send "Read handover.md in your folder and fold what matters into your CLAUDE.md."
 ```
 
-Read its answer (`tmux -L diane attach -t diane`). From then on the owner talks to Diane, in Telegram or in the
+Read its answer (`diane.py mind screen`). From then on the owner talks to Diane, in Telegram or in the
 Claude app: Remote Control lists the session under `[mind] session` (`diane` by default). Your session can end.
 
 ## 9. Teaching it the site

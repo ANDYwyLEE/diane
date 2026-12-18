@@ -20,7 +20,7 @@ within the [rules](#rules).
 A model asked one question at a time forgets what it saw two minutes earlier, what it said, and what it was told.
 The mind is one Claude Code session that stays: it hears each event and message as a line, looks with Diane's
 commands, and keeps what matters in its notes (`CLAUDE.md` in its folder) and its journal. It runs in tmux (a
-server of its own: `tmux -L diane attach -t diane`), with Remote Control, so the owner can open it in the Claude
+server of its own, named by `[mind] session`: `diane.py mind status` prints the line to attach), with Remote Control, so the owner can open it in the Claude
 app and talk to it there or in Telegram. What reaches it:
 
 - `[Camera ID HH:MM:SS · look N] a second look: ...`: a first look the watcher wants checked. The mind answers

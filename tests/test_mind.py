@@ -290,3 +290,36 @@ def test_the_owners_word_in_the_console_is_found_in_the_transcript(tmp_path, mon
             {"type": "user", "timestamp": "2026-12-18T15:32:00.000Z", "message": {"content": "/compact"}}]
     (d / "a.jsonl").write_text("\n".join(_json.dumps(r) for r in rows), encoding="utf-8")
     assert m.console_word() == 1797607589.0
+
+
+def test_claude_code_named_by_its_version_is_alive_and_first_run_screens_are_passed(monkeypatch):
+    from diane import mind
+    class T(FakeTmux):
+        def __init__(self, command, screens):
+            super().__init__()
+            self.command, self.screens, self.keys = command, list(screens), []
+        def __call__(self, argv, **kw):
+            args = argv[3:]
+            if args[:2] == ["display-message", "-p"]:
+                return subprocess.CompletedProcess(argv, 0, self.command + "\n", "")
+            if args[:1] == ["capture-pane"]:
+                return subprocess.CompletedProcess(argv, 0, self.screens.pop(0) if len(self.screens) > 1
+                                                   else self.screens[0], "")
+            if args[:1] == ["send-keys"]:
+                self.keys.append(args[-1])
+            return subprocess.CompletedProcess(argv, 0, "", "")
+    rule = "─" * 40
+    p = mind.Pane("diane", "diane", run=T("2.1.351", []))
+    assert p.alive()                                                     # macOS: tmux names the versioned binary
+    assert not mind.Pane("diane", "diane", run=T("zsh", [])).alive()
+    screens = [" Let's get started.\n Choose the text style that looks best with your terminal\n ❯ ✔ Auto\n",
+               " Security notes:\n 1. Claude can make mistakes.\n Press Enter to continue\n",
+               f"● ready\n{rule}\n❯ \n{rule}\n"]
+    fake = T("claude", screens)
+    from diane import config
+    s = config.Settings()
+    m = mind.Mind(s, run=fake, sleep=lambda _: None)
+    m.alive = lambda: fake.screens == [screens[-1]]                       # up once the box shows
+    m.prepare = lambda: None
+    monkeypatch.setattr(mind, "find_tool", lambda name: "/usr/bin/" + name.split("/")[-1])
+    assert m.start(wait_s=30) == "started" and fake.keys == ["Enter", "Enter"]

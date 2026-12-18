@@ -49,7 +49,9 @@ def cmd_status(a) -> None:
     led = Ledger()
     t0 = time.mktime(time.strptime(day_of(), "%Y-%m-%d"))
     rows = led.q("SELECT status, COUNT(*) n FROM events WHERE received>? GROUP BY status", (t0,))
-    print("events today:", {r["status"]: r["n"] for r in rows})
+    named = {"episode": "counted (an episode goes on)", "triaged": "looked at", "dry": "dry run", "queued": "waiting",
+             "dropped": "dropped by the free filter", "error": "failed"}
+    print("events today:", {named.get(r["status"], r["status"]): r["n"] for r in rows})
     rows = led.q("SELECT camera, COUNT(*) n, SUM(real) r FROM verdicts WHERE created>? GROUP BY camera ORDER BY n DESC", (t0,))
     for r in rows:
         print(f"  {r['camera']:<20} looked {r['n']:>4}  real {r['r'] or 0:>4}")
@@ -390,7 +392,9 @@ def cmd_mind(a) -> None:
     elif a.action == "status":
         n = m.context_tokens()
         print(f"{'running' if m.alive() else 'not running'}; context {n if n is not None else '?'} tokens; "
-              f"folder {m.folder}; attach: tmux -L {m.name} attach")
+              f"folder {m.folder}; attach: {m.attach_line()} (Ctrl-b d leaves it); its screen: diane.py mind screen")
+    elif a.action == "screen":
+        print(m.plain_screen())
     elif a.action == "send":
         line = " ".join(a.text)
         print(m.type_line(mind.one_line(line if line.startswith("[") else "[Diane] " + line)))
@@ -448,7 +452,7 @@ def main() -> None:
     p.set_defaults(f=cmd_say)
     p = sub.add_parser("dev", help="the mind's word to Diane's developer (TEXT, or - for standard input)")
     p.add_argument("text", nargs="+"); p.set_defaults(f=cmd_dev)
-    p = sub.add_parser("mind", help="Diane's mind session"); p.add_argument("action", choices=["start", "stop", "status", "send"])
+    p = sub.add_parser("mind", help="Diane's mind session"); p.add_argument("action", choices=["start", "stop", "status", "screen", "send"])
     p.add_argument("text", nargs="*"); p.set_defaults(f=cmd_mind)
     a = ap.parse_args()
     from diane import words

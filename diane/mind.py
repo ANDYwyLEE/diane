@@ -49,7 +49,30 @@ _PASTED = re.compile(r"\[Pastedtext#\d+(?:\+\d+lines?)?\]")  # a long line is dr
 _TRUST = re.compile(r"trust (the files in )?this folder|Do you trust", re.I)
 
 
+_FIRST_RUN = re.compile(r"Choose the text style|Press Enter to continue")
 _SPIN = re.compile(r"^\s*[·✢✳✶✻✽*]\s+\w[^…]*…\s*(\(.*\))?\s*$")     # Claude Code's spinner glyphs
+
+
+TOOL_DIRS = ("~/.local/bin", "/opt/local/bin", "/opt/homebrew/bin", "/usr/local/bin")   # installers' and MacPorts'/
+                                                                                        # Homebrew's, maybe off PATH
+
+
+def find_tool(name: str) -> str | None:
+    """A program on the PATH, else in the folders its installers use (a service's PATH is short)."""
+    name = os.path.expanduser(name)
+    if os.sep in name:
+        return name if os.access(name, os.X_OK) else None
+    found = shutil.which(name)
+    if found:
+        return found
+    for d in TOOL_DIRS:
+        p = Path(os.path.expanduser(d)) / name
+        if os.access(p, os.X_OK):
+            return str(p)
+    return None
+
+
+_VERSION = re.compile(r"\d+(\.\d+)+")             # Claude Code's binary named by its version (macOS: tmux shows it)
 
 
 def parse_box(screen: str) -> str | None:
@@ -94,14 +117,16 @@ class Pane:
     # -- tmux
     def tmux(self, *args: str) -> subprocess.CompletedProcess:
         try:
-            return self.run(["tmux", "-L", self.socket, *args], capture_output=True, text=True, timeout=15)
+            return self.run([find_tool("tmux") or "tmux", "-L", self.socket, *args], capture_output=True, text=True,
+                            timeout=15)
         except (OSError, subprocess.TimeoutExpired) as e:
             return subprocess.CompletedProcess(args, 1, "", str(e))
 
     def alive(self) -> bool:
         """The session is up and Claude Code is what runs in it."""
         r = self.tmux("display-message", "-p", "-t", self.name, "#{pane_current_command}")
-        return r.returncode == 0 and r.stdout.strip() in ("claude", "node")
+        cmd = r.stdout.strip()
+        return r.returncode == 0 and (cmd in ("claude", "node") or bool(_VERSION.fullmatch(cmd)))
 
     def screen(self) -> str | None:
         r = self.tmux("capture-pane", "-p", "-e", "-t", self.name)
@@ -251,7 +276,8 @@ class Mind(Pane):
         boot = ("[Diane] You start as Diane's mind: read CLAUDE.md and journal/ (the newest day), run the rules "
                 "command it names once, then wait for what comes.")
         cmd = ["env", "-u", "ANTHROPIC_API_KEY", "-u", "ANTHROPIC_AUTH_TOKEN", "DISABLE_AUTOUPDATER=1",
-               self.s.mind_command, "--model", self.s.mind_model, "--permission-mode", "auto"]
+               find_tool(self.s.mind_command) or self.s.mind_command, "--model", self.s.mind_model,
+               "--permission-mode", "auto"]
         if self.s.mind_effort:
             cmd += ["--effort", self.s.mind_effort]
         if self.s.mind_remote_control:
@@ -262,27 +288,47 @@ class Mind(Pane):
         """Start the session unless it runs: "running", "started", or "failed: <why>"."""
         if self.alive():
             return "running"
-        if not shutil.which("tmux"):
-            return "failed: tmux is not installed"
+        tmux, claude = find_tool("tmux"), find_tool(self.s.mind_command)
+        if not tmux:
+            return "failed: tmux is not installed (nor in " + ", ".join(TOOL_DIRS) + ")"
+        if not claude:
+            return f"failed: Claude Code ({self.s.mind_command}) is not installed (nor in {', '.join(TOOL_DIRS)})"
         self.prepare()
         self.tmux("kill-session", "-t", self.name)       # a session whose Claude Code ended
+        path = os.pathsep.join(dict.fromkeys([str(Path(tmux).parent), str(Path(claude).parent),
+                                              *os.environ.get("PATH", "/usr/bin:/bin").split(os.pathsep)]))
         r = self.tmux("new-session", "-d", "-s", self.name, "-x", "200", "-y", "50", "-c", str(self.folder),
-                      *self.command())
+                      "-e", f"PATH={path}", *self.command())
         if r.returncode != 0:
             return f"failed: {r.stderr.strip()[:200]}"
         self.tmux("set-option", "-g", "focus-events", "on")    # Claude Code asks for it
-        t0 = time.time()
-        while time.time() - t0 < wait_s:                 # its first start in this folder asks whether to trust it
-            self.sleep(2)
+        t0, plain = time.time(), ""
+        while time.time() - t0 < wait_s:                 # a first start asks things: on a new machine the text style
+            self.sleep(2)                                # and the security notes, in a new folder whether to trust it
             sc = self.screen() or ""
-            plain = _ESC.sub("", sc)
+            plain = _ESC.sub("", _OSC.sub("", sc))
             if _TRUST.search(plain):                     # our own folder: "Yes, I trust this folder", not the default
                 chosen = next((ln for ln in plain.splitlines() if "❯" in ln), "")
                 self.tmux("send-keys", "-t", self.name, "Enter" if re.search(r"\bYes\b", chosen) else "Down")
                 continue
+            if _FIRST_RUN.search(plain):                 # the default text style; the notes: Enter to continue
+                self.tmux("send-keys", "-t", self.name, "Enter")
+                continue
             if parse_box(sc) is not None and self.alive():
                 return "started"
-        return "started" if self.alive() else "failed: Claude Code did not come up (tmux -L %s attach)" % self.name
+        if self.alive() and parse_box(self.screen() or "") is not None:
+            return "started"
+        shown = next((ln.strip() for ln in reversed(plain.splitlines()) if re.search(r"[A-Za-z]{3}", ln)), "")
+        return (f"failed: Claude Code did not come up; its screen ends with «{shown[:120]}» "
+                f"(diane.py mind screen; answer it in: {self.attach_line()}, then mind start again)")
+
+    def attach_line(self) -> str:
+        return f"tmux -L {self.socket} attach -t {self.name}"
+
+    def plain_screen(self, lines: int = 60) -> str:
+        """What the session shows, without colours: what a person attached to it would read."""
+        sc = _ESC.sub("", _OSC.sub("", self.screen() or ""))
+        return "\n".join([ln.rstrip() for ln in sc.splitlines() if ln.strip()][-lines:])
 
     def stop(self) -> str:
         r = self.tmux("kill-session", "-t", self.name)

@@ -49,7 +49,7 @@ class Settings:
     vocab: list[str] = field(default_factory=list)        # words the open model looks for besides the generic ones
     never_touch: list[str] = field(default_factory=list)  # cameras Diane never changes or restarts
     quiet_hours: str = "23:00-07:00"        # only what is urgent is told at once in these hours
-    # [models]: one table per role (docs/SUPERVISOR.md): the observer (first look) and the operator (Diane: second
+    # [models]: one table per role (docs/OPERATOR.md): the observer (first look) and the operator (Diane: second
     # look, episodes, reviews, chat); provider anthropic (default), claude-code or openai (any OpenAI-compatible)
     observer: dict = field(default_factory=lambda: {"provider": "anthropic", "model": "claude-haiku-5-5",
                                                     "effort": "low"})
