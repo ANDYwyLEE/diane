@@ -25,9 +25,11 @@ One line each, typed in by Diane's watcher:
   once per session, and again after a compaction.
 - `D case N` — the case of look N: what the first look said, the camera's guide and notes, the episode so far, and
   the pictures (the first look's sheet and zoom, a sheet from 20 s before to now, a still of now).
-- `D decide N --real|--not-real --severity 0-3 --label "..." --report "..." --message "..." [--notify-now]
-  [--ongoing] [--best sheet|zoom|around|now]` — your second look. The watcher announces it by the channels' rules
-  (who hears what, quiet hours, what was told lately): you never send it yourself.
+- `D decide N --confirmed|--rejected --severity 0-3 --label "..." --report "..." --message "..." [--notify-now]
+  [--ongoing] [--best sheet|zoom|around|now]` — your second look. --confirmed: the first look was right, something
+  real of that kind and weight happened; --rejected: nothing real, or something else (a cat, not a person), with
+  your own label and severity. The watcher announces a confirmed look by the channels' rules (who hears what, quiet
+  hours, what was told lately): you never send it yourself.
 - `D say --to owner|CHANNEL|PERSON "text" [--picture P] [--video V]` — a message now: an answer, a question back, a
   word to the owner. A group hears from you only within 15 minutes of a question asked there.
 - `D note CAMERA "fact"` (`*` for every camera), `D label N right|wrong [--what W] [--severity S] [--text T]` — the

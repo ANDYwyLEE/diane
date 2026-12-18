@@ -276,7 +276,7 @@ def cmd_run(a) -> None:
     Diane(dry=a.dry).run()
 
 
-DECIDE_SYNTAX = ('diane.py decide N --real|--not-real --severity 0-3 --label "..." --report "..." --message "..." '
+DECIDE_SYNTAX = ('diane.py decide N --confirmed|--rejected --severity 0-3 --label "..." --report "..." --message "..." '
                  '[--notify-now] [--ongoing] [--best sheet|zoom|around|now]')
 
 
@@ -308,7 +308,7 @@ def cmd_case(a) -> None:
     for name, path in pics.items():
         print(f"- {name}: {path or '(none)'}  ({op.PICTURES[name]})")
     if done is not None:
-        print(f"\nAlready decided: {'real' if done['confirmed'] else 'not real'}, s{done['severity']}, {done['label']}")
+        print(f"\nAlready decided: {'confirmed' if done['confirmed'] else 'rejected'}, s{done['severity']}, {done['label']}")
     print("\nDecide: " + DECIDE_SYNTAX.replace(" N ", f" {a.look} "))
 
 
@@ -327,7 +327,7 @@ def cmd_decide(a) -> None:
     out = Verification(confirmed=a.real, severity=a.severity, label=a.label, ongoing=a.ongoing,
                        notify_now=a.notify_now, report=a.report, message=a.message or "", best_picture=a.best)
     iid = op.record(v, out, pics)
-    print(_json.dumps({"incident": iid, "look": a.look, "real": a.real, "severity": out.severity,
+    print(_json.dumps({"incident": iid, "look": a.look, "confirmed": a.real, "severity": out.severity,
                        "notify_now": a.notify_now}, ensure_ascii=False))
 
 
@@ -407,7 +407,11 @@ def main() -> None:
     p.set_defaults(f=cmd_case)
     p = sub.add_parser("decide", help="a second look's answer (Diane's mind)"); p.add_argument("look", type=int)
     g = p.add_mutually_exclusive_group(required=True)
-    g.add_argument("--real", dest="real", action="store_true"); g.add_argument("--not-real", dest="real", action="store_false")
+    g.add_argument("--confirmed", dest="real", action="store_true",
+                   help="the first look was right: something real of that kind and weight happened")
+    g.add_argument("--rejected", dest="real", action="store_false",
+                   help="it was not: nothing real, or something else (a cat, not a person): give your own label and "
+                        "severity; a rejected look is not announced (the episode's end still tells what it was)")
     p.add_argument("--severity", type=int, required=True); p.add_argument("--label", required=True)
     p.add_argument("--report", required=True); p.add_argument("--message", default="")
     p.add_argument("--notify-now", action="store_true"); p.add_argument("--ongoing", action="store_true")

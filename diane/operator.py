@@ -218,6 +218,9 @@ class Operator:
         pics: dict[str, str | None] = {k: (p if p and Path(p).exists() else None)
                                        for k, p in (("sheet", v["sheet"]), ("zoom", v["zoom"]))}
         around, still = d / f"{stem}-around.jpg", d / f"{stem}-now.jpg"
+        if self.ledger.second_look(v["id"]) is not None:    # looked at again: the pictures that look had, kept
+            pics.update(around=str(around) if around.exists() else None, now=str(still) if still.exists() else None)
+            return text, pics
         try:
             sara.look_sheet(cam, v["t_from"] - 20, now, around, tiles=9)
             pics["around"] = str(around)
