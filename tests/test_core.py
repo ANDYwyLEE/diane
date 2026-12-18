@@ -342,6 +342,24 @@ def test_media_keep_and_gallery(tmp_path, monkeypatch):
     assert media.prune() == {"pictures": ["2000-01-01"]} and not old.exists()
 
 
+def test_cameras_ini_is_found_beside_the_launcher_or_beside_the_venv_of_the_sara_command(tmp_path):
+    """./sara keeps cameras.ini beside it; `pip install -e .` makes venv/bin/sara (venv\\Scripts\\sara.exe), and
+    the folder that holds the venv is Sara's. A sara_ini set by hand wins."""
+    from diane import config
+    sara = tmp_path / "sara"
+    (sara / "venv" / "bin").mkdir(parents=True)
+    (sara / "venv" / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    for cmd in (sara / "sara", sara / "venv" / "bin" / "sara"):
+        cmd.write_text("#!/bin/sh\n")
+        assert config.Settings(sara_command=str(cmd)).ini_path == str(sara / "cameras.ini")
+    link = tmp_path / "bin" / "sara"
+    link.parent.mkdir()
+    if hasattr(os, "symlink") and os.name != "nt":
+        link.symlink_to(sara / "venv" / "bin" / "sara")      # ~/.local/bin/sara
+        assert config.Settings(sara_command=str(link)).ini_path == str(sara / "cameras.ini")
+    assert config.Settings(sara_command=str(sara / "sara"), sara_ini="/x/cameras.ini").ini_path == "/x/cameras.ini"
+
+
 def test_settings_with_the_old_names_are_read_as_the_new(caplog):
     """[models.triage], [models.supervisor], [supervisor] and supervisor_share (before 2026-12-17) still work; a new
     name in the same file wins."""

@@ -141,7 +141,14 @@ class Settings:
 
     @property
     def ini_path(self) -> str:
-        return self.sara_ini or str(Path(self.sara_command).expanduser().resolve().parent / "cameras.ini")
+        """sara_ini, else Sara's cameras.ini: beside ./sara, or in the folder that holds the venv when the command
+        is the venv's (`pip install -e .` makes venv/bin/sara, venv\\Scripts\\sara.exe; ~/.local/bin/sara links it)."""
+        if self.sara_ini:
+            return self.sara_ini
+        where = Path(self.sara_command).expanduser().resolve().parent
+        if (where.parent / "pyvenv.cfg").is_file():
+            where = where.parent.parent
+        return str(where / "cameras.ini")
 
     @classmethod
     def load(cls, path: Path | None = None) -> "Settings":
