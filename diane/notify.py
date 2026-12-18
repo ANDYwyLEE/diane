@@ -43,6 +43,7 @@ TEXT_MAX = 4096
 PHOTO_MAX = 10 * 1024 * 1024    # the largest photo a bot may upload
 VIDEO_MAX = 50 * 1024 * 1024    # the largest file a bot may upload, also taken as the bound of one media group
 GROUP_MAX = 10                  # pictures in one media group
+DIGEST_PICTURES = 3             # pictures under a digest: one for each thing it tells, not one for each item
 LINE_MAX = 300                  # one digest line or picture caption
 HTTP_TIMEOUT_S = 60.0
 RETRY_DEFAULT_S = 2.0           # wait before the one retry when Telegram does not say how long
@@ -206,10 +207,11 @@ def _when(t: float, now: float) -> str:
 
 
 def caption_of(item: Item, lang: str, now: float, said: bool) -> str:
-    """A digest picture's caption: its list line, or, beside Diane's own words, the time and what she said of it."""
+    """A digest picture's caption: its list line, or, beside Diane's own words (which tell it already), the time and
+    what it shows in a few words."""
     if not said:
         return line(item, lang, now)
-    return cut(f"{_when(item.t_start, now)} · {item.text if item.said and item.text else item.title}", LINE_MAX)
+    return cut(f"{_when(item.t_start, now)} · {item.title or item.text}", LINE_MAX)
 
 
 def line(item: Item, lang: str, now: float) -> str:
@@ -440,8 +442,10 @@ class Channel:
         """Send it; raise on failure. May return the ids of the messages it made (Telegram), kept with item.ref."""
         raise NotImplementedError
 
-    def deliver_digest(self, items: list[Item], now: float, words: str | None = None) -> None:
-        """The held items as one digest; words: the digest's text as Diane wrote it (else the list)."""
+    def deliver_digest(self, items: list[Item], now: float, words: str | None = None,
+                       picks: list[Item] | None = None) -> None:
+        """The held items as one digest; words: the digest's text as Diane wrote it (else the list); picks: the items
+        whose pictures go under it, as she chose them (else the weightiest)."""
         raise NotImplementedError
 
     def deliver_test(self) -> None:
@@ -543,16 +547,17 @@ class TelegramChannel(Channel):
             ids += self._text(item.text or text)
         return ids
 
-    def deliver_digest(self, items: list[Item], now: float, words: str | None = None) -> None:
+    def deliver_digest(self, items: list[Item], now: float, words: str | None = None,
+                       picks: list[Item] | None = None) -> None:
         self._text(words.strip() if words and words.strip() else digest_text(items, self.lang, now)[1])
         pics, total = [], 0
-        for it in sorted(items, key=lambda i: (-i.severity, i.t_start)):
+        chosen = [it for it in picks if it in items] if picks is not None else \
+            sorted(items, key=lambda i: (-i.severity, i.t_start))
+        for it in chosen[:DIGEST_PICTURES]:
             p = _usable(it.picture, PHOTO_MAX, "picture")
             if p and total + p.stat().st_size <= VIDEO_MAX:
                 pics.append((it, p))
                 total += p.stat().st_size
-            if len(pics) == GROUP_MAX:
-                break
         if len(pics) == 1:                       # a media group needs two at least
             it, p = pics[0]
             self._file("sendPhoto", "photo", p, "image/jpeg", "picture.jpg",
@@ -594,7 +599,8 @@ class CommandChannel(Channel):
     def deliver(self, item: Item) -> None:
         self._run(_payload(item))
 
-    def deliver_digest(self, items: list[Item], now: float, words: str | None = None) -> None:
+    def deliver_digest(self, items: list[Item], now: float, words: str | None = None,
+                       picks: list[Item] | None = None) -> None:
         title, text = digest_text(items, self.lang, now)
         text = words.strip() if words and words.strip() else text
         self._run({"kind": "digest", "title": title, "text": text,
@@ -740,13 +746,14 @@ class Notifier:
                 if not mine or st.get("day") == today or now - float(st.get("failed_at") or 0) < DIGEST_RETRY_S:
                     continue
                 items = [ch.localized(it) for _, it in mine]
-                words = None
+                words, picks = None, None
                 if self.writer:
                     try:
-                        words = self.writer(items, ch.language, now)
+                        w = self.writer(items, ch.language, now)     # her words, or (her words, the pictures she chose)
+                        words, picks = w if isinstance(w, tuple) else (w, None)
                     except Exception as e:
                         log.warning("notify: the digest's words: %s", self._mask_all(f"{type(e).__name__}: {e}")[:200])
-                out[ch.name] = self._deliver(ch, ch.deliver_digest, items, now, words)
+                out[ch.name] = self._deliver(ch, ch.deliver_digest, items, now, words, picks if words else None)
                 if out[ch.name] == "sent":
                     state[ch.name] = {"day": today}
                     self._unhold([raw for raw, _ in mine])

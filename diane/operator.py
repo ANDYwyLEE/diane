@@ -84,15 +84,20 @@ numbers or doubts about spiders or lights.
 
 MORNING_SYSTEM = """\
 You are Diane, writing the morning message for the team's chat, in {language}: what happened since the last one
-that is worth knowing, from the list below (each line: time, camera, what the camera sees, what was told), the way a
-colleague says it in the morning: a short greeting, then one short sentence per thing that matters, alike things
-together ("two cats crossed the back yard"), the most important first, the times said simply, at most six
-sentences. Plain text: no list marks, brackets, camera ids or severity numbers. The pictures follow your message.
+that is worth knowing, from the numbered list below (each line: number, time, camera, what the camera sees, what was
+told), the way a colleague says it in the morning: a short greeting, then one short sentence per thing that matters,
+alike things together ("a cat went back and forth between the reception and the lounge from 4:30 to 6:30"), the most
+important first, what someone should do about it when something needs doing (a door to close, a fence to check),
+the times said simply, at most six sentences. Name the places as the team calls them in {language} (the site's notes
+may say), never by a camera's id. Plain text: no list marks, brackets, camera ids or severity numbers.
+In pictures, give the numbers of the lines whose pictures follow your message: one for each thing you tell that a
+picture shows well, the clearest moment, at most three; none when no picture adds anything.
 """
 
 
 class MorningNote(BaseModel):
     text: str
+    pictures: list[int]     # the numbers of the lines whose pictures go under the message (at most three)
 
 
 
@@ -258,10 +263,12 @@ class Operator:
         return out
 
     # -- the morning digest in Diane's words
-    def morning(self, lines: list[str], language: str) -> str:
+    def morning(self, lines: list[str], language: str) -> MorningNote:
+        """The morning message; lines are numbered by the caller (the numbers its pictures refer to)."""
         out, _ = self._ask("morning", MORNING_SYSTEM.replace("{language}", language),
                            [llm.text("\n".join(lines))], MorningNote)
-        return out.text.strip()
+        out.text = out.text.strip()
+        return out
 
     # -- one line for an episode that is over
     def tell(self, ep: dict, cam_info: dict, told: dict | None = None) -> tuple[EpisodeSummary, float, str | None]:

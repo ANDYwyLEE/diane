@@ -388,16 +388,22 @@ class Diane:
                     break
         return notify.replace(item, texts=texts or None)
 
-    def morning_words(self, items: list[notify.Item], language: str, now: float) -> str | None:
-        """The digest as Diane says it, by the operator's model; None (the plain list) without one or over budget."""
+    def morning_words(self, items: list[notify.Item], language: str, now: float):
+        """The digest as Diane says it, by the operator's model, with the items whose pictures go under it, as she
+        chose them: (words, items); None (the plain list) without the operator or over its budget."""
         if not self.operator or self.operator_over_budget():
             return None
+        order = sorted(items, key=lambda i: i.t_start)
         lines = []
-        for it in sorted(items, key=lambda i: i.t_start):
+        for n, it in enumerate(order, 1):
             about = (self.info(it.camera).get("description") or self.info(it.camera).get("name") or "")[:120]
             told = " ".join(x for x in (it.title, it.text) if x)
-            lines.append(f"{time.strftime('%H:%M', time.localtime(it.t_start))} {it.camera} ({about}): {told}")
-        return self.operator.morning(lines, translate.name(language)) or None
+            lines.append(f"{n}. {time.strftime('%H:%M', time.localtime(it.t_start))} {it.camera} ({about}): {told}")
+        note = self.operator.morning(lines, translate.name(language))
+        if not note.text:
+            return None
+        picks = [order[k - 1] for k in dict.fromkeys(note.pictures) if 1 <= k <= len(order)]
+        return note.text, picks
 
     def what_of(self, episode_id) -> list[str]:
         """What an episode's real first looks saw (person, vehicle, animal...)."""

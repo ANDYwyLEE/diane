@@ -285,7 +285,7 @@ def test_the_digest_in_dianes_words_with_the_list_when_she_cannot(tmp_path, stub
     assert n.tick(now=at(7, 31)) == {"owner": "sent"}
     assert said == [(1, "fr")]
     assert stub.calls[0]["json"]["text"] == "Bonjour ! Cette nuit, un renard est passé au bord de l'étang vers 2 h."
-    assert stub.calls[1]["fields"]["caption"] == "02:00 · Un renard a longé l'étang."
+    assert stub.calls[1]["fields"]["caption"] == "02:00 · Renard"          # her words tell it: the picture's name
 
     n2 = Notifier({**NIGHT, "channels": [tg(stub)]}, tmp_path / "state2", "en", writer=lambda *a: 1 / 0)
     n2.send(Item("episode", "etang", "A fox", severity=2, t_start=at(2)), now=at(2))
@@ -547,3 +547,27 @@ def test_a_follow_up_goes_at_once_only_where_the_first_message_went(tmp_path, st
     assert stub.calls[-1]["json"]["text"] == "아까 사람이라고 한 건 우리 고양이였어요."   # her words alone
     other = Item("episode", "lounge", "라운지의 고양이", severity=1, t_start=at(5), ref={"episode": 504}, thread=True)
     assert n.send(other, now=at(5, 5)) == {"owner": "skipped"}   # nothing was told of that one here
+
+
+def test_the_morning_message_carries_the_pictures_she_chose_and_no_more(tmp_path, stub, token):
+    cats = [Item("episode", "frontdesk", f"고양이 {k}", "리셉션에 고양이가 있었어요.", severity=2, t_start=at(4, 10 * k),
+                 picture=pic(tmp_path, f"cat{k}.jpg"), said=True) for k in range(5)]
+    fox = Item("episode", "etang", "여우", "여우가 연못가를 지나갔어요.", severity=2, t_start=at(2), said=True,
+               picture=pic(tmp_path, "fox.jpg"))
+
+    def writer(items, lang, now):
+        return "좋은 아침이에요! 고양이가 리셉션에 나와 있었고, 새벽 2시쯤 여우가 연못가를 지나갔어요.", \
+            [it for it in items if it.title in ("고양이 3", "여우")]
+    n = Notifier({**NIGHT, "channels": [tg(stub)]}, tmp_path / "state", "ko", writer=writer)
+    for it in cats + [fox]:
+        n.send(it, now=it.t_start + 60)
+    assert n.tick(now=at(8, 1)) == {"owner": "sent"}
+    assert stub.methods() == ["sendMessage", "sendMediaGroup"]
+    media = json.loads(stub.calls[1]["fields"]["media"])
+    assert [m["caption"] for m in media] == ["04:30 · 고양이 3", "02:00 · 여우"]   # two, in her order, not six
+
+    n2 = Notifier({**NIGHT, "channels": [tg(stub)]}, tmp_path / "state2", "ko")   # no writer: the weightiest, three
+    for it in cats:
+        n2.send(it, now=it.t_start + 60)
+    n2.tick(now=at(8, 1))
+    assert len(json.loads(stub.calls[-1]["fields"]["media"])) == 3
