@@ -154,8 +154,8 @@ def test_urgent_at_night_goes_at_once_with_picture_and_clip(tmp_path, stub, toke
                video=str(mp4))
     n.send(Item("incident", "gate", "여우", severity=3, t_start=at(2, 10), ref={"episode": 9}, picture=jpg, urgent=True,
                 video=str(mp4)), now=at(2, 14))
-    assert n.send(end, now=at(12)) == {"owner": "sent"}                 # (in the quiet hours it would wait)
-    assert stub.methods()[-1] == "sendVideo"                        # the end of a long one: its timelapse
+    assert n.send(end, now=at(2, 20)) == {"owner": "sent"}    # a follow-up of what was told (a correction): at once,
+    assert stub.methods()[-1] == "sendVideo"                  # also in the quiet hours and below min_severity
     assert "reply_parameters" not in stub.calls[-1]["fields"]       # a new message, no quote (replies = false)
     assert stub.calls[-1]["fields"]["caption"] == "[경중 1] gate 02:10\n여우가 떠남"
     assert not (tmp_path / "state" / "notify-held.jsonl").exists()
@@ -534,3 +534,16 @@ def test_a_newer_word_on_an_episode_replaces_the_one_held(stub, token, tmp_path)
     n.send(Item("episode", "pond", "a fox, 20 minutes", severity=2, ref={"episode": 3}, thread=True), now=at(3))
     held = n.held()["owner"]
     assert [i.title for i in held] == ["a fox, 20 minutes"]
+
+
+def test_a_follow_up_goes_at_once_only_where_the_first_message_went(tmp_path, stub, token):
+    n = Notifier({**NIGHT, "channels": [tg(stub, min_severity=3)]}, tmp_path / "state", "ko")
+    alarm = Item("incident", "lounge", "라운지에 사람", "급한 일이에요.", severity=3, t_start=at(4, 36),
+                 ref={"episode": 503}, urgent=True)
+    assert n.send(alarm, now=at(4, 37)) == {"owner": "sent"}
+    fix = Item("episode", "lounge", "라운지의 고양이", "아까 사람이라고 한 건 우리 고양이였어요.", severity=1,
+               t_start=at(4, 33), ref={"episode": 503}, thread=True, said=True)
+    assert n.send(fix, now=at(4, 47)) == {"owner": "sent"}       # s1 at night: sent, since it follows what was told
+    assert stub.calls[-1]["json"]["text"] == "아까 사람이라고 한 건 우리 고양이였어요."   # her words alone
+    other = Item("episode", "lounge", "라운지의 고양이", severity=1, t_start=at(5), ref={"episode": 504}, thread=True)
+    assert n.send(other, now=at(5, 5)) == {"owner": "skipped"}   # nothing was told of that one here

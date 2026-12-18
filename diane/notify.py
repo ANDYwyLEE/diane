@@ -678,7 +678,9 @@ class Notifier:
                     out[ch.name] = "skipped"
                 elif item.urgent and ch.urgent:
                     out[ch.name] = self._deliver(ch, ch.deliver, it)
-                elif int(item.severity) < ch.min_severity and not first:   # a follow-up of what was told goes on
+                elif first:                  # a follow-up of what was told (a correction): at once, whatever its weight
+                    out[ch.name] = self._deliver(ch, ch.deliver, it)
+                elif int(item.severity) < ch.min_severity:
                     out[ch.name] = self._hold(ch, item, now) if ch.for_digest(item) else "skipped"
                 elif self.quiet_at(now):
                     out[ch.name] = self._hold(ch, item, now)

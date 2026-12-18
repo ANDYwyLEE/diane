@@ -412,3 +412,84 @@ def test_a_message_is_as_short_as_its_severity():
     assert _message(None, report, 1, False) == ""                  # routine: the label is enough
     assert _message(None, report, 2, False) == "A fox walked along the pond."
     assert _message(None, report, 3, False) == "A fox walked along the pond. It stopped at the fence."
+
+
+def test_an_episode_end_after_an_announcement_goes_only_with_something_new():
+    from diane.watch import _end_goes
+    told = {"severity": 3, "message": "급한 일이에요.", "urgent": True, "t": 0}
+    assert _end_goes(None, None, 1) and _end_goes(None, False, 2)     # nothing told yet: the end is the message
+    assert not _end_goes(told, False, 3)                               # the operator: it adds nothing
+    assert _end_goes(told, True, 1)                                    # a correction
+    assert not _end_goes(told, None, 3) and _end_goes(told, None, 1)   # without the operator: when the weight changed
+
+
+class _Model:
+    """The operator's model, answering with a fixed object and keeping what it was shown."""
+    name = "stub"
+
+    def __init__(self, answer):
+        self.answer, self.seen = answer, []
+
+    def ask(self, system, content, schema):
+        from diane import llm
+        self.seen.append((system, "\n".join(c.get("text", "") for c in content if c.get("type") == "text")))
+        return llm.Reply(parsed=self.answer, usage=llm.Usage(), cost=0.0, ms=1, model="stub")
+
+
+def _operator(answer, monkeypatch):
+    from diane import config, sara
+    from diane.ledger import Ledger
+    from diane.operator import Operator
+    from diane.policy import Policy
+
+    def no_sara(*a, **k):
+        raise sara.SaraError("test", "no Sara in the tests")
+    monkeypatch.setattr(sara, "look_sheet", no_sara)
+    monkeypatch.setattr(sara, "look_still", no_sara)
+    model = _Model(answer)
+    return Operator(model, config.Settings(), Ledger(), Policy()), model
+
+
+def _look(ledger, eid, t, what, label, severity):
+    return ledger.insert("verdicts", event_id=0, camera="lounge", model="haiku", t_from=t, t_to=t + 2, real=1,
+                         what=what, label=label, count=1, severity=severity, confidence=0.8, reason="", escalate=1,
+                         created=t, episode_id=eid)
+
+
+def test_a_second_look_sees_the_earlier_ones_of_its_episode(monkeypatch):
+    from diane.operator import Verification
+    op, model = _operator(Verification(confirmed=False, severity=1, label="고양이", ongoing=True, notify_now=False,
+                                       report="고양이.", message="", best_picture="now"), monkeypatch)
+    t = 1797564000.0
+    first = _look(op.ledger, 503, t, "animal", "라운지 고양이", 1)
+    guess = _look(op.ledger, 503, t + 120, "person", "소파 뒤 사람", 3)
+    op.ledger.insert("incidents", camera="lounge", verdict_id=guess, t_from=t + 120, t_last=t + 122, confirmed=0,
+                     severity=1, label="라운지의 고양이", ongoing=1, notify_now=0,
+                     report="사람처럼 보였던 것은 소파 위의 고양이였습니다.", created=t + 130)
+    now = _look(op.ledger, 503, t + 180, "person", "소파 뒤 사람", 3)
+    elsewhere = _look(op.ledger, 600, t + 150, "person", "다른 사건", 3)
+    row = op.ledger.q("SELECT * FROM verdicts WHERE id=?", (now,))[0]
+    op.verify(row, {"name": "Lounge"})
+    system, text = model.seen[-1]
+    assert "a cat seen from behind looks like a head of dark hair" in system
+    assert "라운지 고양이 s1" in text                                        # the observer's other looks
+    assert "your second look: rejected, s1, 라운지의 고양이: 사람처럼 보였던 것은" in text   # and its own earlier word
+    assert "다른 사건" not in text and first and elsewhere
+
+
+def test_the_end_of_an_announced_episode_knows_what_was_told(monkeypatch):
+    from diane.operator import EpisodeSummary
+    answer = EpisodeSummary(label="라운지의 고양이", count=1, severity=1, report="고양이.", notify_now=False, adds=True,
+                            message="아까 사람이라고 한 건 우리 고양이였어요.", best_look=1)
+    op, model = _operator(answer, monkeypatch)
+    t = 1797564000.0
+    _look(op.ledger, 503, t, "animal", "라운지 고양이", 1)
+    ep = {"id": 503, "camera": "lounge", "t_start": t, "t_last": t + 540, "events": 14, "looks": 8, "seen": set()}
+    out, _, _ = op.tell(ep, {"name": "Lounge"}, {"severity": 3, "message": "급한 일이에요. 소파 끝에 누군가 있어요.",
+                                                  "urgent": True, "t": t + 220})
+    assert out.adds
+    text = model.seen[-1][1]
+    assert "already told of this episode at" in text and ", as urgent" in text
+    assert "급한 일이에요. 소파 끝에 누군가 있어요." in text and "a correction" in text
+    op.tell(ep, {"name": "Lounge"})
+    assert "Nothing of this episode was told" in model.seen[-1][1]

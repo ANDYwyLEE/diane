@@ -45,6 +45,8 @@ class EpisodeSummary(BaseModel):
     report: str         # two or three sentences: what, how many, from when to when, anything unusual
     message: str        # what the people in the chat read under the picture: short, by severity (MESSAGE_RULE)
     notify_now: bool    # the owner must hear of it now (it is going on, or it was urgent); else the morning report
+    adds: bool          # when the people were already told of this episode: its end tells them something new (a
+                        # correction of what they were told, what came of it); else nothing more is sent
     best_look: int      # the number of the look that shows the episode best (1 = the first listed; 0: none)
 
 
@@ -74,8 +76,9 @@ The report is the record (the morning report and the gallery keep it). The messa
 the team's chat, sent with the picture and the clip: it is the whole message, nothing is put before it. Say what
 happened and where, the place as the people here call it (never the camera's id), and the time when it was not
 just now, in your own voice (how Diane speaks, in the site's notes). As long as the severity deserves: severity 0
-or 1, one short sentence; 2, one or two; when it must be told now (notify_now), say first that it is urgent, then
-what is seen and what to check, in two or three sentences. No reasoning, coordinates, picture names, severity
+or 1, one short sentence; 2, one or two; 3 that need not be told at once (no notify_now), two, calm, with what to
+check; when it must be told now (notify_now), say first that it is urgent, then what is seen and what to check, in
+two or three sentences. No reasoning, coordinates, picture names, severity
 numbers or doubts about spiders or lights.
 """
 
@@ -101,11 +104,21 @@ right, how much it matters (severity 0-3, the guide below), whether it is still 
 be told at once (notify_now) or it waits for the morning report. Be literal: only what the pictures show. Write
 label, report and message in the language the site's notes name.
 
+The event is one moment of an episode: you also get the observer's other looks in it and your own earlier second
+looks. They are the same happening, a minute or two apart: stay with what you concluded then unless the pictures
+now show what could not be seen then, and say in report what changed your mind.
+
+A person: confirm one, and above all give severity 3 or notify_now for one, only when the pictures show a person
+beyond doubt: a face, arms or legs, a body standing, sitting or walking with a person's shape, at a size that fits
+the place. A dark rounded shape half hidden behind furniture, a wall or a fence, where an animal was seen in this
+episode or lives in this place, is that animal: a cat seen from behind looks like a head of dark hair. When you
+cannot tell, say what you see, do not notify now, and let the next looks decide: a person who is really there moves
+and shows.
+
 Things on or just in front of the lens fool both models at night: the infrared lamp makes an insect, a spider, its
 thread or a raindrop glow white and huge, blurred, often cut by the picture's edge, not standing on the ground; thin
 bright straight or diagonal lines are a web's threads. Such a shape is not a person or an animal, however its blobs
-look like legs, a body or raised arms. Confirm a person only when one stands on the ground at a size that fits the
-place, or shows in more than one picture; severity 3 and notify_now need that.
+look like legs, a body or raised arms.
 """
 
 EPISODE_SYSTEM = """\
@@ -115,7 +128,8 @@ fast small model, looked at some of them. You get its looks and a sheet of still
 happened in one line, the way a person would tell it ("a delivery van stood at the door for 5 minutes", "a guest
 waited at the desk for 5 minutes", "about 40 birds fed on the lawn"), with a fair count, and judge the episode as a
 whole by the severity guide. Be literal: what the pictures and looks support. If the looks disagree, the pictures
-decide; where you looked again, that second look stands. Name in best_look the look whose moment shows the episode
+decide: a second look stands over the first look it checked, and a later look that plainly shows what an earlier
+one only guessed at (an animal clearly seen where a person was guessed) corrects it. Name in best_look the look whose moment shows the episode
 best (the most of the main thing, clearly seen): its picture and clip are what the owner will see. Write label and
 report in the language the site's notes name, and the message too.
 """
@@ -190,6 +204,7 @@ class Operator:
             "", "Severity guide:", severity_guide(pc),
             *([owner_text(cam)] if owner_text(cam) else []),
             *(["What to know about this camera:", pc["instructions"]] if pc.get("instructions") else []),
+            *self._episode_so_far(v),
         ])})
         for label, p in (("The first look's sheet across the event", v["sheet"]),
                          ("The first look's still of the changed region", v["zoom"])):
@@ -219,6 +234,29 @@ class Operator:
             pictures=json.dumps({"best": best, **pics}),
             cost=cost, created=time.time())
 
+    def _episode_so_far(self, v) -> list[str]:
+        """The other looks of the event's episode, with the second looks given to them: the same happening, so that
+        a second look a minute later does not overturn the one before without a reason."""
+        eid = v["episode_id"] if "episode_id" in v.keys() else None
+        if not eid:
+            return []
+        rows = self.ledger.q("SELECT v.t_from, v.what, v.label, v.severity, i.confirmed AS i_confirmed, "
+                             "i.severity AS i_severity, i.label AS i_label, i.report AS i_report FROM verdicts v "
+                             "LEFT JOIN incidents i ON i.verdict_id = v.id WHERE v.episode_id=? AND v.id != ? "
+                             "ORDER BY v.t_from",
+                             (eid, v["id"]))[-12:]
+        if not rows:
+            return []
+        out = ["", "The observer's other looks in this episode (time, what, label, severity), and your own second look "
+                   "where you gave one:"]
+        for r in rows:
+            line = f"{time.strftime('%H:%M:%S', time.localtime(r['t_from']))} {r['what']} {r['label']} s{r['severity']}"
+            if r["i_severity"] is not None:
+                line += (f" | your second look: {'confirmed' if r['i_confirmed'] else 'rejected'}, s{r['i_severity']}, "
+                         f"{r['i_label']}: {r['i_report']}")
+            out.append(line)
+        return out
+
     # -- the morning digest in Diane's words
     def morning(self, lines: list[str], language: str) -> str:
         out, _ = self._ask("morning", MORNING_SYSTEM.replace("{language}", language),
@@ -226,7 +264,8 @@ class Operator:
         return out.text.strip()
 
     # -- one line for an episode that is over
-    def tell(self, ep: dict, cam_info: dict) -> tuple[EpisodeSummary, float, str | None]:
+    def tell(self, ep: dict, cam_info: dict, told: dict | None = None) -> tuple[EpisodeSummary, float, str | None]:
+        """The episode in one line; told: what the people were told of it at its second look (message, urgent, t)."""
         cam = ep["camera"]
         pc = self.policy.camera(cam)
         looks = self.ledger.q("SELECT v.id, v.t_from, v.label, v.what, v.count, v.severity, v.confidence, v.reason, v.zoom, "
@@ -263,6 +302,16 @@ class Operator:
         if best is not None and (best["zoom"] or best["sheet"]) and Path(best["zoom"] or best["sheet"]).exists():
             content += [{"type": "text", "text": f"The look with the most at {time.strftime('%H:%M:%S', time.localtime(best['t_from']))}:"},
                         _image(Path(best["zoom"] or best["sheet"]))]
+        if told:
+            content.append({"type": "text", "text": (
+                f"The people were already told of this episode at {time.strftime('%H:%M', time.localtime(told['t']))}"
+                f"{', as urgent' if told.get('urgent') else ''}: \"{told.get('message') or ''}\". Set adds to true only "
+                "when its end tells them something they should hear and were not told: above all, when what they were "
+                "told was wrong, a correction (say plainly and kindly what it was after all), or what came of something "
+                "that mattered. Then the message says only that, without repeating the alarm. Otherwise adds is false "
+                "and nothing more is sent.")})
+        else:
+            content.append({"type": "text", "text": "Nothing of this episode was told to the people yet (adds: false)."})
         content.append({"type": "text", "text": "Tell this episode in one line, as a person would say what happened."})
         out, cost = self._ask("episode", EPISODE_SYSTEM + MESSAGE_RULE, content, EpisodeSummary)
         out.severity = max(0, min(3, int(out.severity)))
