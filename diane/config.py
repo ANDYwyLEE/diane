@@ -115,6 +115,18 @@ class Settings:
     voice_language: str = ""                # empty: detected (the site's language when unsure)
     voice_base_url: str = "https://api.openai.com/v1"
     voice_api_key_env: str = "OPENAI_API_KEY"
+    # Diane's mind (diane/mind.py): one lasting Claude Code session in tmux that takes the second looks and the chat
+    mind: bool = False                      # off: the one-shot questions only
+    mind_folder: str = "~/.local/share/diane/mind"     # its CLAUDE.md, journal and Claude Code settings (never
+                                            # inside the repository)
+    mind_session: str = "diane"             # its tmux session (in tmux's own server `-L diane`) and Remote Control name
+    mind_command: str = "claude"
+    mind_model: str = "claude-opus-5-5"
+    mind_effort: str = "high"
+    mind_remote_control: bool = True        # the owner can open the session from the Claude app
+    mind_routes: list[str] = field(default_factory=lambda: ["second_looks", "chat"])   # what goes to the mind
+    mind_answer_s: float = 240.0            # a second look not decided by then is asked as a one-shot question
+    mind_compact_at: int = 200_000          # context tokens past which /compact is typed in (at most every 45 min)
 
     @property
     def language_name(self) -> str:
@@ -270,6 +282,9 @@ SECTIONS = {
              "group_replies": "chat_group_replies",
              "voice_model": "voice_model", "voice_language": "voice_language", "voice_base_url": "voice_base_url",
              "voice_api_key_env": "voice_api_key_env"},
+    "mind": {"enabled": "mind", "folder": "mind_folder", "session": "mind_session", "command": "mind_command",
+             "model": "mind_model", "effort": "mind_effort", "remote_control": "mind_remote_control",
+             "routes": "mind_routes", "answer_seconds": "mind_answer_s", "compact_at": "mind_compact_at"},
 }
 
 _current: list[Settings] = []

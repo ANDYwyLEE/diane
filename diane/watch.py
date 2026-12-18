@@ -12,7 +12,7 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-from . import chat, config, llm, media, notify, report, sara, saracfg, translate, words
+from . import chat, config, llm, media, mind, notify, report, sara, saracfg, translate, words
 from .episodes import Episodes, plain_label
 from .detector import Vision, anything_found, default_vocab, split_by_region, summary, track_summary, track_zoom
 from .ledger import Ledger
@@ -34,6 +34,7 @@ def _message(msg: str | None, report: str, severity: int, urgent: bool) -> str:
     return " ".join(sentences[:2 if severity >= 3 or urgent else 1])
 
 
+URGENT_ANSWER_S = 90.0   # a first look of severity 3 waits no longer than this for the mind's second look
 REPEAT_S = 3 * 3600      # a thing told from a camera is not told again from there for this long, unless urgent
 
 
@@ -78,6 +79,7 @@ class Diane:
         self.pending: dict[str, list[dict]] = defaultdict(list)   # camera -> events waiting to be looked at
         self.told: dict[str, list[tuple[float, set, int]]] = defaultdict(list)  # camera -> (when, kinds, severity) sent
         self.recall_told()
+        self.mind = mind.Mind(self.s) if self.s.mind and not dry else None     # the lasting session (diane/mind.py)
         self.pending_lock = threading.Lock()
         self.ready: queue.Queue[str] = queue.Queue()               # cameras with something waiting
         self.verify_q: queue.Queue[int] = queue.Queue()
@@ -344,8 +346,15 @@ class Diane:
                            note=note or None, created=time.time())
 
     # -- the second look
+    def mind_takes(self, route: str) -> bool:
+        return self.mind is not None and route in self.s.mind_routes
+
     def verifier(self) -> None:
+        """Second looks: by Diane's mind when it runs (its answer comes through `diane.py decide`; past mind_answer_s
+        without one, the one-shot question), else by the one-shot question."""
+        waiting: dict[int, float] = {}          # look -> when it went to the mind
         while not self.stop.is_set():
+            self.mind_answers(waiting)
             try:
                 vid = self.verify_q.get(timeout=1)
             except queue.Empty:
@@ -355,20 +364,45 @@ class Diane:
                 continue
             try:
                 row = self.ledger.q("SELECT * FROM verdicts WHERE id=?", (vid,))[0]
-                iid = self.operator.verify(row, self.info(row["camera"]))
-                inc = self.ledger.q("SELECT * FROM incidents WHERE id=?", (iid,))[0]
-                log.info("verified %s: %s s%d confirmed=%s notify=%s", row["camera"], inc["label"], inc["severity"],
-                         bool(inc["confirmed"]), bool(inc["notify_now"]))
-                report.incident(self.ledger, inc)
-                self.mend_episode(row["episode_id"])
-                if inc["confirmed"] and inc["severity"] >= 1:
-                    self.announce(row, inc)
-                if inc["confirmed"] and inc["severity"] >= 1:
-                    sara.note(row["camera"], "diane", "diane-second-look", row["t_from"], row["t_to"], inc["label"],
-                              {"severity": inc["severity"], "incident": iid, "notify_now": bool(inc["notify_now"])},
-                              region=row["region"] or None)
+                if self.mind_takes("second_looks") and self.mind.submit(mind.camera_line(row)):
+                    waiting[vid] = time.time()
+                    continue
+                self.after_second_look(row, self.operator.verify(row, self.info(row["camera"])))
             except Exception as e:
                 log.exception("verify %s: %s", vid, e)
+
+    def mind_answers(self, waiting: dict[int, float], now: float | None = None) -> None:
+        """The second looks the mind has decided since they went to it; those it left too long: the one-shot way."""
+        now = time.time() if now is None else now
+        for vid, sent in list(waiting.items()):
+            try:
+                row = self.ledger.q("SELECT * FROM verdicts WHERE id=?", (vid,))[0]
+                inc = self.ledger.second_look(vid)
+                if inc is not None and inc["created"] >= sent - 1:
+                    del waiting[vid]
+                    log.info("the mind decided look %s in %.0f s", vid, now - sent)
+                    self.after_second_look(row, inc["id"])
+                elif now - sent > (self.s.mind_answer_s if int(row["severity"] or 0) < 3 else
+                                   min(self.s.mind_answer_s, URGENT_ANSWER_S)):
+                    del waiting[vid]
+                    log.warning("the mind left look %s for %.0f s: asked the one-shot way", vid, now - sent)
+                    self.after_second_look(row, self.operator.verify(row, self.info(row["camera"])))
+            except Exception as e:
+                waiting.pop(vid, None)
+                log.exception("verify %s: %s", vid, e)
+
+    def after_second_look(self, row, iid: int) -> None:
+        inc = self.ledger.q("SELECT * FROM incidents WHERE id=?", (iid,))[0]
+        log.info("verified %s: %s s%d confirmed=%s notify=%s", row["camera"], inc["label"], inc["severity"],
+                 bool(inc["confirmed"]), bool(inc["notify_now"]))
+        report.incident(self.ledger, inc)
+        self.mend_episode(row["episode_id"])
+        if inc["confirmed"] and inc["severity"] >= 1:
+            self.announce(row, inc)
+        if inc["confirmed"] and inc["severity"] >= 1:
+            sara.note(row["camera"], "diane", "diane-second-look", row["t_from"], row["t_to"], inc["label"],
+                      {"severity": inc["severity"], "incident": iid, "notify_now": bool(inc["notify_now"])},
+                      region=row["region"] or None)
 
     def localize(self, item: notify.Item) -> notify.Item:
         """The item with its title and text in the languages of the channels that are not the site's, when a channel
@@ -562,6 +596,8 @@ class Diane:
                     log.exception("episode %s: %s", ep["id"], e)
             self.storms()
             try:
+                if self.mind is not None:
+                    self.mind.maybe_compact()                # every turn re-reads the whole context
                 self.notifier.tick()                         # the morning digest of what was held overnight
                 self.save_quota()
                 today = time.strftime("%Y-%m-%d")
@@ -715,7 +751,8 @@ class Diane:
             try:
                 model = None if self.dry else llm.Model(self.s.chat_role)
                 asker = chat.Asker(self.ledger, model, self.vision, translator=None if self.dry else self.observer)
-                listener = chat.Listener(self.notifier, asker, self.vision, self.stop)
+                listener = chat.Listener(self.notifier, asker, self.vision, self.stop,
+                                         mind=self.mind if self.mind_takes("chat") else None)
                 threads.append(threading.Thread(target=listener.run, name="chat", daemon=True))
             except RuntimeError as e:
                 log.warning("chat: %s", e)

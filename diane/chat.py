@@ -464,9 +464,11 @@ class Typing:
 class Listener:
     """Long polling on one bot; each message meant for Diane is answered by a worker, one at a time per chat."""
 
-    def __init__(self, notifier: notify.Notifier, asker: Asker, vision=None, stop: threading.Event | None = None):
+    def __init__(self, notifier: notify.Notifier, asker: Asker, vision=None, stop: threading.Event | None = None,
+                 mind=None):
         self.s = config.current()
         self.notifier, self.asker, self.vision = notifier, asker, vision
+        self.mind = mind            # Diane's mind (diane/mind.py): when it runs, the messages go to it, not the asker
         self.stop = stop or threading.Event()
         tg = [c for c in notifier.channels if isinstance(c, notify.TelegramChannel)]
         main = next((c for c in tg if c.name == self.s.chat_channel), tg[0] if tg else None)
@@ -676,6 +678,10 @@ class Listener:
                 if q.problem:
                     self.bot.text(chat, q.problem, mid)
                 return
+            if self.mind is not None and self.to_mind(chat, m, q, person):
+                log.info("chat: %s's message went to the mind", "the owner" if owner else
+                         "someone known" if person else "a member")
+                return
             hist = self.history.setdefault(chat, deque(maxlen=2 * max(0, self.s.chat_history)))
             out = self.asker.answer(q, list(hist))
             if q.heard:
@@ -686,6 +692,33 @@ class Listener:
             self.send(chat, mid, out, typing)
         log.info("chat: answered %s in %.1f s ($%.4f; %d picture(s), %d clip(s))",
                  "the owner" if owner else "someone known" if person else "a member", time.time() - t0, out.cost, len(out.photos), len(out.videos))
+
+    def to_mind(self, chat: str, m: dict, q: Question, person: dict | None) -> bool:
+        """The message as one line to Diane's mind, who answers with `diane.py say`. False: the mind is not running
+        (the asker answers)."""
+        from . import mind
+        if q.owner:
+            who = "owner" + (f" ({person['name']})" if person and person.get("name") else "")
+        elif person:
+            who = f"{person.get('name') or person.get('handle')} ({person.get('handle')}" + \
+                  (f", {person['role']}" if person.get("role") else "") + ")"
+        else:
+            who = "a member of the group" if q.group else "someone unknown"
+        where = next((c.name for c in self.channels if q.group and str(c.chat) == str(chat)), "group" if q.group else "")
+        text = " ".join(x for x in (q.heard and f"«{q.heard}»", q.text) if x)
+        if q.replied:
+            about = ""
+            if q.replied_ref and q.replied_ref.get("episode"):
+                about = f" about episode {q.replied_ref['episode']}"
+            text += f" (replying to the message{about}: «{mind.one_line(q.replied, 200)}»)"
+        text += "".join(f" ({mind.one_line(f, 300)})" for f in q.files)
+        kind = "voice" if q.heard else f"Image {len(q.pictures)}" if q.pictures else ""
+        line = mind.telegram_line(who, text, where, mention=bool(where), kind=kind, files=q.pictures)
+        if not self.mind.submit(line):
+            return False
+        if where:
+            mind.asked(where)
+        return True
 
     def send(self, chat: str, mid: int | None, out: Out, typing: Typing | None = None) -> None:
         ref = {"chat_answer": True, "episodes": out.episodes}

@@ -1,0 +1,16 @@
+[Unit]
+Description=Diane's mind: one lasting Claude Code session in tmux (diane.py mind; tmux -L diane attach)
+After=network-online.target
+
+[Service]
+# tmux's server for the session stays in this unit, apart from diane.service: a restart of the watcher does not end
+# the mind. Stopping this unit ends the session.
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=%h/diane
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/diane/venv/bin/python %h/diane/diane.py mind start
+ExecStop=%h/diane/venv/bin/python %h/diane/diane.py mind stop
+
+[Install]
+WantedBy=default.target

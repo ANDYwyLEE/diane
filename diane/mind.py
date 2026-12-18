@@ -1,0 +1,326 @@
+"""Diane's mind: one lasting Claude Code session, in tmux, that takes the second looks and the chat.
+
+The observer's first looks stay one-shot questions, and so does the operator's question when the mind cannot answer.
+The mind is the operator as a colleague who stays: one session that keeps what it saw, said and was told today,
+with notes of its own (CLAUDE.md in its folder, written from diane/mind.md the first time and its own after that,
+Claude Code's memory, a journal) and Diane's commands (`diane.py case / decide / say / note / label ...`).
+
+What reaches it is one line each, `[Camera ...]` or `[Telegram - ...]`, typed into its input box the way a person
+would: only into an empty box (a draft or a dialog makes the line wait in a queue), the Enter on its own after a
+pause and only while the box holds exactly that line. This is how a group of Claude Code sessions has been fed for
+months; Claude Code folds an Enter that follows typed text too closely into the paste. What it decides comes back
+through the commands, which keep the guardrails: the channels and their rules, quiet hours, Events' own.
+
+The session lives in tmux's own server for it (`tmux -L <session>`), started by its own unit (deploy/diane-mind
+.service) or `diane.py mind start`, so that a restart of the watcher does not end it; Remote Control lets the owner
+open it from the Claude app. Its context is read from the transcript's last usage, and /compact is typed in past
+`compact_at` tokens: every turn re-reads the whole context.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+from collections import deque
+from pathlib import Path
+
+from . import config
+
+log = logging.getLogger("diane.mind")
+
+PAUSE = 0.3                 # between the typed line and its Enter
+TRIES = 3                   # Enters while the box still holds our line
+QUEUE_MAX_S = 900.0         # a line still waiting after this is dropped (the case falls to the one-shot question)
+COMPACT_EVERY_S = 2700.0    # /compact is asynchronous: context reads high a while after it
+ASKED_FILE = "mind-asked.json"   # when a group's question was handed to the mind (diane.py say reads it)
+ANSWER_WINDOW_S = 900.0     # a group hears from the mind only within this long after a question there
+
+_RULE = "────────"
+_ESC = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+_OSC = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+_DIM = re.compile(r"\x1b\[2m.*?(?:\x1b\[(?:0|22)?m|$)")    # dim: Claude Code's placeholder or a suggestion
+_PASTED = re.compile(r"\[Pastedtext#\d+(?:\+\d+lines?)?\]")  # a long line is drawn folded
+_TRUST = re.compile(r"trust (the files in )?this folder|Do you trust", re.I)
+
+
+def parse_box(screen: str) -> str | None:
+    """The input box's text on a `capture-pane -e` screen, whitespace removed: "" when empty, None when no box is
+    drawn (a dialog is up). The box is between the last two horizontal rules; dim spans are dropped first."""
+    lines = [_ESC.sub("", _OSC.sub("", _DIM.sub("", ln))) for ln in screen.splitlines()]
+    rules = [i for i, ln in enumerate(lines) if ln.lstrip().startswith(_RULE)]
+    if len(rules) < 2:
+        return None
+    body = "".join(lines[rules[-2] + 1:rules[-1]]).replace("\xa0", " ")
+    body = re.sub(r"^\s*[❯>]", "", body)
+    return _norm(body)
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"\s+", "", text.replace("\xa0", " "))
+
+
+def one_line(text: str, limit: int = 1500) -> str:
+    """A message as one safe line: newlines and tabs to spaces, control characters out, cut."""
+    s = re.sub(r"[\r\n\t]+", " ", text or "")
+    s = "".join(ch for ch in s if ch.isprintable())
+    s = re.sub(r" {2,}", " ", s).strip()
+    return s if len(s) <= limit else s[:limit - 1] + "…"
+
+
+def slug(folder: Path) -> str:
+    """Claude Code's name for a working folder's transcripts under ~/.claude/projects."""
+    return re.sub(r"[/.]", "-", str(folder))
+
+
+class Mind:
+    def __init__(self, s: config.Settings | None = None, run=subprocess.run, sleep=time.sleep):
+        self.s = s or config.current()
+        self.name = self.s.mind_session
+        self.folder = Path(os.path.expanduser(self.s.mind_folder))
+        self.run, self.sleep = run, sleep
+        self.queue: deque[tuple[float, str]] = deque()
+        self.lock = threading.Lock()
+        self.draining = False
+        self.compacted = 0.0
+
+    # -- tmux
+    def tmux(self, *args: str) -> subprocess.CompletedProcess:
+        try:
+            return self.run(["tmux", "-L", self.name, *args], capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return subprocess.CompletedProcess(args, 1, "", str(e))
+
+    def alive(self) -> bool:
+        """The session is up and Claude Code is what runs in it."""
+        r = self.tmux("display-message", "-p", "-t", self.name, "#{pane_current_command}")
+        return r.returncode == 0 and r.stdout.strip() in ("claude", "node")
+
+    def screen(self) -> str | None:
+        r = self.tmux("capture-pane", "-p", "-e", "-t", self.name)
+        return r.stdout if r.returncode == 0 else None
+
+    def box(self) -> str | None:
+        sc = self.screen()
+        return parse_box(sc) if sc is not None else None
+
+    # -- start and stop
+    def prepare(self) -> None:
+        """The mind's folder: its CLAUDE.md (from diane/mind.md, once: after that it is the mind's own), its journal,
+        and Claude Code's settings there (what it is denied, whatever the permission mode allows)."""
+        (self.folder / "journal").mkdir(parents=True, exist_ok=True)
+        notes = self.folder / "CLAUDE.md"
+        if not notes.exists():
+            notes.write_text(self.first_notes(), encoding="utf-8")
+        settings = self.folder / ".claude" / "settings.json"
+        if not settings.exists():
+            settings.parent.mkdir(parents=True, exist_ok=True)
+            settings.write_text(json.dumps({"permissions": {"deny": self.denied()}}, indent=2) + "\n",
+                                encoding="utf-8")
+
+    def first_notes(self) -> str:
+        diane = Path(__file__).resolve().parent.parent
+        py = diane / "venv" / "bin" / "python"
+        text = (Path(__file__).with_name("mind.md")).read_text(encoding="utf-8")
+        return text.format(D=f"{py if py.exists() else 'python3'} {diane / 'diane.py'}", diane=diane,
+                           data=config.DATA, sara=os.path.expanduser(self.s.sara_command),
+                           never=", ".join(self.s.never_touch) or "none",
+                           answer_s=int(self.s.mind_answer_s), language=self.s.language_name)
+
+    def denied(self) -> list[str]:
+        """Claude Code's deny rules for the mind: secrets, Diane's code (the developer's), pushing."""
+        diane = Path(__file__).resolve().parent.parent
+        rules = ["Read(~/.config/diane/**)", "Read(~/.claude/.credentials.json)", "Read(~/.config/anthropic/**)",
+                 "Bash(git push:*)", "Bash(sudo:*)"]
+        for p in ("diane", "tests", "docs", "deploy", "examples", "tools", "diane.py", "README.md"):
+            rules.append(f"Edit(/{diane / p}{'' if p.endswith(('.py', '.md')) else '/**'})")   # Edit covers Write
+        return rules
+
+    def command(self) -> list[str]:
+        boot = ("[Diane] You start as Diane's mind: read CLAUDE.md and journal/ (the newest day), run the rules "
+                "command it names once, then wait for what comes.")
+        cmd = ["env", "-u", "ANTHROPIC_API_KEY", "-u", "ANTHROPIC_AUTH_TOKEN", "DISABLE_AUTOUPDATER=1",
+               self.s.mind_command, "--model", self.s.mind_model, "--permission-mode", "auto"]
+        if self.s.mind_effort:
+            cmd += ["--effort", self.s.mind_effort]
+        if self.s.mind_remote_control:
+            cmd += ["--remote-control", self.name]
+        return cmd + [boot]
+
+    def start(self, wait_s: float = 60.0) -> str:
+        """Start the session unless it runs: "running", "started", or "failed: <why>"."""
+        if self.alive():
+            return "running"
+        if not shutil.which("tmux"):
+            return "failed: tmux is not installed"
+        self.prepare()
+        self.tmux("kill-session", "-t", self.name)       # a session whose Claude Code ended
+        r = self.tmux("new-session", "-d", "-s", self.name, "-x", "200", "-y", "50", "-c", str(self.folder),
+                      *self.command())
+        if r.returncode != 0:
+            return f"failed: {r.stderr.strip()[:200]}"
+        self.tmux("set-option", "-g", "focus-events", "on")    # Claude Code asks for it
+        t0 = time.time()
+        while time.time() - t0 < wait_s:                 # its first start in this folder asks whether to trust it
+            self.sleep(2)
+            sc = self.screen() or ""
+            plain = _ESC.sub("", sc)
+            if _TRUST.search(plain):                     # our own folder: "Yes, I trust this folder", not the default
+                chosen = next((ln for ln in plain.splitlines() if "❯" in ln), "")
+                self.tmux("send-keys", "-t", self.name, "Enter" if re.search(r"\bYes\b", chosen) else "Down")
+                continue
+            if parse_box(sc) is not None and self.alive():
+                return "started"
+        return "started" if self.alive() else "failed: Claude Code did not come up (tmux -L %s attach)" % self.name
+
+    def stop(self) -> str:
+        r = self.tmux("kill-session", "-t", self.name)
+        return "stopped" if r.returncode == 0 else "not running"
+
+    # -- one line in
+    def submit(self, line: str) -> bool:
+        """Hand the mind one line: typed now if its box is empty, else queued (in order) for a drainer. False when
+        the mind is not running: the caller does it the one-shot way."""
+        if not self.alive():
+            return False
+        line = one_line(line)
+        with self.lock:
+            self.queue.append((time.time(), line))
+            if not self.draining:
+                self.draining = True
+                threading.Thread(target=self._drain, name="mind-drain", daemon=True).start()
+        return True
+
+    def _drain(self) -> None:
+        try:
+            while True:
+                with self.lock:
+                    while self.queue and time.time() - self.queue[0][0] > QUEUE_MAX_S:
+                        _, old = self.queue.popleft()
+                        log.warning("mind: a line waited %.0f min and was dropped: %s", QUEUE_MAX_S / 60, old[:80])
+                    if not self.queue:
+                        self.draining = False
+                        return
+                    line = self.queue[0][1]
+                how = self.type_line(line)
+                if how == "submitted":
+                    with self.lock:
+                        if self.queue and self.queue[0][1] == line:
+                            self.queue.popleft()
+                    continue
+                if how == "gone":
+                    with self.lock:
+                        self.queue.clear()
+                        self.draining = False
+                    return
+                self.sleep(2)                               # a draft, a dialog: wait for an empty box
+        except Exception as e:
+            log.exception("mind: drain: %s", e)
+            with self.lock:
+                self.draining = False
+
+    def type_line(self, line: str) -> str:
+        """submitted | busy (no empty box) | mixed (someone typed meanwhile) | stuck | gone (not running)."""
+        if not self.alive():
+            return "gone"
+        if self.box() != "":
+            return "busy"
+        if self.tmux("send-keys", "-t", self.name, "-l", "--", line).returncode != 0:
+            return "gone"
+        want = _norm(line)
+
+        def ours(b):
+            return b == want or (b is not None and _PASTED.fullmatch(b) is not None)
+
+        for i in range(TRIES):
+            self.sleep(PAUSE)
+            b = self.box()
+            for _ in range(5):                              # not redrawn yet
+                if i > 0 or b != "":
+                    break
+                self.sleep(PAUSE)
+                b = self.box()
+            if not ours(b):
+                if i > 0 and (b is None or want not in b) and not _PASTED.search(b or ""):
+                    return "submitted"
+                return "mixed"
+            self.tmux("send-keys", "-t", self.name, "Enter")
+        self.sleep(PAUSE)
+        b = self.box()
+        if ours(b):
+            return "stuck"
+        return "submitted" if (b is None or want not in b) and not _PASTED.search(b or "") else "mixed"
+
+    # -- context
+    def context_tokens(self) -> int | None:
+        """The prompt the session last sent (input + cache), from its newest transcript's last assistant usage."""
+        d = Path.home() / ".claude" / "projects" / slug(self.folder)
+        try:
+            newest = max(d.glob("*.jsonl"), key=lambda p: p.stat().st_mtime)
+            with open(newest, "rb") as f:
+                f.seek(max(0, newest.stat().st_size - 400_000))
+                tail = f.read().decode("utf-8", "replace").splitlines()
+        except (OSError, ValueError):
+            return None
+        for ln in reversed(tail):
+            if '"usage"' not in ln or '"assistant"' not in ln:
+                continue
+            try:
+                u = (json.loads(ln).get("message") or {}).get("usage") or {}
+            except ValueError:
+                continue
+            return int(u.get("input_tokens") or 0) + int(u.get("cache_creation_input_tokens") or 0) + \
+                int(u.get("cache_read_input_tokens") or 0)
+        return None
+
+    def maybe_compact(self, now: float | None = None) -> bool:
+        now = time.time() if now is None else now
+        n = self.context_tokens()
+        if n is None or n < self.s.mind_compact_at or now - self.compacted < COMPACT_EVERY_S or not self.alive():
+            return False
+        self.compacted = now
+        log.info("mind: context %d tokens: /compact", n)
+        return self.submit("/compact")
+
+
+# -- the lines (one each, starting with "[": a line never begins as a slash command)
+def camera_line(row, why: str = "a second look") -> str:
+    t = time.strftime("%H:%M:%S", time.localtime(row["t_from"]))
+    return (f"[Camera {row['camera']} {t} · look {row['id']}] {why}: the first look says {row['what']}, "
+            f"s{row['severity']}, «{one_line(row['label'] or '', 120)}» → case {row['id']}")
+
+
+def telegram_line(who: str, text: str, where: str = "", mention: bool = False, kind: str = "",
+                  files: list[str] | None = None) -> str:
+    head = f"[Telegram{'(' + kind + ')' if kind else ''} - {who}{' @' + where if where else ''}" \
+           f"{', mention=y' if mention and where else ''}]"
+    tail = f" — files: {', '.join(files)}" if files else ""
+    return f"{head} {one_line(text, 1200)}{tail}"
+
+
+def asked(channel: str, when: float | None = None) -> None:
+    """A group's question went to the mind: it may answer there for a while (diane.py say checks)."""
+    p = config.DATA / ASKED_FILE
+    try:
+        d = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    except (OSError, ValueError):
+        d = {}
+    d[channel] = time.time() if when is None else when
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(d), encoding="utf-8")
+    except OSError as e:
+        log.warning("mind: %s", e)
+
+
+def may_answer(channel: str, now: float | None = None) -> bool:
+    now = time.time() if now is None else now
+    try:
+        d = json.loads((config.DATA / ASKED_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return now - float(d.get(channel) or 0) < ANSWER_WINDOW_S

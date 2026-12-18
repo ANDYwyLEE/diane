@@ -20,6 +20,9 @@
   diane telegram-setup [--wait S] after writing to your bot once (or while waiting S s for it): saves the chat
                                   id (never shown) for [notify]
   diane prune                     deletes pictures and media older than the settings keep
+  diane mind start|stop|status|send TEXT   Diane's mind: one lasting Claude Code session in tmux (diane/mind.py)
+  diane rules | case LOOK | decide LOOK ... | say --to WHO TEXT   the mind's commands: the rules of a second look,
+                                  its case, its answer, a message
 """
 from __future__ import annotations
 
@@ -273,6 +276,102 @@ def cmd_run(a) -> None:
     Diane(dry=a.dry).run()
 
 
+DECIDE_SYNTAX = ('diane.py decide N --real|--not-real --severity 0-3 --label "..." --report "..." --message "..." '
+                 '[--notify-now] [--ongoing] [--best sheet|zoom|around|now]')
+
+
+def _operator():
+    from diane.operator import Operator
+    return Operator(None, config.current(), Ledger(), Policy.load())
+
+
+def cmd_rules(a) -> None:
+    from diane.operator import MESSAGE_RULE, VERIFY_SYSTEM
+    from diane.policy import site_orders
+    print(VERIFY_SYSTEM.strip(), MESSAGE_RULE.strip(), site_orders().strip(),
+          "In Diane's mind, the second look's answer is given with: " + DECIDE_SYNTAX, sep="\n\n")
+
+
+def cmd_case(a) -> None:
+    from diane import sara
+    op = _operator()
+    rows = op.ledger.q("SELECT * FROM verdicts WHERE id=?", (a.look,))
+    if not rows:
+        sys.exit(f"no look {a.look}")
+    try:
+        info = sara.cameras().get(rows[0]["camera"], {})
+    except sara.SaraError:
+        info = {}
+    text, pics = op.case(rows[0], info)
+    done = op.ledger.second_look(a.look)
+    print(text, "", "Pictures (Read them):", sep="\n")
+    for name, path in pics.items():
+        print(f"- {name}: {path or '(none)'}  ({op.PICTURES[name]})")
+    if done is not None:
+        print(f"\nAlready decided: {'real' if done['confirmed'] else 'not real'}, s{done['severity']}, {done['label']}")
+    print("\nDecide: " + DECIDE_SYNTAX.replace(" N ", f" {a.look} "))
+
+
+def cmd_decide(a) -> None:
+    import json as _json
+    from diane.operator import Verification
+    op = _operator()
+    rows = op.ledger.q("SELECT * FROM verdicts WHERE id=?", (a.look,))
+    if not rows:
+        sys.exit(f"no look {a.look}")
+    v = rows[0]
+    d = Path(v["sheet"] or v["zoom"] or ".").parent
+    pics = {"sheet": v["sheet"], "zoom": v["zoom"]}
+    for name, stem in (("around", f"v{v['id']}-around.jpg"), ("now", f"v{v['id']}-now.jpg")):
+        pics[name] = str(d / stem) if (d / stem).exists() else None
+    out = Verification(confirmed=a.real, severity=a.severity, label=a.label, ongoing=a.ongoing,
+                       notify_now=a.notify_now, report=a.report, message=a.message or "", best_picture=a.best)
+    iid = op.record(v, out, pics)
+    print(_json.dumps({"incident": iid, "look": a.look, "real": a.real, "severity": out.severity,
+                       "notify_now": a.notify_now}, ensure_ascii=False))
+
+
+def cmd_say(a) -> None:
+    from diane import mind, notify
+    s = config.current()
+    n = notify.Notifier({"quiet_hours": s.quiet_hours, **s.notify}, config.DATA, s.language)
+    item = notify.Item(kind="message", camera="", title=" ".join(a.text), text="", t_start=time.time(),
+                       picture=a.picture, video=a.video, urgent=True, said=True)
+    names = {c.name for c in n.channels}
+    if a.to in names:
+        ch = n.channel(a.to)
+        own = Path(str(ch.cfg.get("chat_id_file") or "")).expanduser()
+        owner = bool(s.chat_owners_file) and own == Path(s.chat_owners_file).expanduser()
+        if not (ch.auto or owner or a.to == "owner") and not mind.may_answer(a.to):
+            sys.exit(f"{a.to} takes no announcement now: answer there only within "
+                     f"{mind.ANSWER_WINDOW_S / 60:.0f} minutes of a question asked there")
+        print({a.to: n.send_to(a.to, item)})
+        return
+    uid = next((u for u, p in config.people().items() if p["handle"] == a.to), None)
+    tg = next((c for c in n.channels if isinstance(c, notify.TelegramChannel)), None)
+    if not uid or not tg:
+        sys.exit(f"no channel or person {a.to!r} (channels: {', '.join(sorted(names)) or 'none'})")
+    ch = notify.TelegramChannel("person", {**tg.cfg, "chat_id": uid, "chat_id_file": None}, s.lang)
+    n.channels.append(ch)
+    print({a.to: n.send_to("person", item)})
+
+
+def cmd_mind(a) -> None:
+    from diane import mind
+    m = mind.Mind()
+    if a.action == "start":
+        print(m.start())
+    elif a.action == "stop":
+        print(m.stop())
+    elif a.action == "status":
+        n = m.context_tokens()
+        print(f"{'running' if m.alive() else 'not running'}; context {n if n is not None else '?'} tokens; "
+              f"folder {m.folder}; attach: tmux -L {m.name} attach")
+    elif a.action == "send":
+        line = " ".join(a.text)
+        print(m.type_line(mind.one_line(line if line.startswith("[") else "[Diane] " + line)))
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%m-%d %H:%M:%S")
     logging.getLogger("httpx2").setLevel(logging.WARNING)
@@ -303,6 +402,21 @@ def main() -> None:
     p.add_argument("--wait", type=float, default=0, help="seconds to wait for the first message to the bot")
     p.set_defaults(f=cmd_telegram_setup)
     sub.add_parser("prune").set_defaults(f=cmd_prune)
+    sub.add_parser("rules", help="how second looks and messages are weighed (for Diane's mind)").set_defaults(f=cmd_rules)
+    p = sub.add_parser("case", help="a second look's case: text and pictures"); p.add_argument("look", type=int)
+    p.set_defaults(f=cmd_case)
+    p = sub.add_parser("decide", help="a second look's answer (Diane's mind)"); p.add_argument("look", type=int)
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--real", dest="real", action="store_true"); g.add_argument("--not-real", dest="real", action="store_false")
+    p.add_argument("--severity", type=int, required=True); p.add_argument("--label", required=True)
+    p.add_argument("--report", required=True); p.add_argument("--message", default="")
+    p.add_argument("--notify-now", action="store_true"); p.add_argument("--ongoing", action="store_true")
+    p.add_argument("--best", choices=["sheet", "zoom", "around", "now"], default="zoom"); p.set_defaults(f=cmd_decide)
+    p = sub.add_parser("say", help="a message now from Diane's mind"); p.add_argument("text", nargs="+")
+    p.add_argument("--to", required=True); p.add_argument("--picture"); p.add_argument("--video")
+    p.set_defaults(f=cmd_say)
+    p = sub.add_parser("mind", help="Diane's mind session"); p.add_argument("action", choices=["start", "stop", "status", "send"])
+    p.add_argument("text", nargs="*"); p.set_defaults(f=cmd_mind)
     a = ap.parse_args()
     from diane import words
     words.load_all()

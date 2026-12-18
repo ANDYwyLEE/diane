@@ -35,7 +35,7 @@ class Verification(BaseModel):
     notify_now: bool      # tell the owner at once (only for what cannot wait for the morning report)
     report: str           # two or three sentences for the owner: what, when, where, how many, what next
     message: str          # what the people in the chat read under the picture: short, by severity (MESSAGE_RULE)
-    best_picture: Literal["sheet", "zoom", "now"]
+    best_picture: Literal["sheet", "zoom", "around", "now"]
 
 
 class EpisodeSummary(BaseModel):
@@ -192,15 +192,19 @@ class Operator:
         return r.parsed, r.cost
 
     # -- second look at one raised event
-    def verify(self, verdict_row, cam_info: dict) -> int:
+    PICTURES = {"sheet": "The first look's sheet across the event", "zoom": "The first look's still of the changed region",
+                "around": "A sheet from 20 s before the event to now", "now": "A still of now"}
+
+    def case(self, verdict_row, cam_info: dict) -> tuple[str, dict[str, str | None]]:
+        """What a second look is given, by the one-shot question or by Diane's mind (`diane.py case`): the text,
+        and the pictures by name (the first look's sheet and zoom; around: 20 s before the event to now; now)."""
         v = verdict_row
         cam = v["camera"]
         d = pictures_dir(cam, v["t_from"])
         stem = f"v{v['id']}"
         now = time.time()
-        content: list = []
         pc = self.policy.camera(cam)
-        content.append({"type": "text", "text": "\n".join([
+        text = "\n".join([
             f"Camera: {cam} ({cam_info.get('name') or ''}); shows: {cam_info.get('description') or 'not given'}",
             f"Event: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(v['t_from']))} to "
             f"{time.strftime('%H:%M:%S', time.localtime(v['t_to']))}; now {time.strftime('%H:%M:%S', time.localtime(now))}",
@@ -210,30 +214,38 @@ class Operator:
             *([owner_text(cam)] if owner_text(cam) else []),
             *(["What to know about this camera:", pc["instructions"]] if pc.get("instructions") else []),
             *self._episode_so_far(v),
-        ])})
-        for label, p in (("The first look's sheet across the event", v["sheet"]),
-                         ("The first look's still of the changed region", v["zoom"])):
-            if p and Path(p).exists():
-                content += [{"type": "text", "text": label + ":"}, _image(Path(p))]
-        longer = d / f"{stem}-around.jpg"
-        stillnow = d / f"{stem}-now.jpg"
+        ])
+        pics: dict[str, str | None] = {k: (p if p and Path(p).exists() else None)
+                                       for k, p in (("sheet", v["sheet"]), ("zoom", v["zoom"]))}
+        around, still = d / f"{stem}-around.jpg", d / f"{stem}-now.jpg"
         try:
-            sara.look_sheet(cam, v["t_from"] - 20, now, longer, tiles=9)
-            content += [{"type": "text", "text": "A sheet from 20 s before the event to now:"}, _image(longer)]
+            sara.look_sheet(cam, v["t_from"] - 20, now, around, tiles=9)
+            pics["around"] = str(around)
         except sara.SaraError:
-            longer = None
+            pics["around"] = None
         try:
-            sara.look_still(cam, "now", stillnow)
-            content += [{"type": "text", "text": "A still of now:"}, _image(stillnow)]
+            sara.look_still(cam, "now", still)
+            pics["now"] = str(still)
         except sara.SaraError:
-            stillnow = None
+            pics["now"] = None
+        return text, pics
+
+    def verify(self, verdict_row, cam_info: dict) -> int:
+        text, pics = self.case(verdict_row, cam_info)
+        content: list = [{"type": "text", "text": text}]
+        for name, p in pics.items():
+            if p:
+                content += [{"type": "text", "text": self.PICTURES[name] + ":"}, _image(Path(p))]
         out, cost = self._ask("verify", VERIFY_SYSTEM + MESSAGE_RULE, content, Verification)
+        return self.record(verdict_row, out, pics, cost)
+
+    def record(self, verdict_row, out: "Verification", pics: dict, cost: float = 0.0) -> int:
+        """A second look's answer in the ledger (an incident), whoever gave it."""
+        v = verdict_row
         out.severity = max(0, min(3, int(out.severity)))
-        pics = {"sheet": v["sheet"], "zoom": v["zoom"], "now": str(stillnow) if stillnow else None,
-                "around": str(longer) if longer else None}
         best = pics.get(out.best_picture) or v["zoom"] or v["sheet"]
         return self.ledger.insert(
-            "incidents", camera=cam, verdict_id=v["id"], t_from=v["t_from"], t_last=v["t_to"],
+            "incidents", camera=v["camera"], verdict_id=v["id"], t_from=v["t_from"], t_last=v["t_to"],
             confirmed=int(out.confirmed), severity=out.severity, label=out.label, ongoing=int(out.ongoing),
             notify_now=int(out.notify_now), report=out.report, message=out.message.strip(),
             pictures=json.dumps({"best": best, **pics}),

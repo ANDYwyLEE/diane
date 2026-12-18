@@ -1,0 +1,188 @@
+"""Diane's mind (diane/mind.py) without tmux or Claude Code: the input box read from a screen, a line typed the way
+a person would, the second looks it takes and the one-shot question when it does not answer."""
+import json
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+RULE = "\x1b[38;5;244m" + "─" * 60 + "\x1b[39m"
+
+
+@pytest.fixture(autouse=True)
+def data(tmp_path, monkeypatch):
+    monkeypatch.setenv("DIANE_DATA", str(tmp_path / "data"))
+    import importlib
+    from diane import config
+    importlib.reload(config)
+    monkeypatch.setattr(config, "DATA", tmp_path / "data")
+    return tmp_path
+
+
+def screen(box: str, above: str = "some answer") -> str:
+    return "\n".join([above, "", RULE, box, RULE, "  ⏵⏵ auto mode on"])
+
+
+def test_the_input_box_is_read_from_the_screen():
+    from diane.mind import parse_box
+    assert parse_box(screen("\x1b[38;5;246m❯\xa0\x1b[39m")) == ""                      # empty
+    assert parse_box(screen("❯\xa0\x1b[2mTry \"how does it work\"\x1b[22m")) == ""   # a dim placeholder
+    assert parse_box(screen("❯ [Camera lounge 04:36] a second look")) == "[Cameralounge04:36]asecondlook"
+    assert parse_box(screen("❯ [Pasted text #1 +2 lines]")) == "[Pastedtext#1+2lines]"
+    assert parse_box("Do you trust the files in this folder?\n 1. Yes, proceed") is None   # a dialog: no box
+
+
+class FakeTmux:
+    """A pane whose box shows what was typed, until an Enter submits it (or does not, `swallow` times)."""
+
+    def __init__(self, draft: str = "", swallow: int = 0, running: bool = True):
+        self.draft, self.swallow, self.running, self.sent = draft, swallow, running, []
+
+    def __call__(self, argv, **kw):
+        args = argv[3:]                                  # after: tmux -L <name>
+        out = ""
+        if args[0] == "display-message":
+            out = "claude\n" if self.running else ""
+        elif args[0] == "capture-pane":
+            out = screen("❯\xa0" + self.draft)
+        elif args[0] == "send-keys" and "-l" in args:
+            self.draft += args[-1]
+        elif args[0] == "send-keys" and args[-1] == "Enter":
+            if self.swallow:
+                self.swallow -= 1
+            else:
+                self.sent.append(self.draft)
+                self.draft = ""
+        return subprocess.CompletedProcess(argv, 0 if self.running or args[0] != "display-message" else 1, out, "")
+
+
+def mind_with(fake, monkeypatch):
+    from diane import config, mind
+    s = config.Settings()
+    m = mind.Mind(s, run=fake, sleep=lambda _: None)
+    return m
+
+
+def test_a_line_is_typed_only_into_an_empty_box_and_entered_on_its_own(monkeypatch):
+    fake = FakeTmux()
+    m = mind_with(fake, monkeypatch)
+    assert m.type_line("[Telegram - owner] bonjour") == "submitted" and fake.sent == ["[Telegram - owner] bonjour"]
+    fake = FakeTmux(swallow=1)                           # the first Enter folded into the paste: one more
+    assert mind_with(fake, monkeypatch).type_line("[Diane] hello") == "submitted" and fake.sent == ["[Diane] hello"]
+    fake = FakeTmux(draft="the owner is typing")
+    assert mind_with(fake, monkeypatch).type_line("[Diane] hello") == "busy" and not fake.sent
+    assert mind_with(FakeTmux(running=False), monkeypatch).type_line("[Diane] x") == "gone"
+
+
+def test_submit_is_refused_when_the_mind_does_not_run(monkeypatch):
+    assert mind_with(FakeTmux(running=False), monkeypatch).submit("[Diane] x") is False
+
+
+def test_lines_are_one_safe_line():
+    from diane import mind
+    assert mind.one_line("a\nb\t c\x07") == "a b c"
+    line = mind.telegram_line("Marie (marie, réception)", "Le chat est où ?\nmerci", "events", mention=True)
+    assert line == "[Telegram - Marie (marie, réception) @events, mention=y] Le chat est où ? merci"
+    assert mind.telegram_line("owner", "regarde", kind="Image 1", files=["/p/a.jpg"]) == \
+        "[Telegram(Image 1) - owner] regarde — files: /p/a.jpg"
+    row = {"t_from": time.mktime((2026, 12, 18, 4, 36, 12, 0, 0, -1)), "camera": "lounge", "id": 1259,
+           "what": "person", "severity": 3, "label": "새벽 라운지 소파에 사람"}
+    assert mind.camera_line(row) == ("[Camera lounge 04:36:12 · look 1259] a second look: the first look says person, "
+                                     "s3, «새벽 라운지 소파에 사람» → case 1259")
+
+
+def test_a_group_hears_from_the_mind_only_soon_after_a_question_there():
+    from diane import mind
+    now = 1797580000.0
+    assert not mind.may_answer("events", now)
+    mind.asked("events", now)
+    assert mind.may_answer("events", now + 60) and not mind.may_answer("events", now + mind.ANSWER_WINDOW_S + 1)
+
+
+def test_the_minds_first_notes_and_what_it_is_denied(tmp_path):
+    from diane import config, mind
+    s = config.Settings()
+    s.mind_folder = str(tmp_path / "mind")
+    m = mind.Mind(s)
+    m.prepare()
+    notes = (tmp_path / "mind" / "CLAUDE.md").read_text(encoding="utf-8")
+    assert notes.startswith("# Diane") and "diane.py case" not in notes and "D case N" in notes and "{" not in notes
+    deny = json.loads((tmp_path / "mind" / ".claude" / "settings.json").read_text(encoding="utf-8"))["permissions"]["deny"]
+    assert "Read(~/.config/diane/**)" in deny and "Bash(git push:*)" in deny
+    assert any(r.startswith("Edit(//") and r.endswith("/diane/**)") for r in deny)
+    (tmp_path / "mind" / "CLAUDE.md").write_text("# mine now", encoding="utf-8")
+    m.prepare()                                                           # never written over
+    assert (tmp_path / "mind" / "CLAUDE.md").read_text(encoding="utf-8") == "# mine now"
+    cmd = m.command()
+    assert cmd[:5] == ["env", "-u", "ANTHROPIC_API_KEY", "-u", "ANTHROPIC_AUTH_TOKEN"]
+    assert "--remote-control" in cmd and cmd[-1].startswith("[Diane]")
+
+
+def test_the_context_is_read_from_the_transcripts_last_usage(tmp_path, monkeypatch):
+    from diane import config, mind
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    s = config.Settings()
+    s.mind_folder = str(tmp_path / "m.d")
+    m = mind.Mind(s)
+    d = tmp_path / ".claude" / "projects" / mind.slug(tmp_path / "m.d")
+    d.mkdir(parents=True)
+    usage = {"input_tokens": 5, "cache_creation_input_tokens": 1000, "cache_read_input_tokens": 250000}
+    (d / "x.jsonl").write_text(json.dumps({"type": "assistant", "message": {"usage": usage}}) + "\n" +
+                               json.dumps({"type": "user", "message": {"content": "hi"}}) + "\n", encoding="utf-8")
+    assert m.context_tokens() == 251005
+    sent = []
+    m.alive = lambda: True
+    m.submit = lambda line: sent.append(line) or True
+    assert m.maybe_compact(now=10_000.0) and sent == ["/compact"]
+    assert not m.maybe_compact(now=10_000.0 + 60)                        # not again so soon
+
+
+def test_second_looks_go_to_the_mind_and_fall_back_when_it_does_not_decide(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from diane import config
+    from diane.ledger import Ledger
+    from diane.watch import Diane
+    led = Ledger(tmp_path / "l.sqlite3")
+    t = time.time()
+    v1 = led.insert("verdicts", event_id=1, camera="lounge", model="m", real=1, what="person", severity=3,
+                    t_from=t, t_to=t + 5, created=t)
+    v2 = led.insert("verdicts", event_id=2, camera="lounge", model="m", real=1, what="person", severity=3,
+                    t_from=t, t_to=t + 5, created=t)
+    d = Diane.__new__(Diane)
+    d.ledger, d.s = led, config.Settings()
+    after, asked = [], []
+    d.after_second_look = lambda row, iid: after.append((row["id"], iid))
+    d.info = lambda cam: {}
+    d.operator = SimpleNamespace(verify=lambda row, info: asked.append(row["id"]) or 99)
+    waiting = {v1: t, v2: t}
+    i1 = led.insert("incidents", camera="lounge", verdict_id=v1, confirmed=0, severity=0, label="un chat",
+                    created=t + 30)                                       # the mind's `diane.py decide`
+    d.mind_answers(waiting, now=t + 31)
+    assert after == [(v1, i1)] and waiting == {v2: t} and not asked
+    d.mind_answers(waiting, now=t + 91)                                  # severity 3: 90 s at most
+    assert asked == [v2] and after[-1] == (v2, 99) and not waiting
+    led.update("verdicts", v2, severity=2)
+    waiting = {v2: t}
+    d.mind_answers(waiting, now=t + 91)
+    assert waiting == {v2: t}                                             # severity 2 may take its time
+    d.mind_answers(waiting, now=t + d.s.mind_answer_s + 1)
+    assert asked == [v2, v2] and not waiting
+
+
+def test_record_keeps_a_second_look_whoever_gave_it(tmp_path):
+    from diane import config
+    from diane.ledger import Ledger
+    from diane.operator import Operator, Verification
+    from diane.policy import Policy
+    led = Ledger(tmp_path / "l.sqlite3")
+    vid = led.insert("verdicts", event_id=1, camera="lounge", model="m", real=1, what="person", severity=3,
+                     t_from=1.0, t_to=2.0, sheet="/p/s.jpg", zoom="/p/z.jpg", created=1.0)
+    op = Operator(None, config.Settings(), led, Policy())
+    out = Verification(confirmed=False, severity=5, label="un chat", ongoing=False, notify_now=False,
+                       report="r", message="", best_picture="around")
+    iid = op.record(led.q("SELECT * FROM verdicts WHERE id=?", (vid,))[0], out,
+                    {"sheet": "/p/s.jpg", "zoom": "/p/z.jpg", "around": "/p/a.jpg", "now": None})
+    inc = led.q("SELECT * FROM incidents WHERE id=?", (iid,))[0]
+    assert inc["severity"] == 3 and json.loads(inc["pictures"])["best"] == "/p/a.jpg"
