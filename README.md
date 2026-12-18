@@ -62,9 +62,9 @@ Severity: 0 nothing real (light, shadow, rain, insects, screens), 1 routine, 2 o
 Diane is installed and run by an AI agent, the **operator**: the owner opens one on the machine where the cameras
 run (Claude Code by default, signed in with their Claude subscription) and tells it "Install Diane:
 https://github.com/ANDYwyLEE/diane". The agent follows [docs/INSTALL.md](docs/INSTALL.md) with the owner: Sara,
-Diane, the site, the models, Telegram, a dry run. Then it starts Diane's mind, one lasting Claude Code session that
-runs the site from then on, and hands over to it. The owner never edits a file; they talk to Diane in Telegram or
-in the Claude app. Who does what, and how to ask Diane's developer for a change:
+Diane, the site, the models, Telegram, a dry run. Then it starts Diane's session, one lasting Claude Code session
+that runs the site from then on, and hands over to it. The owner never edits a file; they talk to Diane in
+Telegram. Who does what, and how to ask Diane's developer for a change:
 [docs/OPERATOR.md](docs/OPERATOR.md).
 
 The commands at the heart of it, on Linux (macOS and Windows: their lines in the checklist; Python 3.11 or newer):
@@ -123,8 +123,8 @@ The per-camera policy the operator writes lives in `data/policy.json`; every cha
 | `notify-test`, `telegram-setup [--group] [--wait S]` | try the channels; save the Telegram chat id (a person's, or a group's) without showing it |
 | `send [--channel NAME] TEXT` | a message of your own on the channels (also one with `auto = false`) |
 | `ask TEXT [--owner]` | what Diane would answer in the chat (calls the chat model) |
-| `mind start\|stop\|status\|send TEXT` | Diane's mind: the lasting agent session ([docs/OPERATOR.md](docs/OPERATOR.md)) |
-| `rules`, `case LOOK`, `decide LOOK ...`, `say --to WHO TEXT`, `dev TEXT` | the mind's own: the rules of a second look, a look's case and pictures, its decision, a message, a word to Diane's developer |
+| `session start\|stop\|status\|screen\|send TEXT` | Diane's session: the lasting agent session and its log ([docs/OPERATOR.md](docs/OPERATOR.md)) |
+| `rules`, `case LOOK`, `decide LOOK ...`, `say --to WHO TEXT`, `dev TEXT` | the session's own: the rules of a second look, a look's case and pictures, its decision, a message, a word to Diane's developer |
 | `prune` | delete pictures and media older than `[media]` keeps |
 
 ## Files
@@ -144,7 +144,7 @@ The per-camera policy the operator writes lives in `data/policy.json`; every cha
 | `diane/translate.py` | the observer's model's translations for channels and chats in other languages |
 | `diane/notify.py` | the channels: Telegram, a command |
 | `diane/chat.py` | the chat: Telegram long polling, questions to answers, voice, files, the owner's corrections |
-| `diane/mind.py`, `diane/mind.md` | Diane's mind: one Claude Code session in tmux, its lines in, its first notes |
+| `diane/session.py`, `diane/session.md` | Diane's session: one Claude Code session fed over stream-json, its host, its first notes |
 | `diane/saracfg.py` | Sara's motion regions in its cameras.ini (only those options; a backup first) |
 | `diane/ledger.py` | the ledger (SQLite): events, verdicts, second looks, episodes, reviews, changes, labels, spend |
 

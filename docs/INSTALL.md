@@ -1,10 +1,10 @@
 # Installing Diane
 
 This checklist is for the AI agent the owner chose to run Diane: you, if you read it at their request. You
-install Diane with the owner, set her up from their words, start her mind, and hand over to it. From then on you
-are Diane, the operator. [OPERATOR.md](OPERATOR.md) says who does what (the owner, the observer, the operator, the
-developer) and the rules. The owner never edits a file: the commands below are yours, except the sign-ins and the
-bot's token, which are theirs.
+install Diane with the owner, set her up from their words, start her lasting session, and hand over to it. From
+then on you are Diane, the operator. [OPERATOR.md](OPERATOR.md) says who does what (the owner, the observer, the
+operator, the developer) and the rules. The owner never edits a file: the commands below are yours, except the
+sign-ins and the bot's token, which are theirs.
 
 The owner starts it by opening the agent on the machine where the cameras run (Claude Code: `claude`, or
 `~/.local/bin/claude` when its installer's folder is not on the `PATH`, signed in with their Claude subscription)
@@ -181,37 +181,38 @@ enabled = false`, or install it.
 As a service, on Linux: `cp deploy/diane.service ~/.config/systemd/user/ && systemctl --user enable --now diane`.
 On macOS and Windows Diane runs in a terminal for now (no service file for launchd or the Task Scheduler yet).
 
-## 7. Diane's mind
+## 7. Diane's session
 
-The operator as one lasting session ([why](OPERATOR.md#why-one-lasting-session)): Claude Code in tmux, with
-`--permission-mode auto` (Claude Code's own judgement allows or refuses each action; deny rules keep it out of the
-secrets and Diane's code) and Remote Control (the owner sees and answers it in the Claude app). Tell the owner both
-before they say yes. Linux and macOS, with tmux (Linux: the distribution's package; macOS: `sudo port install
-tmux`) and Claude Code signed in by the owner (if you are Claude Code, the sign-in you run on is that one).
-Diane finds both on the `PATH` or in `~/.local/bin`, `/opt/local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`.
+The operator as one lasting session ([why](OPERATOR.md#why-one-lasting-session)): Claude Code in print mode, fed by
+Diane one line at a time, with `--permission-mode auto` (Claude Code's own judgement allows or refuses each action;
+deny rules keep it out of the secrets and Diane's code). Tell the owner before they say yes. It needs Claude Code
+signed in by the owner (if you are Claude Code, the sign-in you run on is that one), nothing else, on Linux, macOS
+and Windows alike. Diane finds Claude Code on the `PATH` or in `~/.local/bin` (Windows too), `/opt/local/bin`,
+`/opt/homebrew/bin`, `/usr/local/bin`.
 
-1. In `data/diane.toml`, the table `[mind]` with `enabled = true` (the example file shows every setting).
-   `session` names it in tmux and in the owner's Claude app: one per site, so an owner with two Dianes gives each
-   its own (and, on one machine, its own `folder`).
+1. In `data/diane.toml`, the table `[session]` with `enabled = true` (the example file shows every setting). Two
+   Dianes on one machine each need their own `folder`.
 2. Start it. On Linux, as a service that starts at boot:
 
    ```
-   cp deploy/diane-mind.service ~/.config/systemd/user/ && systemctl --user enable --now diane-mind
+   cp deploy/diane-session.service ~/.config/systemd/user/ && systemctl --user enable --now diane-session
    ```
 
-   On macOS: `venv/bin/python diane.py mind start`, again after each login (no launchd file yet).
+   On macOS and Windows: `venv/bin/python diane.py session start` (Windows: `venv\Scripts\python diane.py session
+   start`), again after each login (no launchd or Task Scheduler file yet). It goes on in the background when your
+   terminal or ssh session ends.
 
-   It makes the mind's folder (`~/.local/share/diane/mind`: `CLAUDE.md`, `journal/`, Claude Code's deny rules in
-   `.claude/settings.json`), starts Claude Code there in tmux, passes the questions of a first start (the text
-   style, the security notes, trusting the folder), and the mind reads its notes and Diane's rules. `diane.py mind
-   status` says whether it runs, how full its context is and the line to attach to it; `diane.py mind screen`
-   prints what it shows.
-3. Restart Diane (Linux: `systemctl --user restart diane`; macOS: stop `diane.py run` and start it again). Second
-   looks and Telegram messages now go to the mind.
+   It makes the session's folder (`~/.local/share/diane/session`: `CLAUDE.md`, `journal/`, Claude Code's deny rules
+   in `.claude/settings.json`, the host's files in `run/`), starts Claude Code there, and the session reads its
+   notes and Diane's rules. `diane.py session status` says whether it runs, whether a turn is under way and how
+   full its context is; `diane.py session screen` prints its log: each line handed in, what it ran and said, each
+   turn's end. Nobody else reads what it says there: people hear it through Telegram.
+3. Restart Diane (Linux: `systemctl --user restart diane`; macOS and Windows: stop `diane.py run` and start it
+   again). Second looks and Telegram messages now go to the session.
 
 ## 8. Handing over
 
-The session that installed Diane is the operator's first shift. The mind is the next one, and it remembers
+The session that installed Diane is the operator's first shift. Diane's session is the next one, and it remembers
 nothing of yours. Write what you learned into its folder, in `handover.md`:
 
 - who the owner is and how they like to be spoken to;
@@ -220,18 +221,18 @@ nothing of yours. Write what you learned into its folder, in `handover.md`:
 - the channels and who reads them;
 - what is still open.
 
-Then tell the mind:
+Then tell it:
 
 ```
-venv/bin/python diane.py mind send "Read handover.md in your folder and fold what matters into your CLAUDE.md."
+venv/bin/python diane.py session send "Read handover.md in your folder and fold what matters into your CLAUDE.md."
 ```
 
-Read its answer (`diane.py mind screen`). From then on the owner talks to Diane, in Telegram or in the
-Claude app: Remote Control lists the session under `[mind] session` (`diane` by default). Your session can end.
+Read its answer (`diane.py session screen`). From then on the owner talks to Diane in Telegram. Your session can
+end.
 
 ## 9. Teaching it the site
 
-The owner says it, in the chat or to Diane's mind; a model writes it down:
+The owner says it in the chat; a model writes it down:
 
 - **Facts** in the owner's words, read by every model and never changed by the per-camera reviews: Diane records
   what the owner tells her (`diane.py note CAMERA "..."`, `diane.py note '*' "..."` for the whole site).

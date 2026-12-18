@@ -403,6 +403,12 @@ def cmd_session(a) -> None:
 
 
 def main() -> None:
+    for stream in (sys.stdout, sys.stderr):     # Windows' pipes speak cp1252: every word Diane prints is UTF-8
+        if (getattr(stream, "encoding", "") or "").lower().replace("-", "") != "utf8":
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except (AttributeError, ValueError):
+                pass
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%m-%d %H:%M:%S")
     logging.getLogger("httpx2").setLevel(logging.WARNING)
     logging.getLogger("httpx").setLevel(logging.WARNING)

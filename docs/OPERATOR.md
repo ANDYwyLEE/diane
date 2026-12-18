@@ -8,7 +8,7 @@ Diane, the operator. The owner never edits a file. They say what they want, and 
 |---|---|---|
 | **the owner** | a person | says what the site is and what matters, and what Diane got right or wrong; decides models, budget, channels and who may talk to Diane; signs in and pays |
 | **the observer** | a small vision model, one call per event: Claude Haiku 5.5 (`[models.observer]`) | the first look at every event that passes the free filters: real or false, what, how many, how serious; thousands of times a day |
-| **the operator: Diane** | one lasting agent session, her *mind*: Claude Code with Claude Opus 5.5 (`[mind]`); the same model by one-shot calls (`[models.operator]`) where the mind does not run | first installs and sets up Diane; then the second looks, the chat, the messages, the morning check, the site's settings, the owner's notes and decisions |
+| **the operator: Diane** | one lasting agent session: Claude Code with Claude Opus 5.5 (`[session]`); the same model by one-shot calls (`[models.operator]`) where the session does not run | first installs and sets up Diane; then the second looks, the chat, the messages, the morning check, the site's settings, the owner's notes and decisions |
 | **the developer** | an AI agent (Claude Code) supervised by Diane's author ([README](../README.md#who-develops-it)) | Diane's code: a fault, a change or a question reaches it as a [GitHub issue](#asking-for-a-change) |
 
 The names are those of a monitoring room: the observer looks first, and the operator decides and speaks. Diane's
@@ -18,32 +18,30 @@ within the [rules](#rules).
 ## Why one lasting session
 
 A model asked one question at a time forgets what it saw two minutes earlier, what it said, and what it was told.
-The mind is one Claude Code session that stays: it hears each event and message as a line, looks with Diane's
-commands, and keeps what matters in its notes (`CLAUDE.md` in its folder) and its journal. It runs in tmux (a
-server of its own, named by `[mind] session`: `diane.py mind status` prints the line to attach), with Remote Control, so the owner can open it in the Claude
-app and talk to it there or in Telegram. What reaches it:
+Diane's session is one Claude Code session that stays: it hears each event and message as a line, looks with
+Diane's commands, and keeps what matters in its notes (`CLAUDE.md` in its folder) and its journal. Claude Code runs
+in print mode, fed and read as JSON lines by a small host of Diane's (`diane.py session run`), the same on Linux,
+macOS and Windows. Nobody types into it, and what it says there goes only to its log (`diane.py session screen`):
+the owner talks to Diane in Telegram. What reaches it:
 
-- `[Camera ID HH:MM:SS · look N] a second look: ...`: a first look the watcher wants checked. The mind answers
-  with `diane.py decide N ...`; one it leaves undecided for `[mind] answer_seconds` goes the one-shot way, and it
+- `[Camera ID HH:MM:SS · look N] a second look: ...`: a first look the watcher wants checked. The session answers
+  with `diane.py decide N ...`; one it leaves undecided for `[session] answer_seconds` goes the one-shot way, and it
   is told what was decided in its name.
 - `[Telegram - NAME] ...` (a private chat), `[Telegram - NAME @CHANNEL, mention=y|n] ...` (a group: every message
-  of Diane's groups, addressed or overheard): the mind answers with `diane.py say`. Telegram shows "typing..."
+  of Diane's groups, addressed or overheard): the session answers with `diane.py say`. Telegram shows "typing..."
   until the answer goes out.
 - `[Diane] ...` (the watcher), `[Developer] ...` (Diane's developer, when one works on the same machine).
 
-Its commands are in its `CLAUDE.md`, written once from [diane/mind.md](../diane/mind.md) and its own after that.
-Guard rails stay in the code, not in the notes: a group hears from the mind only within 15 minutes of a message
-there, or on the owner's word (`say --owner-asked`, within 30 minutes of his message in his private chat or in
-its console); the watcher announces second looks by the channels' rules; Claude Code's deny rules in the folder
-keep the mind out of the secrets in `~/.config/diane/` and Diane's code.
-
-Windows has no tmux: there the operator runs Diane the one-shot way for now (a session over Claude Code's
-stream-json input is planned).
+Its commands are in its `CLAUDE.md`, written once from [diane/session.md](../diane/session.md) and its own after
+that. Guard rails stay in the code, not in the notes: a group hears from the session only within 15 minutes of a
+message there, or on the owner's word (`say --owner-asked`, within 30 minutes of his message in his private chat);
+the watcher announces second looks by the channels' rules; Claude Code's deny rules in the folder keep the session
+out of the secrets in `~/.config/diane/` and Diane's code. It gets no MCP servers, not even the account's own.
 
 ## Installing
 
 [INSTALL.md](INSTALL.md) is your checklist, step by step: Sara, Diane, the site, the models, Telegram, a dry run,
-then the mind and the handover. What only the owner does:
+then the session and the handover. What only the owner does:
 
 - **Decides** what to watch, which models and what budget, which channels and languages, who may talk to Diane,
   and whether Diane may change Sara's motion regions (`sara_changes`).
@@ -65,8 +63,8 @@ then the mind and the handover. What only the owner does:
 ## Asking for a change
 
 Diane's code is the developer's. When it should change (a fault, a missing feature, a rule that does not fit the
-site), write it down with `diane.py dev "what, why, what you saw"`. The note stays in the mind's `outbox/`. When the
-developer's session works on the same machine (`[mind] developer = "tmux:SESSION"`), it is told at once.
+site), write it down with `diane.py dev "what, why, what you saw"`. The note stays in the session's `outbox/`. When
+Diane's developer works on the same machine and reads that outbox (`[session] developer` names them), that is all.
 Otherwise, open an issue at <https://github.com/ANDYwyLEE/diane/issues> (the forms there ask for what is needed),
 with the owner's leave. The issue is public:
 
