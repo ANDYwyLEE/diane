@@ -493,3 +493,18 @@ def test_the_end_of_an_announced_episode_knows_what_was_told(monkeypatch):
     assert "급한 일이에요. 소파 끝에 누군가 있어요." in text and "a correction" in text
     op.tell(ep, {"name": "Lounge"})
     assert "Nothing of this episode was told" in model.seen[-1][1]
+
+
+def test_the_same_thing_is_not_told_again_from_a_camera_for_three_hours():
+    from diane import notify
+    from diane.watch import REPEAT_S, _told_lately
+    now = 1797580000.0
+    told = [(now - 3600, {"other"}, 3)]                                  # a cat in the lounge, told an hour ago
+    cat = notify.Item("incident", "lounge", "고양이", severity=3, t_start=now, what=["cat_or_dog"])
+    assert _told_lately(told, cat, now)
+    assert not _told_lately(told, cat, now + REPEAT_S)                   # three hours on: again
+    person = notify.Item("incident", "lounge", "사람", severity=3, t_start=now, what=["person"])
+    assert not _told_lately(told, person, now)                           # another kind of thing
+    assert not _told_lately(told, notify.Item("incident", "lounge", "사람", severity=3, t_start=now,
+                                              what=["cat_or_dog"], urgent=True), now)   # urgent always goes
+    assert not _told_lately([(now - 60, {"other"}, 2)], cat, now)       # weightier than what was told

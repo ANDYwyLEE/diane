@@ -34,6 +34,21 @@ def _message(msg: str | None, report: str, severity: int, urgent: bool) -> str:
     return " ".join(sentences[:2 if severity >= 3 or urgent else 1])
 
 
+REPEAT_S = 3 * 3600      # a thing told from a camera is not told again from there for this long, unless urgent
+
+
+def _kind(what) -> set[str]:
+    return {"person" if w == "person" else "vehicle" if w == "vehicle" else "other" for w in (what or [])} or {"other"}
+
+
+def _told_lately(told: list[tuple[float, set, int]], item: notify.Item, now: float) -> bool:
+    """Whether the same kind of thing, as weighty, was told from this camera lately: a cat that stays in a room all
+    morning is one message, not one per episode. Urgent things always go."""
+    if item.urgent or item.kind not in ("incident", "episode"):
+        return False
+    return any(t > now - REPEAT_S and sev >= item.severity and kinds & _kind(item.what) for t, kinds, sev in told)
+
+
 def _end_goes(told: dict | None, adds: bool | None, severity: int) -> bool:
     """Whether an episode's end is sent. Nothing told of it yet: yes. Told at its second look: only when the operator
     says its end adds something the people should hear (a correction, what came of it); without the operator's word,
@@ -61,6 +76,7 @@ class Diane:
         self.pruned_day = ""
         self.announced: dict[int, dict] = {}  # episodes told at their second look: severity, message, urgent, t
         self.pending: dict[str, list[dict]] = defaultdict(list)   # camera -> events waiting to be looked at
+        self.told: dict[str, list[tuple[float, set, int]]] = defaultdict(list)  # camera -> (when, kinds, severity) sent
         self.pending_lock = threading.Lock()
         self.ready: queue.Queue[str] = queue.Queue()               # cameras with something waiting
         self.verify_q: queue.Queue[int] = queue.Queue()
@@ -403,7 +419,14 @@ class Diane:
         best = json.loads(det[0]["best"]).get("path") if det and det[0]["best"] else None
         item.picture = best if best and Path(best).exists() else json.loads(inc["pictures"] or "{}").get("best")
         item.video = det[0]["clip"] if det and det[0]["clip"] and Path(det[0]["clip"]).exists() else None
+        if _told_lately(self.told[row["camera"]], item, time.time()):
+            log.info("announce %s %s: told from there lately, not again", row["camera"], inc["label"])
+            if eid is not None:     # its end is not a new message either, unless it corrects or adds
+                self.announced[eid] = {"severity": int(inc["severity"]), "message": item.text, "urgent": False,
+                                       "t": time.time()}
+            return
         out = self.notifier.send(self.localize(item))
+        self.remember_told(item, out)
         if eid is not None and any(v in ("sent", "held") for v in out.values()):
             self.announced[eid] = {"severity": int(inc["severity"]), "message": item.text, "urgent": item.urgent,
                                    "t": time.time()}
@@ -591,9 +614,20 @@ class Diane:
                            ref={"episode": ep["id"], "look": kept.get("look"), "camera": cam},
                            thread=told is not None)
         item.picture, item.video = kept.get("picture"), kept.get("timelapse") if long else kept.get("clip")
+        if told is None and _told_lately(self.told[cam], item, time.time()):
+            log.info("episode %s: told from %s lately, not again", ep["id"], cam)
+            return
         out = self.notifier.send(self.localize(item))
+        self.remember_told(item, out)
         if any(v != "skipped" for v in out.values()):
             log.info("episode %s sent: %s", ep["id"], out)
+
+    def remember_told(self, item: notify.Item, out: dict[str, str]) -> None:
+        """What went out at once (not held for the digest), so that the same thing is not told again soon."""
+        if any(v == "sent" for v in out.values()):
+            now = time.time()
+            self.told[item.camera] = [x for x in self.told[item.camera] if x[0] > now - REPEAT_S]
+            self.told[item.camera].append((now, _kind(item.what), int(item.severity)))
 
     def storms(self) -> None:
         """A camera that keeps raising false motion (wind, rain, a light) gets the operator's look now, not at its
