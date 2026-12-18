@@ -211,7 +211,7 @@ class Operator:
             f"First look: real={bool(v['real'])}, what={v['what']}, label={v['label']}, count={v['count']}, "
             f"severity={v['severity']}, confidence={v['confidence']}, reason={v['reason']}",
             "", "Severity guide:", severity_guide(pc),
-            *([owner_text(cam)] if owner_text(cam) else []),
+            *([owner_text(cam, v["t_from"])] if owner_text(cam) else []),
             *(["What to know about this camera:", pc["instructions"]] if pc.get("instructions") else []),
             *self._episode_so_far(v),
         ])

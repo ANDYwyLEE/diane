@@ -196,12 +196,23 @@ def owner_all() -> dict:
     return _owner["data"]
 
 
-def owner_notes(cam: str) -> list[str]:
-    return [f"{n['since']}: {n['text']}" for n in owner_all().get(cam, []) + owner_all().get("*", [])]
+def _later(since: str, at: float | None) -> bool:
+    import time as _t
+    try:
+        return at is not None and _t.mktime(_t.strptime(since, "%Y-%m-%d %H:%M")) > at
+    except (ValueError, TypeError):
+        return False
 
 
-def owner_text(cam: str) -> str:
-    notes = owner_notes(cam)
+def owner_notes(cam: str, at: float | None = None) -> list[str]:
+    """The owner's notes on a camera and on every camera; at: an event's time, after which a note is marked (a look
+    at an old event must not read hindsight as what was known then)."""
+    return [f"{n['since']}: {n['text']}" + (" (written after this event)" if _later(n["since"], at) else "")
+            for n in owner_all().get(cam, []) + owner_all().get("*", [])]
+
+
+def owner_text(cam: str, at: float | None = None) -> str:
+    notes = owner_notes(cam, at)
     return ("The owner's notes about this camera (facts in the owner's words; they override what you would guess):\n"
             + "\n".join(f"- {n}" for n in notes)) if notes else ""
 

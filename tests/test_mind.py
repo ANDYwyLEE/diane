@@ -156,6 +156,8 @@ def test_second_looks_go_to_the_mind_and_fall_back_when_it_does_not_decide(tmp_p
     d.after_second_look = lambda row, iid: after.append((row["id"], iid))
     d.info = lambda cam: {}
     d.operator = SimpleNamespace(verify=lambda row, info: asked.append(row["id"]) or 99)
+    told = []
+    d.tell_mind_of = lambda row, iid, waited: told.append((row["id"], iid))
     waiting = {v1: t, v2: t}
     i1 = led.insert("incidents", camera="lounge", verdict_id=v1, confirmed=0, severity=0, label="un chat",
                     created=t + 30)                                       # the mind's `diane.py decide`
@@ -163,6 +165,7 @@ def test_second_looks_go_to_the_mind_and_fall_back_when_it_does_not_decide(tmp_p
     assert after == [(v1, i1)] and waiting == {v2: t} and not asked
     d.mind_answers(waiting, now=t + 91)                                  # severity 3: 90 s at most
     assert asked == [v2] and after[-1] == (v2, 99) and not waiting
+    assert told == [(v2, 99)]                                             # the mind hears what went in its name
     led.update("verdicts", v2, severity=2)
     waiting = {v2: t}
     d.mind_answers(waiting, now=t + 91)
@@ -202,3 +205,13 @@ def test_a_word_to_the_developer_is_kept_and_announced_by_its_path_alone(tmp_pat
     how, _ = mind.to_developer("again", s, mind.Pane("default", "x", run=FakeTmux(draft="typing"),
                                                      sleep=lambda _: None), wait_s=0)
     assert how == "queued"
+
+
+def test_a_look_at_an_old_event_marks_the_owners_notes_written_after_it(tmp_path):
+    from diane import policy
+    (tmp_path / "data").mkdir()
+    policy.owner_set("lounge", "A dark shape behind the sofa is a cat.")
+    now = time.time()
+    assert policy.owner_notes("lounge", now - 86400)[0].endswith("(written after this event)")
+    assert not policy.owner_notes("lounge", now + 120)[0].endswith("(written after this event)")
+    assert not policy.owner_notes("lounge")[0].endswith(")")

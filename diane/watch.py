@@ -386,10 +386,27 @@ class Diane:
                                    min(self.s.mind_answer_s, URGENT_ANSWER_S)):
                     del waiting[vid]
                     log.warning("the mind left look %s for %.0f s: asked the one-shot way", vid, now - sent)
-                    self.after_second_look(row, self.operator.verify(row, self.info(row["camera"])))
+                    iid = self.operator.verify(row, self.info(row["camera"]))
+                    self.after_second_look(row, iid)
+                    self.tell_mind_of(row, iid, now - sent)
             except Exception as e:
                 waiting.pop(vid, None)
                 log.exception("verify %s: %s", vid, e)
+
+    def tell_mind_of(self, row, iid: int, waited: float) -> None:
+        """A second look decided the one-shot way in the mind's place: the mind hears what was decided in its name,
+        so that it can say otherwise (to the owner, in a correction) and keeps the episode's thread."""
+        if self.mind is None:
+            return
+        inc = self.ledger.q("SELECT confirmed, severity, label, notify_now FROM incidents WHERE id=?", (iid,))
+        if not inc:
+            return
+        i = inc[0]
+        t = time.strftime("%H:%M:%S", time.localtime(row["t_from"]))
+        self.mind.submit(f"[Diane] look {row['id']} ({row['camera']} {t}) went the one-shot way after {waited:.0f} s "
+                         f"without your decision: {'confirmed' if i['confirmed'] else 'rejected'}, s{i['severity']}, "
+                         f"«{mind.one_line(i['label'] or '', 120)}»{', told at once' if i['notify_now'] else ''}. "
+                         f"If you see it otherwise, say so to the owner and note it (case {row['id']}).")
 
     def after_second_look(self, row, iid: int) -> None:
         inc = self.ledger.q("SELECT * FROM incidents WHERE id=?", (iid,))[0]
