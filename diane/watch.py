@@ -77,6 +77,7 @@ class Diane:
         self.announced: dict[int, dict] = {}  # episodes told at their second look: severity, message, urgent, t
         self.pending: dict[str, list[dict]] = defaultdict(list)   # camera -> events waiting to be looked at
         self.told: dict[str, list[tuple[float, set, int]]] = defaultdict(list)  # camera -> (when, kinds, severity) sent
+        self.recall_told()
         self.pending_lock = threading.Lock()
         self.ready: queue.Queue[str] = queue.Queue()               # cameras with something waiting
         self.verify_q: queue.Queue[int] = queue.Queue()
@@ -633,6 +634,39 @@ class Diane:
         self.remember_told(item, out)
         if any(v != "skipped" for v in out.values()):
             log.info("episode %s sent: %s", ep["id"], out)
+
+    def recall_told(self, now: float | None = None) -> None:
+        """What went out lately, from the notifier's record of what it sent (a restart forgets nothing): the same
+        thing is not told again from a camera, and an open episode that was announced keeps its word. Only what an
+        automatic channel took counts: a chat's answers and the messages of a channel that hears nothing by itself
+        any more do not."""
+        now = time.time() if now is None else now
+        auto = {ch.name for ch in self.notifier.channels if ch.auto}
+        try:
+            lines = self.notifier.sent_path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return
+        n = 0
+        for ln in lines:
+            try:
+                rec = json.loads(ln)
+                t, ref = float(rec.get("t") or 0), rec.get("ref") or {}
+                eid, cam = ref.get("episode"), ref.get("camera")
+            except (ValueError, TypeError, AttributeError):
+                continue
+            if rec.get("channel") not in auto or not eid or not cam or t <= now - REPEAT_S:
+                continue
+            n += 1
+            ep = self.ledger.q("SELECT status, severity FROM episodes WHERE id=?", (eid,))
+            inc = self.ledger.second_look(ref["look"]) if ref.get("look") else None
+            sev = int(inc["severity"] if inc is not None and inc["severity"] is not None else
+                      (ep[0]["severity"] if ep and ep[0]["severity"] is not None else 0))
+            self.told[cam].append((t, _kind(self.what_of(eid)), sev))
+            if ep and ep[0]["status"] == "open" and inc is not None:
+                self.announced[int(eid)] = {"severity": sev, "message": (inc["message"] or "").strip(),
+                                            "urgent": bool(inc["notify_now"]), "t": t}
+        if n:
+            log.info("told lately (from what was sent): %s", ", ".join(f"{c} {len(v)}" for c, v in self.told.items()))
 
     def remember_told(self, item: notify.Item, out: dict[str, str]) -> None:
         """What went out at once (not held for the digest), so that the same thing is not told again soon."""

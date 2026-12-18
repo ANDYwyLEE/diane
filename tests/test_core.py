@@ -2,6 +2,7 @@
 import os
 import stat
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -508,6 +509,51 @@ def test_the_same_thing_is_not_told_again_from_a_camera_for_three_hours():
     assert not _told_lately(told, notify.Item("incident", "lounge", "사람", severity=3, t_start=now,
                                               what=["cat_or_dog"], urgent=True), now)   # urgent always goes
     assert not _told_lately([(now - 60, {"other"}, 2)], cat, now)       # weightier than what was told
+
+
+def test_a_restart_remembers_what_was_told(tmp_path):
+    """The lounge's cat was told at 07:20; Diane restarted at 07:55 and told it again at 08:03 (12-18): what was sent
+    is read back at the start, so the same thing is not told again, and an open episode keeps the word it was told."""
+    from diane import notify
+    from diane.ledger import Ledger
+    from diane.watch import REPEAT_S, Diane, _told_lately
+    now = time.time()                    # what was sent is recorded at the clock's time
+    led = Ledger(tmp_path / "l.sqlite3")
+    n = notify.Notifier({"channels": [{"type": "command", "name": "owner", "command": "true"},
+                                      {"type": "command", "name": "events", "command": "true", "auto": False}]},
+                        tmp_path / "state", "ko")
+
+    def episode(cam, status, sev, what):
+        eid = led.insert("episodes", camera=cam, family="real", status=status, severity=sev, created=now)
+        vid = led.insert("verdicts", event_id=1, camera=cam, model="m", real=1, what=what, severity=sev,
+                         episode_id=eid, created=now)
+        led.insert("incidents", camera=cam, verdict_id=vid, confirmed=1, severity=sev, label="l", message="고양이예요",
+                   notify_now=0, created=now)
+        return eid, vid
+
+    lounge, lv = episode("lounge", "open", 3, "cat_or_dog")
+    front, fv = episode("frontdesk", "closed", 3, "cat_or_dog")
+    salon, sv = episode("salon", "open", 3, "cat_or_dog")
+    n.remember("c1", [1], {"episode": lounge, "look": lv, "camera": "lounge"}, "owner")
+    n.remember("c1", [2], {"episode": front, "look": fv, "camera": "frontdesk"}, "owner")
+    n.remember("c2", [3], {"episode": salon, "look": sv, "camera": "salon"}, "events")     # no longer automatic
+    n.remember("c1", [4], {"episode": salon, "look": sv, "camera": "salon"}, "chat")       # a chat's answer
+    d = Diane.__new__(Diane)
+    d.ledger, d.notifier, d.told, d.announced = led, n, notify_defaultdict(), {}
+    d.recall_told(now + 60)
+    cat = notify.Item("incident", "lounge", "고양이", severity=3, t_start=now, what=["cat_or_dog"])
+    assert _told_lately(d.told["lounge"], cat, now + 60) and _told_lately(d.told["frontdesk"], cat, now + 60)
+    assert not d.told["salon"]
+    assert set(d.announced) == {lounge} and d.announced[lounge]["message"] == "고양이예요"
+    d2 = Diane.__new__(Diane)
+    d2.ledger, d2.notifier, d2.told, d2.announced = led, n, notify_defaultdict(), {}
+    d2.recall_told(now + REPEAT_S + 60)                                   # three hours on: nothing held against it
+    assert not any(d2.told.values()) and not d2.announced
+
+
+def notify_defaultdict():
+    from collections import defaultdict
+    return defaultdict(list)
 
 
 def test_a_translation_still_in_the_source_script_is_no_translation():
