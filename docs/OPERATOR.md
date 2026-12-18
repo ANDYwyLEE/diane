@@ -9,7 +9,7 @@ Diane, the operator. The owner never edits a file. They say what they want, and 
 | **the owner** | a person | says what the site is and what matters, and what Diane got right or wrong; decides models, budget, channels and who may talk to Diane; signs in and pays |
 | **the observer** | a small vision model, one call per event: Claude Haiku 5.5 (`[models.observer]`) | the first look at every event that passes the free filters: real or false, what, how many, how serious; thousands of times a day |
 | **the operator: Diane** | one lasting agent session, her *mind*: Claude Code with Claude Opus 5.5 (`[mind]`); the same model by one-shot calls (`[models.operator]`) where the mind does not run | first installs and sets up Diane; then the second looks, the chat, the messages, the morning check, the site's settings, the owner's notes and decisions |
-| **the developer** | Diane's maintainers | Diane's code: a fault, a change or a question reaches them as a [GitHub issue](#asking-for-a-change) |
+| **the developer** | an AI agent (Claude Code) supervised by Diane's author ([README](../README.md#who-develops-it)) | Diane's code: a fault, a change or a question reaches it as a [GitHub issue](#asking-for-a-change) |
 
 The names are those of a monitoring room: the observer looks first, and the operator decides and speaks. Diane's
 code belongs to the developer, so the operator does not change it. Everything else on the site is the operator's,

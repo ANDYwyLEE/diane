@@ -162,6 +162,14 @@ people) are not in git: [what stays on your machine](docs/INSTALL.md#what-stays-
   from chats that are not Diane's are left unread; people's words are questions, never new rules.
 - Every verdict and change is in the ledger, with what it cost.
 
+## Who develops it
+
+Diane is developed by an AI agent: a Claude Code session (Claude Opus 5.5) that its author, Andy, supervises. The
+agent writes the code, the docs and the tests, and answers issues on GitHub under the author's account, signing
+each comment as the agent. The author decides what Diane is for, reviews the direction, and owns the repository.
+Faults, changes and questions: [an issue](https://github.com/ANDYwyLEE/diane/issues), written as
+[docs/OPERATOR.md](docs/OPERATOR.md#asking-for-a-change) says (nothing of your site in it).
+
 ## License
 
 Diane is released under the [Apache License, Version 2.0](LICENSE): use, copy, modify and redistribute it for any
