@@ -176,7 +176,7 @@ class Policy:
 
 # -- the owner's notes: facts about a camera in the owner's words, in any language (a spider on the lens, a party
 # tonight, a delivery every morning). Kept in data/owner.json apart from the policy: the operator reads them and
-# cannot change them, and `diane.py note` edits them while Diane runs (read again when the file changes).
+# cannot change them, and `diane note` edits them while Diane runs (read again when the file changes).
 _owner = {"mtime": None, "data": {}}
 
 

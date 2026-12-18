@@ -55,7 +55,7 @@ Severity: 0 nothing real (light, shadow, rain, insects, screens), 1 routine, 2 o
   and may ask in a private chat; only the owners correct.
 - **Sara's notes** on the camera's timeline (`diane-first-look`, `diane-second-look`, `diane-episode`, with the
   keepsake's paths), so any other agent asking Sara sees what Diane found.
-- `diane.py morning`: the night in numbers, episodes, what was false, what changed, what it cost.
+- `diane morning`: the night in numbers, episodes, what was false, what changed, what it cost.
 
 ## Install
 
@@ -74,7 +74,7 @@ git clone https://github.com/ANDYwyLEE/diane && cd diane
 python3 -m venv venv && venv/bin/pip install -r requirements.txt
 python3 -m venv venv-detect && venv-detect/bin/pip install -r requirements-detect.txt   # optional: local models, voice
 mkdir -p data && cp examples/diane.example.toml data/diane.toml      # then the site, from the owner's words
-venv/bin/python diane.py run --dry
+bin/diane run --dry                   # bin\diane on Windows
 ```
 
 **Models.** Claude by default (Haiku 5.5 for the first look, Opus 5.5 for the rest), through the API (`ant auth
@@ -101,9 +101,9 @@ Everything has a generic default, so Diane runs without a settings file. What be
 Facts about one camera go apart, in your words, and every model reads them (the operator cannot change them):
 
 ```
-diane.py note backyard "A spider sits on this lens; at night it glows white near the edge."
-diane.py note '*' "The van in the morning is the daily delivery."
-diane.py note backyard --clear 1
+diane note backyard "A spider sits on this lens; at night it glows white near the edge."
+diane note '*' "The van in the morning is the daily delivery."
+diane note backyard --clear 1
 ```
 
 The per-camera policy the operator writes lives in `data/policy.json`; every change is in the ledger.
@@ -131,7 +131,7 @@ The per-camera policy the operator writes lives in `data/policy.json`; every cha
 
 | file | does |
 |---|---|
-| `diane.py` | the commands |
+| `diane.py`, `bin/diane`, `bin/diane.bat` | the commands; their launchers with the venv's Python |
 | `diane/config.py` | the settings and their defaults |
 | `diane/watch.py` | the loop: events in, filter, local models, first look, episodes, second look, reviews |
 | `diane/llm.py` | the models, any provider: Claude's API (`anthropic`), a Claude subscription (`claude-code`), or OpenAI-compatible (`openai`) |

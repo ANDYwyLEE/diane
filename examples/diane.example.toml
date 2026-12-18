@@ -1,7 +1,7 @@
 # Diane's settings: copy to data/diane.toml (or point DIANE_CONFIG at it) and keep what you change.
 # Everything left out takes the default shown here. Restart Diane after a change.
 # The owner's facts about single cameras ("a spider is on this lens", "a party tonight") are not kept here:
-#   diane.py note CAMERA "..."      (data/owner.json; every model reads them, the operator cannot change them)
+#   diane note CAMERA "..."      (data/owner.json; every model reads them, the operator cannot change them)
 
 [site]
 # What the site is and what you want watched, in your own words: every model reads this. Empty: a generic watch.
@@ -123,8 +123,8 @@ quiet_hours = "23:00-07:00"
 digest_at = "07:30"               # what was held in the quiet hours goes as one digest
 
 # Telegram: make a bot with @BotFather, put its token in a file only you can read
-# (chmod 600 ~/.config/diane/telegram.token), write to the bot once, then run `diane.py telegram-setup`
-# (a group: add the bot to it, then `diane.py telegram-setup --group --wait 600`).
+# (chmod 600 ~/.config/diane/telegram.token), write to the bot once, then run `diane telegram-setup`
+# (a group: add the bot to it, then `diane telegram-setup --group --wait 600`).
 # [[notify.channels]]
 # type = "telegram"
 # name = "events"
@@ -140,7 +140,7 @@ digest_at = "07:30"               # what was held in the quiet hours goes as one
 # skip = [{camera = "gate", what = ["vehicle", "person"]}]   # what another system already tells: an item of that
 #                                 # camera that saw only these is not sent (urgent ones are, unless urgent = true)
 #
-# A channel with auto = false hears only what is sent to it by name (`diane.py send --channel owner TEXT`):
+# A channel with auto = false hears only what is sent to it by name (`diane send --channel owner TEXT`):
 # e.g. the owner's private chat beside a group that gets the events.
 # [[notify.channels]]
 # type = "telegram"
@@ -173,7 +173,7 @@ digest_at = "07:30"               # what was held in the quiet hours goes as one
 #                                 #          "telegram": {"chat_id": "123", "alias": "ana"}}}
 #                                 # named to the model when they write; may ask in a private chat (in their language,
 #                                 # else the one they write in); only owners correct;
-#                                 # `diane.py send --person ana TEXT` once they pressed Start on the bot
+#                                 # `diane send --person ana TEXT` once they pressed Start on the bot
 # names = ["Diane"]
 # group_replies = false           # true: in a group, answer as a reply quoting the question (a busy group)
 # usd_per_day = 1.0               # the chat's own model budget
@@ -190,10 +190,10 @@ digest_at = "07:30"               # what was held in the quiet hours goes as one
 
 # Diane's session (docs/OPERATOR.md): the operator as one lasting AI agent session (Claude Code, fed by Diane one
 # line at a time), in its own folder, with its own notes and journal. It takes the second looks and the chat; it
-# answers through diane.py (rules, case, decide, say, note, label, dev). A second look it leaves undecided for
+# answers through diane (rules, case, decide, say, note, label, dev). A second look it leaves undecided for
 # answer_seconds (90 s for a first look of severity 3) goes the one-shot way; when it does not run, everything does.
-# Needs Claude Code signed in by the owner (Linux, macOS, Windows). Start it with `diane.py session start`
-# (Linux: deploy/diane-session.service); its log: `diane.py session screen`.
+# Needs Claude Code signed in by the owner (Linux, macOS, Windows). Start it with `diane session start`
+# (Linux: deploy/diane-session.service); its log: `diane session screen`.
 # [session]
 # enabled = true
 # routes = ["second_looks", "chat"]
@@ -204,5 +204,5 @@ digest_at = "07:30"               # what was held in the quiet hours goes as one
 # effort = "high"
 # answer_seconds = 240
 # compact_at = 200000             # context tokens past which /compact is sent (at most every 45 minutes)
-# developer = ""                  # who reads the session's outbox on this machine (Diane's developer; diane.py dev);
-#                                 # empty: diane.py dev keeps the note and says how to open a GitHub issue
+# developer = ""                  # who reads the session's outbox on this machine (Diane's developer; diane dev);
+#                                 # empty: diane dev keeps the note and says how to open a GitHub issue

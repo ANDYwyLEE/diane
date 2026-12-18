@@ -20,7 +20,7 @@ body:
     id: log
     attributes:
       label: Log lines
-      description: "`journalctl --user -u diane.service` (or the terminal running `diane.py run`), the lines around it, with secrets cut."
+      description: "`journalctl --user -u diane.service` (or the terminal running `diane run`), the lines around it, with secrets cut."
       render: text
   - type: textarea
     id: setting

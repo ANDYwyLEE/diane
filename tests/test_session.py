@@ -146,7 +146,8 @@ def test_the_sessions_first_notes_and_what_it_is_denied(tmp_path):
     se.prepare()
     notes = (tmp_path / "session" / "CLAUDE.md").read_text(encoding="utf-8")
     assert notes.startswith("# Diane") and "diane.py case" not in notes and "D case N" in notes and "{" not in notes
-    assert "\\" not in notes.split("(D = `")[1].split("`")[0]                 # one path for every shell
+    d = notes.split("(D = `")[1].split("`")[0]
+    assert d.endswith("/bin/diane") and "\\" not in d                          # one path for every shell
     deny = json.loads((tmp_path / "session" / ".claude" / "settings.json").read_text(encoding="utf-8"))
     deny = deny["permissions"]["deny"]
     assert "Read(~/.config/diane/**)" in deny and "Bash(git push:*)" in deny
@@ -205,7 +206,7 @@ def test_second_looks_go_to_the_session_and_fall_back_when_it_does_not_decide(tm
     d.tell_session_of = lambda row, iid, waited: told.append((row["id"], iid))
     waiting = {v1: t, v2: t}
     i1 = led.insert("incidents", camera="lounge", verdict_id=v1, confirmed=0, severity=0, label="un chat",
-                    created=t + 30)                                       # the session's `diane.py decide`
+                    created=t + 30)                                       # the session's `diane decide`
     d.session_answers(waiting, now=t + 31)
     assert after == [(v1, i1)] and waiting == {v2: t} and not asked
     d.session_answers(waiting, now=t + 91)                               # severity 3: 90 s at most
@@ -278,7 +279,7 @@ def test_typing_lasts_until_the_answer_or_the_end_of_the_sessions_turn(tmp_path)
         os.utime(f, (now - age, now - age))
     assert session.typing_chats(lambda: True, now) == ["111", "222"]       # working: both; 400 s: gone
     assert session.typing_chats(lambda: False, now) == ["111"]             # its turn ended: only the fresh one
-    session.typing_stop("111")                                             # `diane.py say` answered
+    session.typing_stop("111")                                             # `diane say` answered
     assert session.typing_chats(lambda: False, now) == []
 
 

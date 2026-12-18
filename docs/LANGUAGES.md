@@ -28,7 +28,7 @@ and what people read is in their language.
 
 ## The owner's words
 
-`[site] about`, `[site] severity`, the owner's notes (`diane.py note`, or a correction in the chat) and what the
+`[site] about`, `[site] severity`, the owner's notes (`diane note`, or a correction in the chat) and what the
 people say in the chat are kept as written, in any language: the models read them as they are. With a small
 local model as the observer, write `[site] about` and the notes in English, or check its verdicts first with
 `tools/try_observer.py`.

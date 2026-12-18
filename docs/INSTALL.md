@@ -65,6 +65,10 @@ py -3.13 -m venv venv && venv\Scripts\pip install -r requirements.txt
 mkdir data && copy examples\diane.example.toml data\diane.toml
 ```
 
+`bin/diane` runs Diane with the venv's Python (Windows: `bin\diane`, in cmd and PowerShell alike; under Git Bash
+`bin/diane`). Every `diane ...` below means it, from the folder; to call it as `diane` from anywhere on Linux and
+macOS: `ln -s "$PWD/bin/diane" ~/.local/bin/diane` (when `~/.local/bin` is on the `PATH`).
+
 The tests check the install without a camera or a model: `pip install -r requirements-dev.txt`, then `python -m
 pytest -q tests` (both with the venv's `pip` and `python`). The lines above were run as written, with the tests, on
 an Intel iMac (macOS 15.8, MacPorts' Python 3.12) and a Windows 11 PC (Python 3.13) beside one camera in Sara
@@ -121,13 +125,13 @@ service with a price, give `price = [input, output]` (USD per million tokens) so
 
 `[budget] usd_per_day` caps both models together; over it Diane only counts events. The chat has its own budget.
 Through a subscription the models cost nothing per call, so the budget caps only a fallback's spend: what limits
-a `claude-code` role is the subscription itself. `diane.py status` shows how full it is. Past `quota_stop` of its
+a `claude-code` role is the subscription itself. `diane status` shows how full it is. Past `quota_stop` of its
 fullest window (or when it refuses), a role with a `fallback` asks that model; a role without one keeps asking the
-subscription, and a refused question leaves that event unlooked (`failed` in `diane.py status`). `fallbacks =
+subscription, and a refused question leaves that event unlooked (`failed` in `diane status`). `fallbacks =
 true` is another thing, for the `anthropic` provider only: Anthropic's server answers a refusal with another
 Claude model.
 
-To check that the subscription answers: `venv/bin/python diane.py ask "What does camera ID show now?"`. Not
+To check that the subscription answers: `bin/diane ask "What does camera ID show now?"`. Not
 `claude auth status`: it prints account ids, which go nowhere.
 
 ## 5. Messages and the chat (Telegram by default)
@@ -138,13 +142,13 @@ To check that the subscription answers: `venv/bin/python diane.py ask "What does
    then, at the PC itself (over ssh Notepad opens no window), `notepad .config\diane\telegram.token` and paste the
    token there. Both lines work in cmd and PowerShell alike; a Windows home folder is open only to its user and the
    administrators, so the files in it need no chmod.
-2. Write to the bot once, then `venv/bin/python diane.py telegram-setup` (on Windows `venv\Scripts\python diane.py
-   telegram-setup`; so for every `diane.py` line): it saves your private chat's id without showing it. For a group:
-   add the bot, `diane.py telegram-setup --group --wait 600`, write in the group. If people should call the bot by
+2. Write to the bot once, then `bin/diane telegram-setup` (on Windows `bin\diane telegram-setup`; so for every
+   `diane` line): it saves your private chat's id without showing it. For a group:
+   add the bot, `diane telegram-setup --group --wait 600`, write in the group. If people should call the bot by
    name without @, turn its privacy mode off in @BotFather (`/setprivacy`). A Diane already running on the same bot
    takes its messages first: telegram-setup then reads the chats it met.
 3. Uncomment a `[[notify.channels]]` block (`type = "telegram"`, with its `language` and `skip` rules) and
-   `[chat]`; `diane.py notify-test` tries every channel. What goes at once is `min_severity` and up (and what is
+   `[chat]`; `diane notify-test` tries every channel. What goes at once is `min_severity` and up (and what is
    `urgent`); with `digest_min_severity` below it, the band between waits for the next digest (`digest_at`, the
    morning message) instead. `video` sends the clip with the picture as one album. What follows an earlier message
    (an episode's end, an answer in a group) comes as a new message, not as a reply quoting it: `replies = true` on a
@@ -164,17 +168,17 @@ chat itself is Telegram's; another chat app is a new listener beside `diane/chat
 ## 6. Run
 
 ```
-venv/bin/python diane.py run --dry     # pictures, local models and the ledger, no model calls
-venv/bin/python diane.py run
+bin/diane run --dry     # pictures, local models and the ledger, no model calls
+bin/diane run
 ```
 
-On Windows: `venv\Scripts\python diane.py run --dry`. In the background, for an agent:
-`nohup venv/bin/python diane.py run --dry > data/run.log 2>&1 &` (stop it by its pid). A dry run shows the install whole without a model: Diane
-follows Sara's events, takes their pictures and fills the ledger (`diane.py status`), and calls no model; it ran so,
-with the example settings as they are, on the iMac and the Windows PC above. With both roles on `claude-code` (signed in there by the owner) the same machines answered `diane.py ask` on a camera's still through Opus in 4 to 5 seconds and gave Haiku's first look to live events.
+On Windows: `bin\diane run --dry`. In the background, for an agent:
+`nohup bin/diane run --dry > data/run.log 2>&1 &` (stop it by its pid). A dry run shows the install whole without a model: Diane
+follows Sara's events, takes their pictures and fills the ledger (`diane status`), and calls no model; it ran so,
+with the example settings as they are, on the iMac and the Windows PC above. With both roles on `claude-code` (signed in there by the owner) the same machines answered `diane ask` on a camera's still through Opus in 4 to 5 seconds and gave Haiku's first look to live events.
 
-A good dry run: events arrive as something moves (`diane.py status`: "dry run" counts above zero after a few
-minutes of motion), pictures appear under `data/pictures/DAY/CAMERA/`, and nothing is looked at (`diane.py last` is
+A good dry run: events arrive as something moves (`diane status`: "dry run" counts above zero after a few
+minutes of motion), pictures appear under `data/pictures/DAY/CAMERA/`, and nothing is looked at (`diane last` is
 empty: no model was asked). Without venv-detect every command warns that its Python is missing: set `[vision]
 enabled = false`, or install it.
 
@@ -198,16 +202,15 @@ and Windows alike. Diane finds Claude Code on the `PATH` or in `~/.local/bin` (W
    cp deploy/diane-session.service ~/.config/systemd/user/ && systemctl --user enable --now diane-session
    ```
 
-   On macOS and Windows: `venv/bin/python diane.py session start` (Windows: `venv\Scripts\python diane.py session
-   start`), again after each login (no launchd or Task Scheduler file yet). It goes on in the background when your
+   On macOS and Windows: `bin/diane session start` (Windows: `bin\diane session start`), again after each login (no launchd or Task Scheduler file yet). It goes on in the background when your
    terminal or ssh session ends.
 
    It makes the session's folder (`~/.local/share/diane/session`: `CLAUDE.md`, `journal/`, Claude Code's deny rules
    in `.claude/settings.json`, the host's files in `run/`), starts Claude Code there, and the session reads its
-   notes and Diane's rules. `diane.py session status` says whether it runs, whether a turn is under way and how
-   full its context is; `diane.py session screen` prints its log: each line handed in, what it ran and said, each
+   notes and Diane's rules. `diane session status` says whether it runs, whether a turn is under way and how
+   full its context is; `diane session screen` prints its log: each line handed in, what it ran and said, each
    turn's end. Nobody else reads what it says there: people hear it through Telegram.
-3. Restart Diane (Linux: `systemctl --user restart diane`; macOS and Windows: stop `diane.py run` and start it
+3. Restart Diane (Linux: `systemctl --user restart diane`; macOS and Windows: stop `diane run` and start it
    again). Second looks and Telegram messages now go to the session.
 
 ## 8. Handing over
@@ -224,10 +227,10 @@ nothing of yours. Write what you learned into its folder, in `handover.md`:
 Then tell it:
 
 ```
-venv/bin/python diane.py session send "Read handover.md in your folder and fold what matters into your CLAUDE.md."
+bin/diane session send "Read handover.md in your folder and fold what matters into your CLAUDE.md."
 ```
 
-Read its answer (`diane.py session screen`). From then on the owner talks to Diane in Telegram. Your session can
+Read its answer (`diane session screen`). From then on the owner talks to Diane in Telegram. Your session can
 end.
 
 ## 9. Teaching it the site
@@ -235,12 +238,12 @@ end.
 The owner says it in the chat; a model writes it down:
 
 - **Facts** in the owner's words, read by every model and never changed by the per-camera reviews: Diane records
-  what the owner tells her (`diane.py note CAMERA "..."`, `diane.py note '*' "..."` for the whole site).
+  what the owner tells her (`diane note CAMERA "..."`, `diane note '*' "..."` for the whole site).
 - **Right or wrong**: the owner replies to a message in the chat, or tells Diane
-  (`diane.py label VERDICT right|wrong`).
+  (`diane label VERDICT right|wrong`).
 - **Each camera's policy** is the operator's: ignore and watch regions, the observer's instructions and severity
   guide, the trackers' words. It rewrites them every `review_every_hours` from what it saw; every change is in the
-  ledger (`diane.py policy CAMERA`, `diane.py review CAMERA`). Sara's own motion regions change only with
+  ledger (`diane policy CAMERA`, `diane review CAMERA`). Sara's own motion regions change only with
   `sara_changes = "direct"`.
 - **What another system already tells**: a channel's `skip` rules, set by Diane on the owner's word.
 

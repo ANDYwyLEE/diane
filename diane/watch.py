@@ -350,7 +350,7 @@ class Diane:
         return self.session is not None and route in self.s.session_routes
 
     def verifier(self) -> None:
-        """Second looks: by Diane's session when it runs (its answer comes through `diane.py decide`; past
+        """Second looks: by Diane's session when it runs (its answer comes through `diane decide`; past
         session_answer_s without one, the one-shot question), else by the one-shot question."""
         waiting: dict[int, float] = {}          # look -> when it went to the session
         while not self.stop.is_set():
@@ -599,7 +599,7 @@ class Diane:
     # -- run
     # -- episodes
     def save_quota(self) -> None:
-        """What the Claude subscription said last, for `diane.py status` (another process)."""
+        """What the Claude subscription said last, for `diane status` (another process)."""
         if llm.QUOTA["info"]:
             tmp = config.DATA / "quota.tmp"
             tmp.write_text(json.dumps({**llm.QUOTA, "used": llm.quota_used()}), encoding="utf-8")

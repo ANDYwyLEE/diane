@@ -1,0 +1,12 @@
+#!/bin/sh
+# Diane launcher:  bin/diane run | status | session start | ...      (bin/diane -h for help)
+# Uses the project venv when there is one (venv/bin/python; venv/Scripts/python.exe under Git Bash on Windows);
+# diane.py does the work. Works through a symlink (ln -s ~/diane/bin/diane ~/.local/bin/diane: then `diane`).
+here=$(dirname "$(readlink -f "$0" 2>/dev/null || printf %s "$0")")
+root=$(dirname "$here")
+for py in "$root/venv/bin/python" "$root/venv/Scripts/python.exe"; do
+    if [ -x "$py" ]; then
+        exec "$py" "$root/diane.py" "$@"
+    fi
+done
+exec python3 "$root/diane.py" "$@"

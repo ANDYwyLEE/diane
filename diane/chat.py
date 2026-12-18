@@ -139,7 +139,7 @@ def _hm(t: float) -> str:
 # --- the brain: question -> answer ---------------------------------------------------------------------------------
 
 class Asker:
-    """What Diane says to a question, and what it sends with it. Telegram-free: `diane.py ask` uses it too."""
+    """What Diane says to a question, and what it sends with it. Telegram-free: `diane ask` uses it too."""
 
     def __init__(self, ledger, model: llm.Model | None, vision=None, translator: llm.Model | None = None):
         self.s = config.current()
@@ -602,7 +602,7 @@ class Listener:
             self.seen(chat)
             known = str(chat.get("id")) in self.chats()
             log.info("chat: the bot was added to a %s%s", chat.get("type"),
-                     "" if known else " that is not one of Diane's chats yet (diane.py telegram-setup --group)")
+                     "" if known else " that is not one of Diane's chats yet (diane telegram-setup --group)")
         elif status in ("left", "kicked"):
             log.info("chat: the bot left a %s", chat.get("type"))
             try:                                            # telegram-setup must not take a chat it left
@@ -730,7 +730,7 @@ class Listener:
                 log.info("chat: a group's message went to the session (overheard)")
 
     def to_session(self, chat: str, m: dict, q: Question, person: dict | None, meant: bool = True) -> bool:
-        """The message as one line to Diane's session, which answers with `diane.py say`. False: it is not running
+        """The message as one line to Diane's session, which answers with `diane say`. False: it is not running
         (the asker answers)."""
         from . import session
         if q.owner:
@@ -756,11 +756,11 @@ class Listener:
             if where:                       # context (the owner's word 12-18 16:26), within the question window
                 session.asked(where)
             return True
-        session.typing_start(chat)             # "typing..." until `diane.py say` answers here (or her turn ends)
+        session.typing_start(chat)             # "typing..." until `diane say` answers here (or her turn ends)
         if where:
             session.asked(where)
         elif q.owner:
-            session.asked(session.OWNER_WORD)     # what he asks here may be posted elsewhere: diane.py say --owner-asked
+            session.asked(session.OWNER_WORD)     # what he asks here may be posted elsewhere: diane say --owner-asked
         return True
 
     def send(self, chat: str, mid: int | None, out: Out, typing: Typing | None = None) -> None:

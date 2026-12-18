@@ -20,15 +20,15 @@ within the [rules](#rules).
 A model asked one question at a time forgets what it saw two minutes earlier, what it said, and what it was told.
 Diane's session is one Claude Code session that stays: it hears each event and message as a line, looks with
 Diane's commands, and keeps what matters in its notes (`CLAUDE.md` in its folder) and its journal. Claude Code runs
-in print mode, fed and read as JSON lines by a small host of Diane's (`diane.py session run`), the same on Linux,
-macOS and Windows. Nobody types into it, and what it says there goes only to its log (`diane.py session screen`):
+in print mode, fed and read as JSON lines by a small host of Diane's (`diane session run`), the same on Linux,
+macOS and Windows. Nobody types into it, and what it says there goes only to its log (`diane session screen`):
 the owner talks to Diane in Telegram. What reaches it:
 
 - `[Camera ID HH:MM:SS · look N] a second look: ...`: a first look the watcher wants checked. The session answers
-  with `diane.py decide N ...`; one it leaves undecided for `[session] answer_seconds` goes the one-shot way, and it
+  with `diane decide N ...`; one it leaves undecided for `[session] answer_seconds` goes the one-shot way, and it
   is told what was decided in its name.
 - `[Telegram - NAME] ...` (a private chat), `[Telegram - NAME @CHANNEL, mention=y|n] ...` (a group: every message
-  of Diane's groups, addressed or overheard): the session answers with `diane.py say`. Telegram shows "typing..."
+  of Diane's groups, addressed or overheard): the session answers with `diane say`. Telegram shows "typing..."
   until the answer goes out.
 - `[Diane] ...` (the watcher), `[Developer] ...` (Diane's developer, when one works on the same machine).
 
@@ -52,10 +52,10 @@ then the session and the handover. What only the owner does:
 
 ## The first weeks
 
-- Every morning: `diane.py morning`, the day's page (`data/reports/DAY.html`), `diane.py status` (spend, and the
+- Every morning: `diane morning`, the day's page (`data/reports/DAY.html`), `diane status` (spend, and the
   subscription's state), the log for errors.
-- Ask the owner what Diane got wrong. Record their words as notes (`diane.py note`) or labels (`diane.py label`).
-- Follow the per-camera policy changes (`diane.py policy CAMERA`, the ledger's `changes`); `diane.py review
+- Ask the owner what Diane got wrong. Record their words as notes (`diane note`) or labels (`diane label`).
+- Follow the per-camera policy changes (`diane policy CAMERA`, the ledger's `changes`); `diane review
   CAMERA` after a large change at a camera.
 - Change a role's model only after `tools/try_observer.py` on the site's own past events.
 - Keep the decisions in the journal: the owner's words, the date, what changed and why.
@@ -63,7 +63,7 @@ then the session and the handover. What only the owner does:
 ## Asking for a change
 
 Diane's code is the developer's. When it should change (a fault, a missing feature, a rule that does not fit the
-site), write it down with `diane.py dev "what, why, what you saw"`. The note stays in the session's `outbox/`. When
+site), write it down with `diane dev "what, why, what you saw"`. The note stays in the session's `outbox/`. When
 Diane's developer works on the same machine and reads that outbox (`[session] developer` names them), that is all.
 Otherwise, open an issue at <https://github.com/ANDYwyLEE/diane/issues> (the forms there ask for what is needed),
 with the owner's leave. The issue is public:

@@ -196,7 +196,7 @@ class Operator:
                 "around": "A sheet from 20 s before the event to now", "now": "A still of now"}
 
     def case(self, verdict_row, cam_info: dict) -> tuple[str, dict[str, str | None]]:
-        """What a second look is given, by the one-shot question or by Diane's session (`diane.py case`): the text,
+        """What a second look is given, by the one-shot question or by Diane's session (`diane case`): the text,
         and the pictures by name (the first look's sheet and zoom; around: 20 s before the event to now; now)."""
         v = verdict_row
         cam = v["camera"]

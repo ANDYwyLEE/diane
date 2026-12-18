@@ -3,13 +3,13 @@
 The observer's first looks stay one-shot questions, and so does the operator's question when the session cannot
 answer. The session is the operator as a colleague who stays: one Claude Code session that keeps what it saw, said
 and was told today, with notes of its own (CLAUDE.md in its folder, written from diane/session.md the first time and
-its own after that, Claude Code's memory, a journal) and Diane's commands (`diane.py case / decide / say / note ...`).
+its own after that, Claude Code's memory, a journal) and Diane's commands (`diane case / decide / say / note ...`).
 
 Claude Code runs in print mode with stream-json input and output, the way its SDK drives it: one process that reads
 one user message per line on its standard input and writes every event on its standard output. A small host
-(`diane.py session run`: under a service, or put in the background by `diane.py session start`) owns that process.
+(`diane session run`: under a service, or put in the background by `diane session start`) owns that process.
 It hands it the lines that other processes leave in its inbox (`<folder>/run/inbox/`, one file each), keeps a
-readable log of the turns (`diane.py session screen`) and a state file (the process, whether a turn runs, how full
+readable log of the turns (`diane session screen`) and a state file (the process, whether a turn runs, how full
 the context is, a heartbeat). The same on Linux, macOS and Windows: no terminal, no screen to read, no keys to
 type. A line that arrives while a turn runs is folded into that turn by Claude Code.
 
@@ -38,7 +38,7 @@ from . import config
 log = logging.getLogger("diane.session")
 
 COMPACT_EVERY_S = 2700.0    # /compact is asynchronous: context reads high a while after it
-ASKED_FILE = "session-asked.json"   # when a group's question was handed to the session (diane.py say reads it)
+ASKED_FILE = "session-asked.json"   # when a group's question was handed to the session (diane say reads it)
 ANSWER_WINDOW_S = 900.0     # a group hears from the session only within this long after a question there
 
 RUN = "run"                 # the host's folder inside the session's folder
@@ -193,10 +193,10 @@ class Session:
 
     def first_notes(self) -> str:
         diane = Path(__file__).resolve().parent.parent
-        py = config.venv_python(diane / "venv")
         text = (Path(__file__).with_name("session.md")).read_text(encoding="utf-8")
-        # forward slashes: the same path in a POSIX shell, Git Bash, cmd and PowerShell
-        return text.format(D=f"{py.as_posix() if py.exists() else 'python3'} {(diane / 'diane.py').as_posix()}",
+        # bin/diane: the venv's Python, in a POSIX shell and in Git Bash (Claude Code's shell on Windows) alike;
+        # forward slashes, the same path everywhere
+        return text.format(D=(diane / "bin" / "diane").as_posix(),
                            diane=diane.as_posix(), data=Path(config.DATA).as_posix(),
                            sara=Path(os.path.expanduser(self.s.sara_command)).as_posix(),
                            never=", ".join(self.s.never_touch) or "none",
@@ -207,7 +207,7 @@ class Session:
         diane = Path(__file__).resolve().parent.parent
         rules = ["Read(~/.config/diane/**)", "Read(~/.claude/.credentials.json)", "Read(~/.config/anthropic/**)",
                  "Bash(git push:*)", "Bash(sudo:*)"]
-        for p in ("diane", "tests", "docs", "deploy", "examples", "tools", "diane.py", "README.md"):
+        for p in ("diane", "tests", "docs", "deploy", "examples", "tools", "bin", "diane.py", "README.md"):
             rules.append(f"Edit({rule_path(diane / p)}{'' if p.endswith(('.py', '.md')) else '/**'})")  # and Write
         return rules
 
@@ -262,7 +262,7 @@ class Session:
         return "failed: " + (self.why() or f"no word from the host in {wait_s:.0f} s")
 
     def spawn_host(self) -> None:
-        """`diane.py session run`, apart from this process: its own session (POSIX) or detached, out of the job an
+        """`diane session run`, apart from this process: its own session (POSIX) or detached, out of the job an
         ssh session puts it in when Windows allows (it ends with the ssh session otherwise)."""
         diane = Path(__file__).resolve().parent.parent
         args = [sys.executable, str(diane / "diane.py"), "session", "run"]
@@ -525,7 +525,7 @@ def telegram_line(who: str, text: str, where: str = "", mention: bool = False, k
 
 
 def asked(channel: str, when: float | None = None) -> None:
-    """A group's question went to the session: it may answer there for a while (diane.py say checks)."""
+    """A group's question went to the session: it may answer there for a while (diane say checks)."""
     p = config.DATA / ASKED_FILE
     try:
         d = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
@@ -549,11 +549,11 @@ def may_answer(channel: str, now: float | None = None, window: float = ANSWER_WI
 
 
 OWNER_WORD = "owner's word"     # the owner's last message in his private chat (to the session), kept like a question
-OWNER_WINDOW_S = 1800.0         # diane.py say --owner-asked may post where nothing is announced for this long after
+OWNER_WINDOW_S = 1800.0         # diane say --owner-asked may post where nothing is announced for this long after
 
 
 # -- "typing..." while the session works on a Telegram message (the way minis' poller does it: a flag file per chat,
-# refreshed by the listener every 4 s, removed by `diane.py say` when the answer goes out)
+# refreshed by the listener every 4 s, removed by `diane say` when the answer goes out)
 TYPING_DIR = "typing"
 TYPING_MAX_S = 300.0            # never longer than this without an answer
 TYPING_GRACE_S = 10.0           # after this, typing also stops once the session's turn has ended (no answer meant)

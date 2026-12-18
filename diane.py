@@ -267,7 +267,7 @@ def cmd_telegram_setup(a) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(str(chat["id"]) + "\n", encoding="utf-8")
     target.chmod(0o600)
-    print(f"saved the {chat['type']} chat's id to {target}; now: diane.py notify-test")
+    print(f"saved the {chat['type']} chat's id to {target}; now: diane notify-test")
 
 
 def cmd_prune(a) -> None:
@@ -280,7 +280,7 @@ def cmd_run(a) -> None:
     Diane(dry=a.dry).run()
 
 
-DECIDE_SYNTAX = ('diane.py decide N --confirmed|--rejected --severity 0-3 --label "..." --report "..." --message "..." '
+DECIDE_SYNTAX = ('diane decide N --confirmed|--rejected --severity 0-3 --label "..." --report "..." --message "..." '
                  '[--notify-now] [--ongoing] [--best sheet|zoom|around|now]')
 
 
@@ -394,7 +394,7 @@ def cmd_session(a) -> None:
         print(f"{('running, ' + ('working on a turn' if st.get('busy') else 'waiting')) if up else 'not running'}; "
               f"context {n if n is not None else '?'} tokens; {st.get('turns') or 0} turns since "
               f"{time.strftime('%m-%d %H:%M', time.localtime(st['started'])) if st.get('started') else '?'}; "
-              f"folder {se.folder}; its log: diane.py session screen")
+              f"folder {se.folder}; its log: diane session screen")
     elif a.action == "screen":
         print(se.screen())
     elif a.action == "send":

@@ -126,7 +126,7 @@ class Settings:
     session_answer_s: float = 240.0         # a second look not decided by then is asked as a one-shot question
     session_compact_at: int = 200_000       # context tokens past which /compact is sent (at most every 45 min)
     session_developer: str = ""             # who reads the session's outbox on this machine (Diane's developer:
-                                            # `diane.py dev` keeps a file there); empty: a GitHub issue is the way
+                                            # `diane dev` keeps a file there); empty: a GitHub issue is the way
 
     @property
     def language_name(self) -> str:
