@@ -360,10 +360,14 @@ def asked(channel: str, when: float | None = None) -> None:
         log.warning("mind: %s", e)
 
 
-def may_answer(channel: str, now: float | None = None) -> bool:
+def may_answer(channel: str, now: float | None = None, window: float = ANSWER_WINDOW_S) -> bool:
     now = time.time() if now is None else now
     try:
         d = json.loads((config.DATA / ASKED_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    return now - float(d.get(channel) or 0) < ANSWER_WINDOW_S
+    return now - float(d.get(channel) or 0) < window
+
+
+OWNER_WORD = "owner's word"     # the owner's last message in his private chat (to the mind), kept like a question
+OWNER_WINDOW_S = 1800.0         # diane.py say --owner-asked may post where nothing is announced for this long after

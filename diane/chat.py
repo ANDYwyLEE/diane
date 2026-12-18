@@ -718,6 +718,8 @@ class Listener:
             return False
         if where:
             mind.asked(where)
+        elif q.owner:
+            mind.asked(mind.OWNER_WORD)     # what he asks here may be posted elsewhere: diane.py say --owner-asked
         return True
 
     def send(self, chat: str, mid: int | None, out: Out, typing: Typing | None = None) -> None:

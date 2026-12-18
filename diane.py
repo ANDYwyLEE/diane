@@ -343,8 +343,14 @@ def cmd_say(a) -> None:
         own = Path(str(ch.cfg.get("chat_id_file") or "")).expanduser()
         owner = bool(s.chat_owners_file) and own == Path(s.chat_owners_file).expanduser()
         if not (ch.auto or owner or a.to == "owner") and not mind.may_answer(a.to):
-            sys.exit(f"{a.to} takes no announcement now: answer there only within "
-                     f"{mind.ANSWER_WINDOW_S / 60:.0f} minutes of a question asked there")
+            if not a.owner_asked:
+                sys.exit(f"{a.to} takes no announcement now: answer there only within "
+                         f"{mind.ANSWER_WINDOW_S / 60:.0f} minutes of a question asked there, or, when the owner "
+                         f"asked for this message in his private chat, add --owner-asked")
+            if not mind.may_answer(mind.OWNER_WORD, window=mind.OWNER_WINDOW_S):
+                sys.exit(f"--owner-asked: the owner has not written in his private chat in the last "
+                         f"{mind.OWNER_WINDOW_S / 60:.0f} minutes; ask him there first")
+            logging.getLogger("diane").warning("say: to %s on the owner's word (a channel that takes no announcement now)", a.to)
         print({a.to: n.send_to(a.to, item)})
         return
     uid = next((u for u, p in config.people().items() if p["handle"] == a.to), None)
@@ -432,6 +438,9 @@ def main() -> None:
     p.add_argument("--best", choices=["sheet", "zoom", "around", "now"], default="zoom"); p.set_defaults(f=cmd_decide)
     p = sub.add_parser("say", help="a message now from Diane's mind"); p.add_argument("text", nargs="+")
     p.add_argument("--to", required=True); p.add_argument("--picture"); p.add_argument("--video")
+    p.add_argument("--owner-asked", action="store_true",
+                   help="the owner asked for this message in his private chat (in the last 30 minutes): it may go to "
+                        "a channel that takes no announcement now; logged")
     p.set_defaults(f=cmd_say)
     p = sub.add_parser("dev", help="the mind's word to Diane's developer (TEXT, or - for standard input)")
     p.add_argument("text", nargs="+"); p.set_defaults(f=cmd_dev)

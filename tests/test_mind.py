@@ -215,3 +215,14 @@ def test_a_look_at_an_old_event_marks_the_owners_notes_written_after_it(tmp_path
     assert policy.owner_notes("lounge", now - 86400)[0].endswith("(written after this event)")
     assert not policy.owner_notes("lounge", now + 120)[0].endswith("(written after this event)")
     assert not policy.owner_notes("lounge")[0].endswith(")")
+
+
+def test_the_owners_word_opens_a_quiet_channel_for_a_while(tmp_path):
+    from diane import mind
+    (tmp_path / "data").mkdir(exist_ok=True)
+    now = time.time()
+    assert not mind.may_answer(mind.OWNER_WORD, now, mind.OWNER_WINDOW_S)
+    mind.asked(mind.OWNER_WORD, now - 1200)
+    assert mind.may_answer(mind.OWNER_WORD, now, mind.OWNER_WINDOW_S)          # 20 min: yes
+    assert not mind.may_answer(mind.OWNER_WORD, now)                           # not the question window
+    assert not mind.may_answer(mind.OWNER_WORD, now + 700, mind.OWNER_WINDOW_S)  # 31 min: no

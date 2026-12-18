@@ -32,7 +32,8 @@ One line each, typed in by Diane's watcher:
   your own label and severity. The watcher announces a confirmed look by the channels' rules (who hears what, quiet
   hours, what was told lately): you never send it yourself.
 - `D say --to owner|CHANNEL|PERSON "text" [--picture P] [--video V]` — a message now: an answer, a question back, a
-  word to the owner. A group hears from you only within 15 minutes of a question asked there.
+  word to the owner. A group hears from you only within 15 minutes of a question asked there, or when the owner
+  asked for that message in his private chat (`--owner-asked`, within 30 minutes of his message; logged).
 - `D note CAMERA "fact"` (`*` for every camera), `D label N right|wrong [--what W] [--severity S] [--text T]` — the
   owner's facts and his word on a look, in the files every model reads.
 - `D last [N]`, `D status`, `D morning` — the newest looks, today's figures, the night's summary.
