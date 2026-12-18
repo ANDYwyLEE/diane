@@ -127,6 +127,8 @@ class Settings:
     mind_routes: list[str] = field(default_factory=lambda: ["second_looks", "chat"])   # what goes to the mind
     mind_answer_s: float = 240.0            # a second look not decided by then is asked as a one-shot question
     mind_compact_at: int = 200_000          # context tokens past which /compact is typed in (at most every 45 min)
+    mind_developer: str = ""                # "tmux:SESSION": the developer's Claude Code session on this machine
+                                            # (tmux's default server), reached by `diane.py dev`; empty: a GitHub issue
 
     @property
     def language_name(self) -> str:
@@ -284,7 +286,8 @@ SECTIONS = {
              "voice_api_key_env": "voice_api_key_env"},
     "mind": {"enabled": "mind", "folder": "mind_folder", "session": "mind_session", "command": "mind_command",
              "model": "mind_model", "effort": "mind_effort", "remote_control": "mind_remote_control",
-             "routes": "mind_routes", "answer_seconds": "mind_answer_s", "compact_at": "mind_compact_at"},
+             "routes": "mind_routes", "answer_seconds": "mind_answer_s", "compact_at": "mind_compact_at",
+             "developer": "mind_developer"},
 }
 
 _current: list[Settings] = []

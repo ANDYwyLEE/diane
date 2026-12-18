@@ -77,21 +77,20 @@ def slug(folder: Path) -> str:
     return re.sub(r"[/.]", "-", str(folder))
 
 
-class Mind:
-    def __init__(self, s: config.Settings | None = None, run=subprocess.run, sleep=time.sleep):
-        self.s = s or config.current()
-        self.name = self.s.mind_session
-        self.folder = Path(os.path.expanduser(self.s.mind_folder))
+class Pane:
+    """A Claude Code session's pane in tmux, fed one line at a time the way a person would type it."""
+
+    def __init__(self, socket: str, name: str, run=subprocess.run, sleep=time.sleep):
+        self.socket, self.name = socket, name          # -L socket: never $TMUX's server by accident
         self.run, self.sleep = run, sleep
         self.queue: deque[tuple[float, str]] = deque()
         self.lock = threading.Lock()
         self.draining = False
-        self.compacted = 0.0
 
     # -- tmux
     def tmux(self, *args: str) -> subprocess.CompletedProcess:
         try:
-            return self.run(["tmux", "-L", self.name, *args], capture_output=True, text=True, timeout=15)
+            return self.run(["tmux", "-L", self.socket, *args], capture_output=True, text=True, timeout=15)
         except (OSError, subprocess.TimeoutExpired) as e:
             return subprocess.CompletedProcess(args, 1, "", str(e))
 
@@ -107,79 +106,6 @@ class Mind:
     def box(self) -> str | None:
         sc = self.screen()
         return parse_box(sc) if sc is not None else None
-
-    # -- start and stop
-    def prepare(self) -> None:
-        """The mind's folder: its CLAUDE.md (from diane/mind.md, once: after that it is the mind's own), its journal,
-        and Claude Code's settings there (what it is denied, whatever the permission mode allows)."""
-        (self.folder / "journal").mkdir(parents=True, exist_ok=True)
-        notes = self.folder / "CLAUDE.md"
-        if not notes.exists():
-            notes.write_text(self.first_notes(), encoding="utf-8")
-        settings = self.folder / ".claude" / "settings.json"
-        if not settings.exists():
-            settings.parent.mkdir(parents=True, exist_ok=True)
-            settings.write_text(json.dumps({"permissions": {"deny": self.denied()}}, indent=2) + "\n",
-                                encoding="utf-8")
-
-    def first_notes(self) -> str:
-        diane = Path(__file__).resolve().parent.parent
-        py = diane / "venv" / "bin" / "python"
-        text = (Path(__file__).with_name("mind.md")).read_text(encoding="utf-8")
-        return text.format(D=f"{py if py.exists() else 'python3'} {diane / 'diane.py'}", diane=diane,
-                           data=config.DATA, sara=os.path.expanduser(self.s.sara_command),
-                           never=", ".join(self.s.never_touch) or "none",
-                           answer_s=int(self.s.mind_answer_s), language=self.s.language_name)
-
-    def denied(self) -> list[str]:
-        """Claude Code's deny rules for the mind: secrets, Diane's code (the developer's), pushing."""
-        diane = Path(__file__).resolve().parent.parent
-        rules = ["Read(~/.config/diane/**)", "Read(~/.claude/.credentials.json)", "Read(~/.config/anthropic/**)",
-                 "Bash(git push:*)", "Bash(sudo:*)"]
-        for p in ("diane", "tests", "docs", "deploy", "examples", "tools", "diane.py", "README.md"):
-            rules.append(f"Edit(/{diane / p}{'' if p.endswith(('.py', '.md')) else '/**'})")   # Edit covers Write
-        return rules
-
-    def command(self) -> list[str]:
-        boot = ("[Diane] You start as Diane's mind: read CLAUDE.md and journal/ (the newest day), run the rules "
-                "command it names once, then wait for what comes.")
-        cmd = ["env", "-u", "ANTHROPIC_API_KEY", "-u", "ANTHROPIC_AUTH_TOKEN", "DISABLE_AUTOUPDATER=1",
-               self.s.mind_command, "--model", self.s.mind_model, "--permission-mode", "auto"]
-        if self.s.mind_effort:
-            cmd += ["--effort", self.s.mind_effort]
-        if self.s.mind_remote_control:
-            cmd += ["--remote-control", self.name]
-        return cmd + [boot]
-
-    def start(self, wait_s: float = 60.0) -> str:
-        """Start the session unless it runs: "running", "started", or "failed: <why>"."""
-        if self.alive():
-            return "running"
-        if not shutil.which("tmux"):
-            return "failed: tmux is not installed"
-        self.prepare()
-        self.tmux("kill-session", "-t", self.name)       # a session whose Claude Code ended
-        r = self.tmux("new-session", "-d", "-s", self.name, "-x", "200", "-y", "50", "-c", str(self.folder),
-                      *self.command())
-        if r.returncode != 0:
-            return f"failed: {r.stderr.strip()[:200]}"
-        self.tmux("set-option", "-g", "focus-events", "on")    # Claude Code asks for it
-        t0 = time.time()
-        while time.time() - t0 < wait_s:                 # its first start in this folder asks whether to trust it
-            self.sleep(2)
-            sc = self.screen() or ""
-            plain = _ESC.sub("", sc)
-            if _TRUST.search(plain):                     # our own folder: "Yes, I trust this folder", not the default
-                chosen = next((ln for ln in plain.splitlines() if "❯" in ln), "")
-                self.tmux("send-keys", "-t", self.name, "Enter" if re.search(r"\bYes\b", chosen) else "Down")
-                continue
-            if parse_box(sc) is not None and self.alive():
-                return "started"
-        return "started" if self.alive() else "failed: Claude Code did not come up (tmux -L %s attach)" % self.name
-
-    def stop(self) -> str:
-        r = self.tmux("kill-session", "-t", self.name)
-        return "stopped" if r.returncode == 0 else "not running"
 
     # -- one line in
     def submit(self, line: str) -> bool:
@@ -255,6 +181,98 @@ class Mind:
             return "stuck"
         return "submitted" if (b is None or want not in b) and not _PASTED.search(b or "") else "mixed"
 
+    def deliver(self, line: str, wait_s: float = 60.0) -> str:
+        """Type one line now, waiting up to wait_s for an empty box (a short-lived command has no drainer):
+        "submitted", "gone", or the last obstacle ("busy", "mixed", "stuck")."""
+        line = one_line(line)
+        t0, how = time.time(), "gone"
+        while True:
+            how = self.type_line(line)
+            if how in ("submitted", "gone") or time.time() - t0 >= wait_s:
+                return how
+            self.sleep(2)
+
+
+class Mind(Pane):
+    def __init__(self, s: config.Settings | None = None, run=subprocess.run, sleep=time.sleep):
+        self.s = s or config.current()
+        super().__init__(self.s.mind_session, self.s.mind_session, run, sleep)
+        self.folder = Path(os.path.expanduser(self.s.mind_folder))
+        self.compacted = 0.0
+
+    # -- start and stop
+    def prepare(self) -> None:
+        """The mind's folder: its CLAUDE.md (from diane/mind.md, once: after that it is the mind's own), its journal,
+        and Claude Code's settings there (what it is denied, whatever the permission mode allows)."""
+        (self.folder / "journal").mkdir(parents=True, exist_ok=True)
+        notes = self.folder / "CLAUDE.md"
+        if not notes.exists():
+            notes.write_text(self.first_notes(), encoding="utf-8")
+        settings = self.folder / ".claude" / "settings.json"
+        if not settings.exists():
+            settings.parent.mkdir(parents=True, exist_ok=True)
+            settings.write_text(json.dumps({"permissions": {"deny": self.denied()}}, indent=2) + "\n",
+                                encoding="utf-8")
+
+    def first_notes(self) -> str:
+        diane = Path(__file__).resolve().parent.parent
+        py = diane / "venv" / "bin" / "python"
+        text = (Path(__file__).with_name("mind.md")).read_text(encoding="utf-8")
+        return text.format(D=f"{py if py.exists() else 'python3'} {diane / 'diane.py'}", diane=diane,
+                           data=config.DATA, sara=os.path.expanduser(self.s.sara_command),
+                           never=", ".join(self.s.never_touch) or "none",
+                           answer_s=int(self.s.mind_answer_s), language=self.s.language_name)
+
+    def denied(self) -> list[str]:
+        """Claude Code's deny rules for the mind: secrets, Diane's code (the developer's), pushing."""
+        diane = Path(__file__).resolve().parent.parent
+        rules = ["Read(~/.config/diane/**)", "Read(~/.claude/.credentials.json)", "Read(~/.config/anthropic/**)",
+                 "Bash(git push:*)", "Bash(sudo:*)"]
+        for p in ("diane", "tests", "docs", "deploy", "examples", "tools", "diane.py", "README.md"):
+            rules.append(f"Edit(/{diane / p}{'' if p.endswith(('.py', '.md')) else '/**'})")   # Edit covers Write
+        return rules
+
+    def command(self) -> list[str]:
+        boot = ("[Diane] You start as Diane's mind: read CLAUDE.md and journal/ (the newest day), run the rules "
+                "command it names once, then wait for what comes.")
+        cmd = ["env", "-u", "ANTHROPIC_API_KEY", "-u", "ANTHROPIC_AUTH_TOKEN", "DISABLE_AUTOUPDATER=1",
+               self.s.mind_command, "--model", self.s.mind_model, "--permission-mode", "auto"]
+        if self.s.mind_effort:
+            cmd += ["--effort", self.s.mind_effort]
+        if self.s.mind_remote_control:
+            cmd += ["--remote-control", self.name]
+        return cmd + [boot]
+
+    def start(self, wait_s: float = 60.0) -> str:
+        """Start the session unless it runs: "running", "started", or "failed: <why>"."""
+        if self.alive():
+            return "running"
+        if not shutil.which("tmux"):
+            return "failed: tmux is not installed"
+        self.prepare()
+        self.tmux("kill-session", "-t", self.name)       # a session whose Claude Code ended
+        r = self.tmux("new-session", "-d", "-s", self.name, "-x", "200", "-y", "50", "-c", str(self.folder),
+                      *self.command())
+        if r.returncode != 0:
+            return f"failed: {r.stderr.strip()[:200]}"
+        self.tmux("set-option", "-g", "focus-events", "on")    # Claude Code asks for it
+        t0 = time.time()
+        while time.time() - t0 < wait_s:                 # its first start in this folder asks whether to trust it
+            self.sleep(2)
+            sc = self.screen() or ""
+            plain = _ESC.sub("", sc)
+            if _TRUST.search(plain):                     # our own folder: "Yes, I trust this folder", not the default
+                chosen = next((ln for ln in plain.splitlines() if "❯" in ln), "")
+                self.tmux("send-keys", "-t", self.name, "Enter" if re.search(r"\bYes\b", chosen) else "Down")
+                continue
+            if parse_box(sc) is not None and self.alive():
+                return "started"
+        return "started" if self.alive() else "failed: Claude Code did not come up (tmux -L %s attach)" % self.name
+
+    def stop(self) -> str:
+        r = self.tmux("kill-session", "-t", self.name)
+        return "stopped" if r.returncode == 0 else "not running"
+
     # -- context
     def context_tokens(self) -> int | None:
         """The prompt the session last sent (input + cache), from its newest transcript's last assistant usage."""
@@ -285,6 +303,31 @@ class Mind:
         self.compacted = now
         log.info("mind: context %d tokens: /compact", n)
         return self.submit("/compact")
+
+
+ISSUES = "https://github.com/ANDYwyLEE/diane/issues"
+
+
+def to_developer(text: str, s: config.Settings | None = None, pane: Pane | None = None,
+                 wait_s: float = 60.0) -> tuple[str, Path]:
+    """The mind's word to Diane's developer: kept as a file in its outbox, and, when the developer's session runs on
+    this machine ([mind] developer = "tmux:SESSION"), announced there by one line that names the file (never its
+    contents: a line lands as if typed by a person). (how, file): how is "submitted", "queued" (the file waits, the
+    session was busy or down) or "github" (no developer here: an issue is the way)."""
+    s = s or config.current()
+    out = Path(os.path.expanduser(s.mind_folder)) / "outbox"
+    out.mkdir(parents=True, exist_ok=True)
+    first = one_line(text, 80)
+    name = time.strftime("%Y%m%d-%H%M%S-") + (re.sub(r"[^a-z0-9]+", "-", first.lower()).strip("-")[:40] or "note")
+    f = out / f"{name}.md"
+    f.write_text(f"# {first}\n\nFrom Diane's mind, {time.strftime('%Y-%m-%d %H:%M')}\n\n{text.strip()}\n",
+                 encoding="utf-8")
+    target = s.mind_developer.strip()
+    if not target.startswith("tmux:"):
+        return "github", f
+    pane = pane or Pane("default", target[5:])
+    how = pane.deliver(f"[Diane → developer] {f}", wait_s)
+    return ("submitted" if how == "submitted" else "queued"), f
 
 
 # -- the lines (one each, starting with "[": a line never begins as a slash command)

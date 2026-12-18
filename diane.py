@@ -21,8 +21,8 @@
                                   id (never shown) for [notify]
   diane prune                     deletes pictures and media older than the settings keep
   diane mind start|stop|status|send TEXT   Diane's mind: one lasting Claude Code session in tmux (diane/mind.py)
-  diane rules | case LOOK | decide LOOK ... | say --to WHO TEXT   the mind's commands: the rules of a second look,
-                                  its case, its answer, a message
+  diane rules | case LOOK | decide LOOK ... | say --to WHO TEXT | dev TEXT   the mind's commands: the rules of a
+                                  second look, its case, its answer, a message, a word to Diane's developer
 """
 from __future__ import annotations
 
@@ -356,6 +356,20 @@ def cmd_say(a) -> None:
     print({a.to: n.send_to("person", item)})
 
 
+def cmd_dev(a) -> None:
+    from diane import mind
+    text = sys.stdin.read() if a.text == ["-"] else " ".join(a.text)
+    how, f = mind.to_developer(text)
+    if how == "submitted":
+        print(f"the developer has it: {f}")
+    elif how == "queued":
+        print(f"kept in {f}; the developer's session did not take the line now (busy or not running): it reads the "
+              "outbox when it next looks")
+    else:
+        print(f"kept in {f}; no developer on this machine: open an issue at {mind.ISSUES} (public: no addresses, "
+              "passwords, tokens, ids, plates, names or pictures of people)")
+
+
 def cmd_mind(a) -> None:
     from diane import mind
     m = mind.Mind()
@@ -419,6 +433,8 @@ def main() -> None:
     p = sub.add_parser("say", help="a message now from Diane's mind"); p.add_argument("text", nargs="+")
     p.add_argument("--to", required=True); p.add_argument("--picture"); p.add_argument("--video")
     p.set_defaults(f=cmd_say)
+    p = sub.add_parser("dev", help="the mind's word to Diane's developer (TEXT, or - for standard input)")
+    p.add_argument("text", nargs="+"); p.set_defaults(f=cmd_dev)
     p = sub.add_parser("mind", help="Diane's mind session"); p.add_argument("action", choices=["start", "stop", "status", "send"])
     p.add_argument("text", nargs="*"); p.set_defaults(f=cmd_mind)
     a = ap.parse_args()

@@ -186,3 +186,19 @@ def test_record_keeps_a_second_look_whoever_gave_it(tmp_path):
                     {"sheet": "/p/s.jpg", "zoom": "/p/z.jpg", "around": "/p/a.jpg", "now": None})
     inc = led.q("SELECT * FROM incidents WHERE id=?", (iid,))[0]
     assert inc["severity"] == 3 and json.loads(inc["pictures"])["best"] == "/p/a.jpg"
+
+
+def test_a_word_to_the_developer_is_kept_and_announced_by_its_path_alone(tmp_path):
+    from diane import config, mind
+    s = config.Settings()
+    s.mind_folder = str(tmp_path / "mind")
+    how, f = mind.to_developer("The cats: a door sensor?\nThe salon door was open all night.", s)
+    assert how == "github" and f.parent.name == "outbox" and "salon door" in f.read_text(encoding="utf-8")
+    s.mind_developer = "tmux:creator-bot"
+    fake = FakeTmux()
+    pane = mind.Pane("default", "creator-bot", run=fake, sleep=lambda _: None)
+    how, f = mind.to_developer("Please look at look 1259.", s, pane)
+    assert how == "submitted" and fake.sent == [f"[Diane → developer] {f}"]
+    how, _ = mind.to_developer("again", s, mind.Pane("default", "x", run=FakeTmux(draft="typing"),
+                                                     sleep=lambda _: None), wait_s=0)
+    assert how == "queued"
