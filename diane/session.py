@@ -75,6 +75,17 @@ def find_tool(name: str) -> str | None:
     return shutil.which(name) or shutil.which(name, path=os.pathsep.join(os.path.expanduser(d) for d in TOOL_DIRS))
 
 
+def command() -> str:
+    """How a shell runs Diane's commands: the `diane` command beside this Python (`pip install -e .` puts it in the
+    venv, `uv tool install` in its own), else this Python with the checkout's diane.py. Forward slashes: the same
+    path in a POSIX shell and in Git Bash (Claude Code's shell on Windows)."""
+    py = Path(sys.executable)
+    for name in ("diane.exe", "diane") if os.name == "nt" else ("diane",):
+        if (py.parent / name).is_file():
+            return (py.parent / name).as_posix()
+    return f"{py.as_posix()} {(Path(__file__).resolve().parent.parent / 'diane.py').as_posix()}"
+
+
 def one_line(text: str, limit: int = 1500) -> str:
     """A message as one safe line: newlines and tabs to spaces, control characters out, cut."""
     s = re.sub(r"[\r\n\t]+", " ", text or "")
@@ -194,9 +205,7 @@ class Session:
     def first_notes(self) -> str:
         diane = Path(__file__).resolve().parent.parent
         text = (Path(__file__).with_name("session.md")).read_text(encoding="utf-8")
-        # bin/diane: the venv's Python, in a POSIX shell and in Git Bash (Claude Code's shell on Windows) alike;
-        # forward slashes, the same path everywhere
-        return text.format(D=(diane / "bin" / "diane").as_posix(),
+        return text.format(D=command(),
                            diane=diane.as_posix(), data=Path(config.DATA).as_posix(),
                            sara=Path(os.path.expanduser(self.s.sara_command)).as_posix(),
                            never=", ".join(self.s.never_touch) or "none",
@@ -207,7 +216,7 @@ class Session:
         diane = Path(__file__).resolve().parent.parent
         rules = ["Read(~/.config/diane/**)", "Read(~/.claude/.credentials.json)", "Read(~/.config/anthropic/**)",
                  "Bash(git push:*)", "Bash(sudo:*)"]
-        for p in ("diane", "tests", "docs", "deploy", "examples", "tools", "bin", "diane.py", "README.md"):
+        for p in ("diane", "tests", "docs", "deploy", "examples", "tools", "diane.py", "pyproject.toml", "README.md"):
             rules.append(f"Edit({rule_path(diane / p)}{'' if p.endswith(('.py', '.md')) else '/**'})")  # and Write
         return rules
 

@@ -1,2 +1,2 @@
--r requirements.txt
+# the tests, after `pip install -e .`
 pytest

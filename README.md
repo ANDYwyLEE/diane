@@ -71,10 +71,10 @@ The commands at the heart of it, on Linux (macOS and Windows: their lines in the
 
 ```
 git clone https://github.com/ANDYwyLEE/diane && cd diane
-python3 -m venv venv && venv/bin/pip install -r requirements.txt
+python3 -m venv venv && venv/bin/pip install -e .                 # the command: venv/bin/diane
 python3 -m venv venv-detect && venv-detect/bin/pip install -r requirements-detect.txt   # optional: local models, voice
 mkdir -p data && cp examples/diane.example.toml data/diane.toml      # then the site, from the owner's words
-bin/diane run --dry                   # bin\diane on Windows
+venv/bin/diane run --dry              # venv\Scripts\diane on Windows
 ```
 
 **Models.** Claude by default (Haiku 5.5 for the first look, Opus 5.5 for the rest), through the API (`ant auth
@@ -131,7 +131,7 @@ The per-camera policy the operator writes lives in `data/policy.json`; every cha
 
 | file | does |
 |---|---|
-| `diane.py`, `bin/diane`, `bin/diane.bat` | the commands; their launchers with the venv's Python |
+| `diane/cli.py` | the commands (`diane`, made by `pip install -e .` from `pyproject.toml`; `python diane.py` in the checkout) |
 | `diane/config.py` | the settings and their defaults |
 | `diane/watch.py` | the loop: events in, filter, local models, first look, episodes, second look, reviews |
 | `diane/llm.py` | the models, any provider: Claude's API (`anthropic`), a Claude subscription (`claude-code`), or OpenAI-compatible (`openai`) |

@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "diane"
+version = "0.1.0"
+description = "Diane: an AI monitoring assistant on Sara, the camera viewer and recorder"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2",
+    "pillow",
+    "anthropic>=2.22",      # Claude, the default provider (an OpenAI-compatible server needs nothing more)
+]
+# the local object models and voice run apart, in venv-detect (requirements-detect.txt)
+
+[project.urls]
+Homepage = "https://github.com/ANDYwyLEE/diane"
+
+[project.scripts]
+diane = "diane.cli:main"
+
+[tool.setuptools]
+packages = ["diane"]
+
+[tool.setuptools.package-data]
+diane = ["*.md"]

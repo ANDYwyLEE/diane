@@ -41,7 +41,7 @@ Linux:
 
 ```
 git clone https://github.com/ANDYwyLEE/diane && cd diane
-python3 -m venv venv && venv/bin/pip install -r requirements.txt
+python3 -m venv venv && venv/bin/pip install -e .
 mkdir -p data && cp examples/diane.example.toml data/diane.toml
 ```
 
@@ -51,7 +51,7 @@ there `pip` finds no `anthropic` it can install):
 ```
 export PATH=/opt/local/bin:$PATH
 git clone https://github.com/ANDYwyLEE/diane && cd diane
-python3.12 -m venv venv && venv/bin/pip install -r requirements.txt
+python3.12 -m venv venv && venv/bin/pip install -e .
 mkdir -p data && cp examples/diane.example.toml data/diane.toml
 ```
 
@@ -61,15 +61,20 @@ the Microsoft Store there):
 
 ```
 git clone https://github.com/ANDYwyLEE/diane && cd diane
-py -3.13 -m venv venv && venv\Scripts\pip install -r requirements.txt
+py -3.13 -m venv venv && venv\Scripts\pip install -e .
 mkdir data && copy examples\diane.example.toml data\diane.toml
 ```
 
-`bin/diane` runs Diane with the venv's Python (Windows: `bin\diane`, in cmd and PowerShell alike; under Git Bash
-`bin/diane`). Every `diane ...` below means it, from the folder; to call it as `diane` from anywhere on Linux and
-macOS: `ln -s "$PWD/bin/diane" ~/.local/bin/diane` (when `~/.local/bin` is on the `PATH`).
+`pip install -e .` installs Diane in the venv as the command `diane`, with the venv's Python:
+`venv/bin/diane` (Windows: `venv\Scripts\diane`, in cmd and PowerShell alike). The code stays in this folder, beside
+its `data/`, so a `git pull` updates it. pip warns of "folders in your working directory with the same name as your
+package": that folder is Diane's own code, and the warning changes nothing. Every `diane ...` below means that command.
+To call it as `diane` from anywhere, put a link in `~/.local/bin`, the folder for one's own commands (Linux puts it on
+the `PATH` at login when it exists; macOS needs it added): `ln -s "$PWD/venv/bin/diane" ~/.local/bin/diane`. Or, in place
+of the venv lines, `uv tool install -e .` (or `pipx install -e .`): that makes a venv of its own and puts `diane` in
+`~/.local/bin` (Windows: `%USERPROFILE%\.local\bin`; `uv tool update-shell` puts it on the `PATH`).
 
-The tests check the install without a camera or a model: `pip install -r requirements-dev.txt`, then `python -m
+The tests check the install without a camera or a model: `pip install -r requirements-dev.txt` (pytest), then `python -m
 pytest -q tests` (both with the venv's `pip` and `python`). The lines above were run as written, with the tests, on
 an Intel iMac (macOS 15.8, MacPorts' Python 3.12) and a Windows 11 PC (Python 3.13) beside one camera in Sara
 (2026-12-17); on Windows three tests of the `claude-code` provider are skipped (their stand-in `claude` is a Unix
@@ -131,7 +136,7 @@ subscription, and a refused question leaves that event unlooked (`failed` in `di
 true` is another thing, for the `anthropic` provider only: Anthropic's server answers a refusal with another
 Claude model.
 
-To check that the subscription answers: `bin/diane ask "What does camera ID show now?"`. Not
+To check that the subscription answers: `venv/bin/diane ask "What does camera ID show now?"`. Not
 `claude auth status`: it prints account ids, which go nowhere.
 
 ## 5. Messages and the chat (Telegram by default)
@@ -142,8 +147,8 @@ To check that the subscription answers: `bin/diane ask "What does camera ID show
    then, at the PC itself (over ssh Notepad opens no window), `notepad .config\diane\telegram.token` and paste the
    token there. Both lines work in cmd and PowerShell alike; a Windows home folder is open only to its user and the
    administrators, so the files in it need no chmod.
-2. Write to the bot once, then `bin/diane telegram-setup` (on Windows `bin\diane telegram-setup`; so for every
-   `diane` line): it saves your private chat's id without showing it. For a group:
+2. Write to the bot once, then `venv/bin/diane telegram-setup` (on Windows `venv\Scripts\diane telegram-setup`; so for
+   every `diane` line): it saves your private chat's id without showing it. For a group:
    add the bot, `diane telegram-setup --group --wait 600`, write in the group. If people should call the bot by
    name without @, turn its privacy mode off in @BotFather (`/setprivacy`). A Diane already running on the same bot
    takes its messages first: telegram-setup then reads the chats it met.
@@ -168,12 +173,12 @@ chat itself is Telegram's; another chat app is a new listener beside `diane/chat
 ## 6. Run
 
 ```
-bin/diane run --dry     # pictures, local models and the ledger, no model calls
-bin/diane run
+venv/bin/diane run --dry     # pictures, local models and the ledger, no model calls
+venv/bin/diane run
 ```
 
-On Windows: `bin\diane run --dry`. In the background, for an agent:
-`nohup bin/diane run --dry > data/run.log 2>&1 &` (stop it by its pid). A dry run shows the install whole without a model: Diane
+On Windows: `venv\Scripts\diane run --dry`. In the background, for an agent:
+`nohup venv/bin/diane run --dry > data/run.log 2>&1 &` (stop it by its pid). A dry run shows the install whole without a model: Diane
 follows Sara's events, takes their pictures and fills the ledger (`diane status`), and calls no model; it ran so,
 with the example settings as they are, on the iMac and the Windows PC above. With both roles on `claude-code` (signed in there by the owner) the same machines answered `diane ask` on a camera's still through Opus in 4 to 5 seconds and gave Haiku's first look to live events.
 
@@ -202,7 +207,7 @@ and Windows alike. Diane finds Claude Code on the `PATH` or in `~/.local/bin` (W
    cp deploy/diane-session.service ~/.config/systemd/user/ && systemctl --user enable --now diane-session
    ```
 
-   On macOS and Windows: `bin/diane session start` (Windows: `bin\diane session start`), again after each login (no launchd or Task Scheduler file yet). It goes on in the background when your
+   On macOS and Windows: `venv/bin/diane session start` (Windows: `venv\Scripts\diane session start`), again after each login (no launchd or Task Scheduler file yet). It goes on in the background when your
    terminal or ssh session ends.
 
    It makes the session's folder (`~/.local/share/diane/session`: `CLAUDE.md`, `journal/`, Claude Code's deny rules
@@ -227,7 +232,7 @@ nothing of yours. Write what you learned into its folder, in `handover.md`:
 Then tell it:
 
 ```
-bin/diane session send "Read handover.md in your folder and fold what matters into your CLAUDE.md."
+venv/bin/diane session send "Read handover.md in your folder and fold what matters into your CLAUDE.md."
 ```
 
 Read its answer (`diane session screen`). From then on the owner talks to Diane in Telegram. Your session can

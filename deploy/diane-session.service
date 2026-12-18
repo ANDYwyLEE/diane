@@ -9,7 +9,7 @@ After=network-online.target
 Type=simple
 WorkingDirectory=%h/diane
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=%h/diane/bin/diane session run
+ExecStart=%h/diane/venv/bin/diane session run
 Restart=on-failure
 RestartSec=60
 KillMode=mixed

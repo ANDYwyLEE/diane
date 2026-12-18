@@ -147,7 +147,7 @@ def test_the_sessions_first_notes_and_what_it_is_denied(tmp_path):
     notes = (tmp_path / "session" / "CLAUDE.md").read_text(encoding="utf-8")
     assert notes.startswith("# Diane") and "diane.py case" not in notes and "D case N" in notes and "{" not in notes
     d = notes.split("(D = `")[1].split("`")[0]
-    assert d.endswith("/bin/diane") and "\\" not in d                          # one path for every shell
+    assert d.rsplit("/", 1)[-1] in ("diane", "diane.exe", "diane.py") and "\\" not in d   # one path, every shell
     deny = json.loads((tmp_path / "session" / ".claude" / "settings.json").read_text(encoding="utf-8"))
     deny = deny["permissions"]["deny"]
     assert "Read(~/.config/diane/**)" in deny and "Bash(git push:*)" in deny

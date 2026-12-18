@@ -11,3 +11,5 @@ venv-detect/
 CLAUDE.md
 CLAUDE.local.md
 .mcp.json
+*.egg-info/
+build/

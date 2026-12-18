@@ -1,5 +1,0 @@
-pydantic>=2
-pillow
-# Claude, the default provider (an OpenAI-compatible server needs nothing more)
-anthropic>=2.22
-# the local object models run apart, in venv-detect (requirements-detect.txt)
