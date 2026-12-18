@@ -19,6 +19,7 @@ open it from the Claude app. Its context is read from the transcript's last usag
 from __future__ import annotations
 
 import json
+from datetime import datetime
 import logging
 import os
 import re
@@ -288,15 +289,42 @@ class Mind(Pane):
         return "stopped" if r.returncode == 0 else "not running"
 
     # -- context
-    def context_tokens(self) -> int | None:
-        """The prompt the session last sent (input + cache), from its newest transcript's last assistant usage."""
+    def _transcript_tail(self) -> list[str] | None:
         d = Path.home() / ".claude" / "projects" / slug(self.folder)
         try:
             newest = max(d.glob("*.jsonl"), key=lambda p: p.stat().st_mtime)
             with open(newest, "rb") as f:
                 f.seek(max(0, newest.stat().st_size - 400_000))
-                tail = f.read().decode("utf-8", "replace").splitlines()
+                return f.read().decode("utf-8", "replace").splitlines()
         except (OSError, ValueError):
+            return None
+
+    def console_word(self) -> float | None:
+        """When a person last typed into the session's console (tmux or Remote Control: the owner; every line Diane
+        and its developer type begins with "[", and /compact with "/"), from its newest transcript."""
+        for ln in reversed(self._transcript_tail() or []):
+            if '"user"' not in ln:
+                continue
+            try:
+                r = json.loads(ln)
+            except ValueError:
+                continue
+            if r.get("type") != "user" or r.get("isMeta"):
+                continue
+            c = (r.get("message") or {}).get("content")
+            texts = [c] if isinstance(c, str) else [b.get("text", "") for b in (c or [])
+                                                   if isinstance(b, dict) and b.get("type") == "text"]
+            if any(t.strip() and not t.lstrip().startswith(("[", "/", "<")) for t in texts):
+                try:
+                    return datetime.fromisoformat(str(r.get("timestamp")).replace("Z", "+00:00")).timestamp()
+                except ValueError:
+                    return None
+        return None
+
+    def context_tokens(self) -> int | None:
+        """The prompt the session last sent (input + cache), from its newest transcript's last assistant usage."""
+        tail = self._transcript_tail()
+        if tail is None:
             return None
         for ln in reversed(tail):
             if '"usage"' not in ln or '"assistant"' not in ln:

@@ -271,4 +271,22 @@ def test_a_groups_message_not_meant_for_diane_is_overheard_by_the_mind(tmp_path)
     lst.overheard("-100", m, m["text"])
     assert lines == ["[Telegram - a member of the group @events, mention=n] Je nettoie les caméras demain"]
     assert not (tmp_path / "data" / "typing").exists()                     # no "typing..." for what was overheard
-    assert not mind.may_answer("events")                                   # and the group is not opened
+    assert mind.may_answer("events")                                       # but she may answer it, by context
+
+
+def test_the_owners_word_in_the_console_is_found_in_the_transcript(tmp_path, monkeypatch):
+    import json as _json
+    from diane import config, mind
+    monkeypatch.setattr(mind.Path, "home", lambda: tmp_path)
+    s = config.Settings()
+    s.mind_folder = str(tmp_path / "mind")
+    m = mind.Mind(s, run=lambda *a, **k: None)
+    d = tmp_path / ".claude" / "projects" / mind.slug(m.folder)
+    d.mkdir(parents=True)
+    rows = [{"type": "user", "timestamp": "2026-12-18T15:26:29.000Z", "message": {"content": "앞으로 콘솔에서는 한글로"}},
+            {"type": "user", "timestamp": "2026-12-18T15:30:00.000Z", "message": {"content": "[Developer] hello"}},
+            {"type": "user", "timestamp": "2026-12-18T15:31:00.000Z", "message": {"content": [
+                {"type": "tool_result", "content": "x"}]}},
+            {"type": "user", "timestamp": "2026-12-18T15:32:00.000Z", "message": {"content": "/compact"}}]
+    (d / "a.jsonl").write_text("\n".join(_json.dumps(r) for r in rows), encoding="utf-8")
+    assert m.console_word() == 1797607589.0

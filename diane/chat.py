@@ -714,8 +714,8 @@ class Listener:
                  "the owner" if owner else "someone known" if person else "a member", time.time() - t0, out.cost, len(out.photos), len(out.videos))
 
     def overheard(self, chat: str, m: dict, text: str) -> None:
-        """A group's message not meant for Diane: to the mind as heard (mention=n), without 'typing...' and without
-        opening the group to an answer (the owner's word 12-18: "단톡방 메세지 모두 네가 청취해")."""
+        """A group's message that does not address Diane: to the mind as heard (mention=n), without 'typing...' (the
+        owner's word 12-18: "단톡방 메세지 모두 네가 청취해"; she answers what is meant for her by context)."""
         sender = str((m.get("from") or {}).get("id"))
         person = config.people().get(sender)
         q = Question(chat=chat, text=text.strip(), owner=sender in self.owners, group=True,
@@ -752,7 +752,9 @@ class Listener:
         line = mind.telegram_line(who, text, where, mention=bool(where) and meant, kind=kind, files=q.pictures)
         if not self.mind.submit(line):
             return False
-        if not meant:                       # overheard: no "typing...", and the group is not opened to an answer
+        if not meant:                       # overheard: no "typing...", but she may answer what is meant for her by
+            if where:                       # context (the owner's word 12-18 16:26), within the question window
+                mind.asked(where)
             return True
         mind.typing_start(chat)             # "typing..." until `diane.py say` answers here (or her turn ends)
         if where:
