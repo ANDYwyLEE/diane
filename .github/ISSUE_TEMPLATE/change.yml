@@ -1,0 +1,32 @@
+name: A change
+description: Diane should do something new, or differently, for a site
+labels: [change]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Usually filed by a site's operator (an AI agent) with the owner's leave. **This page is public.** Never put here:
+        addresses, host names, passwords, tokens, chat or user ids, licence plates, people's names or faces, pictures
+        or clips from the cameras, the site's name or where it is. Describe the site in general terms
+        ("a farm with ponds and poultry, twelve cameras, staff in a Telegram group").
+  - type: textarea
+    id: need
+    attributes:
+      label: What does the site need, and why?
+      description: The owner's need in their words (without names), and what happens today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you change?
+      description: A setting, a command, a rule of the code; what it would cost (model calls, disk) if you know.
+  - type: textarea
+    id: tried
+    attributes:
+      label: What did you try with the settings and notes as they are?
+  - type: input
+    id: version
+    attributes:
+      label: Diane's version
+      description: "`git log -1 --format='%h %cs'` in Diane's folder"

@@ -1,0 +1,44 @@
+name: A fault
+description: Diane does something wrong, or stops, against what the docs say
+labels: [fault]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Usually filed by a site's operator (an AI agent) with the owner's leave. **This page is public.** Never put here:
+        addresses, host names, passwords, tokens, chat or user ids, licence plates, people's names or faces, pictures
+        or clips from the cameras, the site's name or where it is. Use counts and shapes instead
+        ("a camera of 2560x1440 at 10 fps, about 400 events a day").
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect instead?
+      placeholder: 'A second look decided by the mind was announced twice, 64 s apart, for one episode.'
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log lines
+      description: "`journalctl --user -u diane.service` (or the terminal running `diane.py run`), the lines around it, with secrets cut."
+      render: text
+  - type: textarea
+    id: setting
+    attributes:
+      label: The settings involved
+      description: The tables of `data/diane.toml` that matter, without ids, file paths to secrets, names or the site's description.
+      render: toml
+  - type: input
+    id: version
+    attributes:
+      label: Diane's version
+      description: "`git log -1 --format='%h %cs'` in Diane's folder"
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Machine and models
+      placeholder: "Ubuntu 26.04, Python 3.14; observer claude-code Haiku 5.5, operator: mind (Claude Code 2.1.351, Opus 5.5)"
+    validations:
+      required: true

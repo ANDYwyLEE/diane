@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: The operator's guide
+    url: https://github.com/ANDYwyLEE/diane/blob/main/docs/OPERATOR.md
+    about: Who does what, the rules, and how to ask for a change. Read before filing.
+  - name: Installing Diane
+    url: https://github.com/ANDYwyLEE/diane/blob/main/docs/INSTALL.md
+    about: The checklist, step by step.

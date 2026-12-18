@@ -186,3 +186,22 @@ digest_at = "07:30"               # what was held in the quiet hours goes as one
 #
 # [models.chat]                   # the chat's model (default: the operator's)
 # model = "claude-sonnet-5-5"
+
+# Diane's mind (docs/OPERATOR.md): the operator as one lasting AI agent session (Claude Code in tmux, with Remote
+# Control), in its own folder, with its own notes and journal. It takes the second looks and the chat; it answers
+# through diane.py (rules, case, decide, say, note, label, dev). A second look it leaves undecided for
+# answer_seconds (90 s for a first look of severity 3) goes the one-shot way; when it does not run, everything does.
+# Needs tmux (Linux, macOS; not Windows yet) and Claude Code signed in by the owner. Start it with
+# `diane.py mind start` (Linux: deploy/diane-mind.service).
+# [mind]
+# enabled = true
+# routes = ["second_looks", "chat"]
+# folder = "~/.local/share/diane/mind"   # its CLAUDE.md (written once from diane/mind.md, then its own), journal/
+# session = "diane"               # tmux -L diane attach -t diane; and its name in the Claude app (Remote Control)
+# model = "claude-opus-5-5"
+# effort = "high"
+# remote_control = true
+# answer_seconds = 240
+# compact_at = 200000             # context tokens past which /compact is typed in (at most every 45 minutes)
+# developer = ""                  # "tmux:SESSION": Diane's developer's session on this machine (diane.py dev);
+#                                 # empty: diane.py dev keeps the note and says how to open a GitHub issue

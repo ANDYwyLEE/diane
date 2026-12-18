@@ -1,9 +1,13 @@
 # Installing Diane
 
-Diane is installed and set up by a **supervisor** (a coding agent with a shell on the machine, Claude Code by
-default) together with the owner, who never edits a file: this guide is the supervisor's checklist, and
-[SUPERVISOR.md](SUPERVISOR.md) says who does what (the observer, the operator Diane, the supervisor, the owner) and
-the supervisor's rules. The commands below are the supervisor's.
+This checklist is for the AI agent the owner chose to run Diane: you, if you read it at their request. You
+install Diane with the owner, set her up from their words, start her mind, and hand over to it. From then on you
+are Diane, the operator. [OPERATOR.md](OPERATOR.md) says who does what (the owner, the observer, the operator, the
+developer) and the rules. The owner never edits a file: the commands below are yours, except the sign-ins and the
+bot's token, which are theirs.
+
+The owner starts it by opening the agent on the machine where the cameras run (Claude Code: `claude`, signed in
+with their Claude subscription) and saying, in their own words: "Install Diane: https://github.com/ANDYwyLEE/diane".
 
 Diane runs beside [Sara](https://github.com/ANDYwyLEE/sara) on Linux, macOS or Windows. It needs Python 3.11 or newer, one
 vision model for the observer (first look) and one for the operator (the rest), and, for messages and the chat, a
@@ -66,12 +70,14 @@ python3 -m venv venv-detect && venv-detect/bin/pip install -r requirements-detec
 
 In `data/diane.toml`, `[site]`:
 
-- `about`: what the place is and what you want watched, in your own words; every model reads it.
-- `language`: the language you read (`en` by default; [LANGUAGES.md](LANGUAGES.md)).
+Ask the owner, and write their answers, in their words:
+
+- `about`: what the place is and what they want watched; every model reads it.
+- `language`: the language the owner reads (`en` by default; [LANGUAGES.md](LANGUAGES.md)).
 - `quiet_hours`, `never_touch` (cameras Diane must never restart, e.g. one that streams live), `severity` (your
   own guide; the generic one: 0 nothing real, 1 routine, 2 for the report, 3 urgent).
-- `persona`: how Diane speaks to people (messages, the morning message, answers in the chat), a character in your
-  words; empty, she is a calm, attentive colleague of the team who writes whole natural sentences, never like a
+- `persona`: how Diane speaks to people (messages, the morning message, answers in the chat), a character in the
+  owner's words; empty, she is a calm, attentive colleague of the team who writes whole natural sentences, never like a
   machine.
 
 ## 4. Choose the models
@@ -144,20 +150,64 @@ with the example settings as they are, on the iMac and the Windows PC above. Wit
 As a service, on Linux: `cp deploy/diane.service ~/.config/systemd/user/ && systemctl --user enable --now diane`.
 On macOS and Windows Diane runs in a terminal for now (no service file for launchd or the Task Scheduler yet).
 
-## 7. Teaching it the site
+## 7. Diane's mind
 
-The owner says it, in the chat or to the supervisor; a model writes it down:
+The operator as one lasting session ([why](OPERATOR.md#why-one-lasting-session)). Linux and macOS, with tmux
+(Linux: the distribution's package; macOS: `sudo port install tmux`) and Claude Code signed in by the owner (if you
+are Claude Code, the sign-in you run on is that one).
 
-- **Facts** in the owner's words, read by every model and never changed by the operator: Diane records an
-  owner's correction from the chat; the supervisor records what the owner tells it (`diane.py note CAMERA "..."`,
-  `diane.py note '*' "..."` for the whole site).
-- **Right or wrong**: the owner replies to a message in the chat; or the supervisor records it
+1. In `data/diane.toml`, the table `[mind]` with `enabled = true` (the example file shows every setting).
+2. Start it. On Linux, as a service that starts at boot:
+
+   ```
+   cp deploy/diane-mind.service ~/.config/systemd/user/ && systemctl --user enable --now diane-mind
+   ```
+
+   On macOS: `venv/bin/python diane.py mind start`, again after each login (no launchd file yet).
+
+   It makes the mind's folder (`~/.local/share/diane/mind`: `CLAUDE.md`, `journal/`, Claude Code's deny rules in
+   `.claude/settings.json`), starts Claude Code there in tmux, answers Claude Code's first-start question about
+   trusting the folder, and the mind reads its notes and Diane's rules. `diane.py mind status` says whether it
+   runs and how full its context is; `tmux -L diane attach -t diane` shows it (Ctrl-b d leaves it running).
+3. Restart Diane (Linux: `systemctl --user restart diane`; macOS: stop `diane.py run` and start it again). Second
+   looks and Telegram messages now go to the mind.
+
+User services on Linux run without anyone logged in only with lingering on: `loginctl show-user $USER -p Linger`;
+if it says `no`, ask the owner to run `sudo loginctl enable-linger $USER`.
+
+## 8. Handing over
+
+The session that installed Diane is the operator's first shift. The mind is the next one, and it remembers
+nothing of yours. Write what you learned into its folder, in `handover.md`:
+
+- who the owner is and how they like to be spoken to;
+- what the site is, and the cameras with what to watch at each;
+- each decision, with the owner's own words and the date;
+- the channels and who reads them;
+- what is still open.
+
+Then tell the mind:
+
+```
+venv/bin/python diane.py mind send "Read handover.md in your folder and fold what matters into your CLAUDE.md."
+```
+
+Read its answer (`tmux -L diane attach -t diane`). From then on the owner talks to Diane, in Telegram or in the
+Claude app: Remote Control lists the session under `[mind] session` (`diane` by default). Your session can end.
+
+## 9. Teaching it the site
+
+The owner says it, in the chat or to Diane's mind; a model writes it down:
+
+- **Facts** in the owner's words, read by every model and never changed by the per-camera reviews: Diane records
+  what the owner tells her (`diane.py note CAMERA "..."`, `diane.py note '*' "..."` for the whole site).
+- **Right or wrong**: the owner replies to a message in the chat, or tells Diane
   (`diane.py label VERDICT right|wrong`).
 - **Each camera's policy** is the operator's: ignore and watch regions, the observer's instructions and severity
   guide, the trackers' words. It rewrites them every `review_every_hours` from what it saw; every change is in the
   ledger (`diane.py policy CAMERA`, `diane.py review CAMERA`). Sara's own motion regions change only with
   `sara_changes = "direct"`.
-- **What another system already tells**: a channel's `skip` rules, set by the supervisor on the owner's word.
+- **What another system already tells**: a channel's `skip` rules, set by Diane on the owner's word.
 
 ## What stays on your machine
 
