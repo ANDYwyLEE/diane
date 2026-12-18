@@ -518,9 +518,21 @@ class Listener:
                 return True, re.sub(rf"^\s*{re.escape(n)}\b[\s,:!?.]*", "", text, flags=re.I)
         return False, text
 
+    def typing(self) -> None:
+        """'typing...' in each chat whose message the mind is working on (diane/mind.py's flags)."""
+        from . import mind
+        while not self.stop.wait(TYPING_EVERY_S):
+            try:
+                for chat in mind.typing_chats(self.mind.busy):
+                    self.bot.action(chat, "typing")
+            except Exception as e:
+                log.debug("chat: typing: %s", e)
+
     def run(self) -> None:
         for _ in range(2):
             threading.Thread(target=self.worker, name="chat", daemon=True).start()
+        if self.mind is not None:
+            threading.Thread(target=self.typing, name="typing", daemon=True).start()
         backoff = 5
         while not self.stop.is_set():
             try:
@@ -716,6 +728,7 @@ class Listener:
         line = mind.telegram_line(who, text, where, mention=bool(where), kind=kind, files=q.pictures)
         if not self.mind.submit(line):
             return False
+        mind.typing_start(chat)             # "typing..." until `diane.py say` answers here (or her turn ends)
         if where:
             mind.asked(where)
         elif q.owner:

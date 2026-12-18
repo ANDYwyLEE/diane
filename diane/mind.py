@@ -48,6 +48,9 @@ _PASTED = re.compile(r"\[Pastedtext#\d+(?:\+\d+lines?)?\]")  # a long line is dr
 _TRUST = re.compile(r"trust (the files in )?this folder|Do you trust", re.I)
 
 
+_SPIN = re.compile(r"^\s*[·✢✳✶✻✽*]\s+\w[^…]*…\s*(\(.*\))?\s*$")     # Claude Code's spinner glyphs
+
+
 def parse_box(screen: str) -> str | None:
     """The input box's text on a `capture-pane -e` screen, whitespace removed: "" when empty, None when no box is
     drawn (a dialog is up). The box is between the last two horizontal rules; dim spans are dropped first."""
@@ -180,6 +183,17 @@ class Pane:
         if ours(b):
             return "stuck"
         return "submitted" if (b is None or want not in b) and not _PASTED.search(b or "") else "mixed"
+
+    def busy(self) -> bool:
+        """Claude Code is working on a turn: its spinner line ("✶ Wrangling… (3s · …)") shows above the box; a finished
+        turn leaves "✻ Baked for 3s · done 4:16 PM"."""
+        sc = self.screen()
+        if not sc:
+            return False
+        lines = [_ESC.sub("", _OSC.sub("", x)).replace("\xa0", " ") for x in sc.splitlines()]
+        rules = [i for i, x in enumerate(lines) if _RULE in x]
+        above = lines[:rules[-2]] if len(rules) >= 2 else lines
+        return any(_SPIN.match(x) for x in above[-6:])
 
     def deliver(self, line: str, wait_s: float = 60.0) -> str:
         """Type one line now, waiting up to wait_s for an empty box (a short-lived command has no drainer):
@@ -371,3 +385,45 @@ def may_answer(channel: str, now: float | None = None, window: float = ANSWER_WI
 
 OWNER_WORD = "owner's word"     # the owner's last message in his private chat (to the mind), kept like a question
 OWNER_WINDOW_S = 1800.0         # diane.py say --owner-asked may post where nothing is announced for this long after
+
+
+# -- "typing..." while the mind works on a Telegram message (the way minis' poller does it: a flag file per chat,
+# refreshed by the listener every 4 s, removed by `diane.py say` when the answer goes out)
+TYPING_DIR = "typing"
+TYPING_MAX_S = 300.0            # never longer than this without an answer
+TYPING_GRACE_S = 10.0           # after this, typing also stops once the mind's turn has ended (no answer meant)
+
+
+def typing_start(chat: str) -> None:
+    d = config.DATA / TYPING_DIR
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        (d / str(chat)).touch()
+    except OSError as e:
+        log.warning("mind: typing: %s", e)
+
+
+def typing_stop(chat: str) -> None:
+    try:
+        (config.DATA / TYPING_DIR / str(chat)).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def typing_chats(busy, now: float | None = None) -> list[str]:
+    """The chats that should show "typing..." now; stale flags are removed. busy(): the mind is working."""
+    now = time.time() if now is None else now
+    d = config.DATA / TYPING_DIR
+    out, idle = [], None
+    for f in (sorted(d.iterdir()) if d.is_dir() else []):
+        try:
+            age = now - f.stat().st_mtime
+        except OSError:
+            continue
+        if age > TYPING_GRACE_S and idle is None:
+            idle = not busy()
+        if age > TYPING_MAX_S or (age > TYPING_GRACE_S and idle):
+            f.unlink(missing_ok=True)
+        else:
+            out.append(f.name)
+    return out

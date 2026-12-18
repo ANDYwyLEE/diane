@@ -226,3 +226,31 @@ def test_the_owners_word_opens_a_quiet_channel_for_a_while(tmp_path):
     assert mind.may_answer(mind.OWNER_WORD, now, mind.OWNER_WINDOW_S)          # 20 min: yes
     assert not mind.may_answer(mind.OWNER_WORD, now)                           # not the question window
     assert not mind.may_answer(mind.OWNER_WORD, now + 700, mind.OWNER_WINDOW_S)  # 31 min: no
+
+
+def test_the_spinner_says_the_mind_is_working():
+    from diane import mind
+    rule = "─" * 40
+    def screen(status):
+        return f"● Earlier answer\n\n{status}\n\n{rule}\n❯ \n{rule}\n  ⏵⏵ auto mode on\n"
+    for status, working in [("✶ Wrangling…", True), ("* Wrangling… (2s · ↓ 94 tokens)", True),
+                            ("✶ Wrangling… (3s · ↓ 142 tokens · thinking with high effort)", True),
+                            ("✻ Baked for 3s · done 4:16 PM", False), ("● I would decide 1259 as a cat…", False)]:
+        p = mind.Pane("diane", "diane", run=lambda *a, **k: None)
+        p.screen = lambda st=status: screen(st)
+        assert p.busy() is working, status
+
+
+def test_typing_lasts_until_the_answer_or_the_end_of_the_minds_turn(tmp_path):
+    import os
+    from diane import mind
+    (tmp_path / "data").mkdir(exist_ok=True)
+    now = time.time()
+    for chat, age in (("111", 3), ("222", 30), ("333", 400)):
+        mind.typing_start(chat)
+        f = tmp_path / "data" / "typing" / chat
+        os.utime(f, (now - age, now - age))
+    assert mind.typing_chats(lambda: True, now) == ["111", "222"]       # working: both; 400 s: gone
+    assert mind.typing_chats(lambda: False, now) == ["111"]             # her turn ended: only the fresh one
+    mind.typing_stop("111")                                             # `diane.py say` answered
+    assert mind.typing_chats(lambda: False, now) == []

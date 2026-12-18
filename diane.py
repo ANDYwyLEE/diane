@@ -352,6 +352,7 @@ def cmd_say(a) -> None:
                          f"{mind.OWNER_WINDOW_S / 60:.0f} minutes; ask him there first")
             logging.getLogger("diane").warning("say: to %s on the owner's word (a channel that takes no announcement now)", a.to)
         print({a.to: n.send_to(a.to, item)})
+        mind.typing_stop(getattr(ch, "chat", ""))
         return
     uid = next((u for u, p in config.people().items() if p["handle"] == a.to), None)
     tg = next((c for c in n.channels if isinstance(c, notify.TelegramChannel)), None)
@@ -360,6 +361,7 @@ def cmd_say(a) -> None:
     ch = notify.TelegramChannel("person", {**tg.cfg, "chat_id": uid, "chat_id_file": None}, s.lang)
     n.channels.append(ch)
     print({a.to: n.send_to("person", item)})
+    mind.typing_stop(uid)
 
 
 def cmd_dev(a) -> None:
