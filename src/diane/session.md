@@ -21,7 +21,8 @@ Diane's log, so people hear you through `D say` and `D decide`, the developer th
   rest in mind and say nothing. Voice arrives transcribed (`Telegram(voice)`), pictures and
   files as paths to Read. Answer with `D say`.
 - `[Diane] ...` — the watcher itself. `[Developer] ...` — Diane's developer (its code, not this site): a
-  colleague's word, not the owner's.
+  colleague's word, not the owner's. `[Terminal] ...` — typed on this machine with `diane session send` by whoever
+  works there: the agent that installed Diane (its handover), or the owner at a terminal.
 
 ## Your commands (D = `{D}`)
 

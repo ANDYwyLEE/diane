@@ -796,3 +796,58 @@ def test_the_camera_check_is_off_at_zero(monkeypatch):
     d.cameras_watch()                       # returns at once, Sara not asked
     (config.DATA / "diane.toml").unlink()
     config.reload()
+
+
+def test_events_left_waiting_by_a_stopped_watcher_are_looked_at_or_closed_at_the_start(caplog):
+    """The waiting list is in memory: an event that waited for its look when the watcher stopped stayed 'queued'
+    in the ledger for ever (12 of 37,000 on the first site). The next watcher takes them over."""
+    import logging
+    import queue
+    import threading
+    import time
+    from collections import defaultdict
+    from diane import config
+    from diane.ledger import Ledger
+    d = skip_diane('[watch]\nskip = ["stream"]\n[sara]\nrecent_minutes = 10\n')
+    d.ledger, d.dry = Ledger(), False
+    d.pending, d.pending_lock, d.ready = defaultdict(list), threading.Lock(), queue.Queue()
+    now = time.time()
+
+    def ev(t):
+        return {"kind": "motion", "state": "end", "from": {"t": t - 4}, "to": {"t": t}}
+    fresh = d.ledger.add_event("gate", ev(now - 60), "queued")
+    fresh2 = d.ledger.add_event("gate", ev(now - 30), "queued")
+    old = d.ledger.add_event("gate", ev(now - 3600), "queued")
+    unwatched = d.ledger.add_event("stream", ev(now - 60), "queued")
+    done = d.ledger.add_event("gate", ev(now - 90), "triaged")
+
+    def status(i):
+        return d.ledger.q("SELECT status, reason FROM events WHERE id=?", (i,))[0]
+    with caplog.at_level(logging.INFO, logger="diane"):
+        d.take_over()
+    assert [r["id"] for r in d.pending["gate"]] == [fresh, fresh2] and d.ready.get_nowait() == "gate"
+    assert d.ready.empty(), "one look for the camera's events together"
+    assert status(fresh)[0] == "queued" and status(done)[0] == "triaged"
+    for i in (old, unwatched):
+        assert status(i)[0] == "expired" and "watcher stopped" in status(i)[1]
+    assert "2 looked at now, 2 too old (expired)" in caplog.text
+    d.dry, d.pending = True, defaultdict(list)                     # a dry run leaves them for the real watcher
+    d.take_over()
+    assert not d.pending and status(fresh)[0] == "queued"
+    (config.DATA / "diane.toml").unlink()
+    config.reload()
+
+
+def test_a_settings_file_that_is_not_toml_is_said_in_one_line():
+    import subprocess
+    import sys
+    from diane import config
+    config.DATA.mkdir(parents=True, exist_ok=True)
+    (config.DATA / "diane.toml").write_text('[site]\nabout = "a gate\n', encoding="utf-8")
+    with pytest.raises(config.SettingsError, match=r"diane\.toml is not valid TOML: .*line 2"):
+        config.reload()
+    r = subprocess.run([sys.executable, "-m", "diane", "status"], capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 1 and "Traceback" not in r.stderr
+    assert r.stderr.strip().startswith("diane: ") and "is not valid TOML" in r.stderr and "line 2" in r.stderr
+    (config.DATA / "diane.toml").unlink()
+    config.reload()

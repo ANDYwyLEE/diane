@@ -55,7 +55,9 @@ the owner talks to Diane in Telegram. What reaches it:
 - `[Telegram - NAME] ...` (a private chat), `[Telegram - NAME @CHANNEL, mention=y|n] ...` (a group: every message
   of Diane's groups, addressed or overheard): the session answers with `diane say`. Telegram shows "typing..."
   until the answer goes out.
-- `[Diane] ...` (the watcher), `[Developer] ...` (Diane's developer, when one works on the same machine).
+- `[Diane] ...` (the watcher), `[Developer] ...` (Diane's developer, when one works on the same machine),
+  `[Terminal] ...` (a line someone on the machine sent with `diane session send` without a label of its own: the
+  installing agent's handover, the owner at a terminal).
 
 Its commands are in its `CLAUDE.md`, written once from [src/diane/session.md](../src/diane/session.md) and its own after
 that. Guard rails stay in the code, not in the notes: a group hears from the session only within 15 minutes of a

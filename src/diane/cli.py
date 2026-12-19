@@ -867,7 +867,8 @@ def cmd_session(a) -> None:
         s = config.current()
         to = wake.Wake(s) if s.session_wake or s.session_listen else se
         line = " ".join(a.text)
-        print("sent" if to.submit(line if line.startswith("[") else "[Diane] " + line, limit=None) else "not running")
+        # a line without a label of its own is someone's at this machine, not the watcher's ([Diane])
+        print("sent" if to.submit(line if line.startswith("[") else "[Terminal] " + line, limit=None) else "not running")
 
 
 AGO = re.compile(r"-\d+(?:\.\d+)?[a-z]*")       # a time ago: -30m, -2h, -3d
@@ -1002,9 +1003,12 @@ def main() -> None:
     p.add_argument("action", choices=["start", "stop", "status", "screen", "send", "run", "deny"])
     p.add_argument("text", nargs="*"); p.set_defaults(f=cmd_session)
     a = ap.parse_args(time_values(sys.argv[1:]))
-    from diane import words
-    words.load_all()
-    a.f(a)
+    try:
+        from diane import words
+        words.load_all()
+        a.f(a)
+    except config.SettingsError as e:           # a settings file written by hand: one line, not a traceback
+        sys.exit(f"diane: {e}")
 
 
 if __name__ == "__main__":

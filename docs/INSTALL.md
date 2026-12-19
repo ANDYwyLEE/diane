@@ -94,11 +94,15 @@ download into `models/` on first use; run on Linux only so far):
 python3 -m venv venv-detect && venv-detect/bin/pip install -r requirements-detect.txt
 ```
 
+Without it, set `[vision] enabled = false` in `DATA/diane.toml` when you write the settings in the next step (the
+example has it on, and every command then warns that venv-detect's Python is missing); the models judge from the
+pictures alone.
+
 ## 3. Describe your site
 
-In `DATA/diane.toml`, `[site]`:
-
-Ask the owner, and write their answers, in their words:
+Ask the owner, and write their answers, in their words, into `DATA/diane.toml`: edit the file with your own file
+tools (there is no command for it; it is TOML with a comment at each setting, and `diane status` reads it back or
+says what is wrong). `[watch]` says which cameras, `[site]` holds the rest:
 
 - `[watch] cameras`: the cameras to watch (empty: every camera that writes event files); `[watch] skip`: cameras
   never to look at, even when `cameras` names them. To leave one camera out, name it in `skip` and keep `cameras`
@@ -106,7 +110,7 @@ Ask the owner, and write their answers, in their words:
   picture, or whose process ended after it played, for `[watch] camera_gone_after_s` (300; 0: off) is told to the
   operator in one line (cameras gone together in one), and once more when it gives pictures again; the operator
   decides who else hears it.
-- `vocab`: words of the site the open object model should look for (`["heron", "tractor"]`).
+- `[site] vocab`: words of the site the open object model should look for (`["heron", "tractor"]`).
 - `about`: what the place is and what they want watched; every model reads it.
 - `language`: the language the owner reads (`en` by default; [LANGUAGES.md](LANGUAGES.md)).
 - `quiet_hours`, `never_touch` (cameras Diane must never change or restart, e.g. one that streams live; she still
@@ -126,7 +130,7 @@ each camera every few hours and answers the chat. `[models.observer]` and `[mode
 | provider | observer | operator | how it is paid | set up |
 |---|---|---|---|---|
 | `anthropic` (default) | Claude Haiku 5.5 | Claude Opus 5.5 | per token, from API credits | `ant auth login` (Anthropic's CLI), or `ANTHROPIC_API_KEY` |
-| `claude-code` | Claude Haiku 5.5 | Claude Opus 5.5 | a Claude subscription: its limits, shared with your other Claude use | Claude Code installed (`curl -fsSL https://claude.ai/install.sh \| bash`; on Windows `powershell -NoProfile -Command "irm https://claude.ai/install.ps1 \| iex"`, from cmd or PowerShell alike) and signed in by the owner on that machine; set an API `fallback` for when the subscription is near its limits |
+| `claude-code` | Claude Haiku 5.5 | Claude Opus 5.5 | a Claude subscription: its limits, shared with your other Claude use | Claude Code installed (`curl -fsSL https://claude.ai/install.sh \| bash`; on Windows `powershell -NoProfile -Command "irm https://claude.ai/install.ps1 \| iex"`, from cmd or PowerShell alike) and signed in by the owner on that machine; optional: an API `fallback` for when the subscription is near its limits |
 | `openai` with OpenAI | a vision model | a vision model | per token | `OPENAI_API_KEY`; newer models: `max_tokens_field = "max_completion_tokens"` |
 | `openai` with Gemini | a vision model | a vision model | per token | `base_url = "https://generativelanguage.googleapis.com/v1beta/openai/"`, `api_key_env = "GEMINI_API_KEY"` |
 | `openai` with a local server | e.g. `qwen2.5vl:7b` on Ollama | possible, slow for reviews | free, your GPU | `base_url = "http://localhost:11434/v1"` |
@@ -227,6 +231,10 @@ venv/bin/diane operator setup --dry-run      # what it would do
 venv/bin/diane operator setup                # Windows: venv\Scripts\diane operator setup
 ```
 
+The lasting session has a model of its own, apart from `[models.operator]` (the one-shot model that answers when
+the session does not): Claude Opus 5.5 at high effort unless you say otherwise, `venv/bin/diane operator setup
+--model ID --effort LEVEL` (kept in `[session]`).
+
 It chooses this system's form, and says which:
 
 - **console** on Linux and macOS with tmux (macOS: `sudo port install tmux` or `brew install tmux`): an
@@ -298,8 +306,9 @@ Then tell it:
 venv/bin/diane session send "Read handover.md in your folder and fold what matters into your CLAUDE.md."
 ```
 
-Read its answer (`diane session screen`). From then on the owner talks to Diane in Telegram. Your session can
-end.
+Read its answer (`diane session screen`; in the console form, the console itself). From then on the owner talks
+to Diane in Telegram; where Telegram waits, on the machine: `diane session send "..."`, with the answer in the same
+place. Your session can end.
 
 ## 9. Teaching it the site
 

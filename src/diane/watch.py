@@ -266,6 +266,29 @@ class Diane:
         if first:
             threading.Timer(self.s.settle_seconds, self.ready.put, (cam,)).start()
 
+    def take_over(self) -> None:
+        """At the start: events the watcher before left waiting (it stopped between an event's arrival and its
+        look; the waiting list is in memory). One still in Sara's memory is looked at now; an older one, or one of
+        a camera no longer watched, is closed as expired, so that none waits for ever."""
+        if self.dry:
+            return                                    # a dry run asks no model: the events stay for the real one
+        oldest = time.time() - self.s.sara_recent_minutes * 60
+        cams, gone = [], 0
+        for r in [dict(r) for r in self.ledger.q("SELECT * FROM events WHERE status='queued' ORDER BY id")]:
+            if (r["t_to"] or 0) < oldest or not self.watched(r["camera"]):
+                self.ledger.update("events", r["id"], status="expired",
+                                   reason="waiting when the watcher stopped; not looked at after its restart")
+                gone += 1
+                continue
+            with self.pending_lock:
+                self.pending[r["camera"]].append(r)
+            cams.append(r["camera"])
+        for cam in dict.fromkeys(cams):
+            self.ready.put(cam)
+        if cams or gone:
+            log.info("events left waiting by the watcher before: %d looked at now, %d too old (expired)",
+                     len(cams), gone)
+
     # -- the first look
     def worker(self) -> None:
         while not self.stop.is_set():
@@ -1030,6 +1053,10 @@ class Diane:
             words.ensure(self.languages(), None if self.dry else self.observer, self.ledger)
         except Exception as e:
             log.warning("words: %s", e)
+        try:
+            self.take_over()
+        except Exception as e:
+            log.warning("events left waiting: %s", e)
         threads = [threading.Thread(target=self.follow, name="follow", daemon=True),
                    threading.Thread(target=self.check_names, name="names", daemon=True),
                    threading.Thread(target=self.cameras_watch, name="cameras", daemon=True)]

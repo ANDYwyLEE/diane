@@ -246,7 +246,11 @@ class Settings:
         s = cls()
         if not p.exists():
             return s
-        raw = _renamed(tomllib.loads(Path(p).read_text(encoding="utf-8-sig")))    # a BOM: PowerShell 5's utf8
+        try:
+            raw = _renamed(tomllib.loads(Path(p).read_text(encoding="utf-8-sig")))    # a BOM: PowerShell 5's utf8
+        except tomllib.TOMLDecodeError as e:
+            raise SettingsError(f"{p} is not valid TOML: {e}. Mend that line (the copy beside it, if a command made "
+                                f"one, is the file as it was).") from None
         known = {f.name for f in fields(cls)}
         chat_raw = None
         for section, values in raw.items():
@@ -408,6 +412,10 @@ SECTIONS = {
 }
 
 _current: list[Settings] = []
+
+
+class SettingsError(ValueError):
+    """The settings file cannot be read as TOML: the message names the file and the place."""
 
 
 def current() -> Settings:

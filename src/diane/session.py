@@ -13,7 +13,7 @@ readable log of the turns (`diane session screen`) and a state file (the process
 the context is, a heartbeat). The same on Linux, macOS and Windows: no terminal, no screen to read, no keys to
 type. A line that arrives while a turn runs is folded into that turn by Claude Code.
 
-What reaches it is one line each, `[Camera ...]`, `[Telegram - ...]`, `[Diane] ...` or `[Developer] ...`. What it
+What reaches it is one line each, `[Camera ...]`, `[Telegram - ...]`, `[Diane] ...`, `[Developer] ...` or `[Terminal] ...`. What it
 decides comes back through the commands, which keep the guardrails: the channels and their rules, quiet hours,
 Events' own. Nobody reads what it writes in the session itself but the log. Its context is the last answer's usage;
 /compact is sent past `compact_at` tokens: every turn re-reads the whole context.
