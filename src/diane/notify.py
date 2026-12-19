@@ -1,4 +1,4 @@
-"""Notifications: the owner hears of what Diane saw, with its picture and clip, on the channels he set up.
+"""Notifications: the owner hears of what Diane saw, with its picture and clip, on the channels they set up.
 
 A channel is Telegram (a bot of the owner's, through the Bot API) or a command: any program, given each item as one
 JSON object on its standard input, which is how ntfy, Slack, e-mail or a webhook with curl are plugged in. Another

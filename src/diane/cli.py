@@ -484,7 +484,7 @@ def cmd_say(a) -> None:
         said = json.loads((config.DATA / SAID).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         said = {}
-    if a.answer is None and a.correct is None and not a.free and not a.owner_asked:    # --owner-asked: his word
+    if a.answer is None and a.correct is None and not a.free and not a.owner_asked:    # --owner-asked: their word
         open_ = led.q("SELECT * FROM asks WHERE kind='message' AND recipient=? AND done IS NULL AND due IS NOT NULL "
                       "AND created > ? ORDER BY id LIMIT 1", (a.to, time.time() - asks.STALE_S))
         if open_:
@@ -591,10 +591,10 @@ def _say(a) -> dict:
             if not a.owner_asked:
                 sys.exit(f"{a.to} takes no announcement now: answer there only within "
                          f"{session.ANSWER_WINDOW_S / 60:.0f} minutes of a question asked there, or, when the owner "
-                         f"asked for this message in his private chat, add --owner-asked")
+                         f"asked for this message in their private chat, add --owner-asked")
             if not session.may_answer(session.OWNER_WORD, window=session.OWNER_WINDOW_S):
-                sys.exit(f"--owner-asked: the owner has not written in his private chat in the last "
-                         f"{session.OWNER_WINDOW_S / 60:.0f} minutes; ask him first")
+                sys.exit(f"--owner-asked: the owner has not written in their private chat in the last "
+                         f"{session.OWNER_WINDOW_S / 60:.0f} minutes; ask them first")
             logging.getLogger("diane").warning("say: to %s on the owner's word (a channel that takes no announcement now)", a.to)
         if a.before_send is not None:
             a.before_send()
@@ -910,9 +910,9 @@ def main() -> None:
     p.add_argument("--correct", type=int, metavar="ASK", help="a correction after message ASK was answered")
     p.add_argument("--free", action="store_true", help="your own word, not an answer: never refused")
     p.add_argument("--owner-asked", action="store_true",
-                   help="the owner asked for this message in his private chat (in the last 30 "
+                   help="the owner asked for this message in their private chat (in the last 30 "
                         "minutes): it may go to a channel that takes no announcement now; logged. It is your own "
-                        "word and closes nothing: to answer an open question with his OK, give --answer ASK too")
+                        "word and closes nothing: to answer an open question with their OK, give --answer ASK too")
     p.set_defaults(f=cmd_say)
     p = sub.add_parser("take", help="hold an open message (ASK) or look (--look N) a few minutes more")
     p.add_argument("ask", type=int, nargs="?"); p.add_argument("--look", type=int)

@@ -31,7 +31,7 @@ Either way the guard rails stay in Diane's commands, and a second look left unde
 whoever gives it: the promise is kept in Diane's ledger, and a late or second answer is refused
 ([WAKE.md](WAKE.md#one-answer-per-look-and-per-message)).
 
-The outside agent can also be an ordinary interactive Claude Code session that the owner opens as his console:
+The outside agent can also be an ordinary interactive Claude Code session that the owner opens as their console:
 [examples/operator-session.sh](../examples/operator-session.sh) starts one in a tmux server of its own (with a
 systemd unit beside it), and the session listens with `diane wait` (`[session] listen = true`,
 [WAKE.md](WAKE.md#listening-instead-of-a-wake-diane-wait)). What it gives up against the hosted session:
@@ -57,7 +57,7 @@ the owner talks to Diane in Telegram. What reaches it:
 
 Its commands are in its `CLAUDE.md`, written once from [src/diane/session.md](../src/diane/session.md) and its own after
 that. Guard rails stay in the code, not in the notes: a group hears from the session only within 15 minutes of a
-message there, or on the owner's word (`say --owner-asked`, within 30 minutes of his message in his private chat);
+message there, or on the owner's word (`say --owner-asked`, within 30 minutes of their message in their private chat);
 the watcher announces second looks by the channels' rules; Claude Code's deny rules in the folder keep the session
 out of the secrets in `~/.config/diane/` and Diane's code. It gets no MCP servers, not even the account's own.
 
@@ -112,7 +112,7 @@ An answer comes as a comment on the issue, and a fix as a new version: `git pull
   apart: `[watch] cameras` (empty: all) and `[watch] skip` (never, even when `cameras` names it); a camera in
   `never_touch` is still watched. A watched camera without a picture for `camera_gone_after_s` (5 minutes) reaches
   you as one line, `[Diane] camera without a picture: ...` (several gone together in one), and again when it is back;
-  nobody else hears it from Diane: tell the owner when it matters (a switch or power supply, a camera on his list).
+  nobody else hears it from Diane: tell the owner when it matters (a switch or power supply, a camera on their list).
 - **Tests never touch the site**: point `DIANE_DATA` and `DIANE_CONFIG` at a scratch folder.
 - **The owner's word first** for what costs money or reaches people: a bigger budget, a new channel, a message
   to a group, a change to the people list.

@@ -564,7 +564,7 @@ def may_answer(channel: str, now: float | None = None, window: float = ANSWER_WI
     return now - float(d.get(channel) or 0) < window
 
 
-OWNER_WORD = "owner's word"     # the owner's last message in his private chat (to the session), kept like a question
+OWNER_WORD = "owner's word"     # the owner's last message in their private chat (to the session), kept like a question
 OWNER_WINDOW_S = 1800.0         # diane say --owner-asked may post where nothing is announced for this long after
 
 

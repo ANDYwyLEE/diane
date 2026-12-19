@@ -891,7 +891,7 @@ class Listener:
         if where:
             session.asked(where)
         elif q.owner:
-            session.asked(session.OWNER_WORD)     # what he asks here may be posted elsewhere: diane say --owner-asked
+            session.asked(session.OWNER_WORD)     # what they ask here may be posted elsewhere: diane say --owner-asked
         return True
 
     def send(self, chat: str, mid: int | None, out: Out, typing: Typing | None = None) -> None:

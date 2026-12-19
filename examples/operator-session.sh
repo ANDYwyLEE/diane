@@ -1,6 +1,6 @@
 #!/bin/sh
 # Diane's operator as an ordinary interactive Claude Code session in a tmux server of its own: an example for owners,
-# not part of Diane. The owner attaches to it (tmux -L diane-operator attach) and uses it as his console; Diane wakes it
+# not part of Diane. The owner attaches to it (tmux -L diane-operator attach) and uses it as their console; Diane wakes it
 # by nothing more than a background `diane wait` the session runs itself (docs/OPERATOR.md). Every promise of an answer
 # is kept by Diane's ledger, not by this script: when the session is away, the fallback answers.
 #
@@ -11,7 +11,7 @@
 # FOLDER is the operator's folder: its CLAUDE.md (the owner's agent writes it from skills/diane-operator/SKILL.md),
 # and .claude/settings.json, which carries the deny rules (secrets, Sara's cameras.ini, Diane's code, git push, sudo):
 # when it is missing this script writes it from `diane session deny`, the hosted session's rules; one that is there is
-# never written over. Answers no dialog: the first time, the owner attaches once and answers the trust question himself.
+# never written over. Answers no dialog: the first time, the owner attaches once and answers the trust question themselves.
 # Environment: DIANE_TMUX (the tmux socket's name, default diane-operator), DIANE_REMOTE_CONTROL=1 (Remote Control on;
 # off by default; a name instead of 1, letters, digits, - and _, is the name it shows in claude.ai and the Claude app), DIANE_BOOT (the first words of a fresh conversation).
 set -u

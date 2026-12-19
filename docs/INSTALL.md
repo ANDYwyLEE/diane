@@ -264,7 +264,7 @@ with Diane's commands. Nothing of the hosted session is needed ([WAKE.md](WAKE.m
 
 An agent that runs background commands (Claude Code) needs no wake command: `listen = true` in `[session]`, and the
 agent runs `diane wait` in the background ([WAKE.md](WAKE.md#listening-instead-of-a-wake-diane-wait)). For an
-interactive Claude Code session the owner can also use as his console:
+interactive Claude Code session the owner can also use as their console:
 [examples/operator-session.sh](../examples/operator-session.sh) and the unit beside it. Its folder holds the agent's
 `CLAUDE.md` (written by the agent from the skill file) and `.claude/settings.json` with the deny rules (secrets,
 Sara's `cameras.ini` and the copies beside it, Diane's code, `git push`, `sudo`; the launcher writes it from
