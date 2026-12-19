@@ -106,15 +106,17 @@ says what is wrong). `[watch]` says which cameras, `[site]` holds the rest:
 
 - `[watch] cameras`: the cameras to watch (empty: every camera that writes event files); `[watch] skip`: cameras
   never to look at, even when `cameras` names them. To leave one camera out, name it in `skip` and keep `cameras`
-  empty: a camera added later is then watched, not forgotten. A watched camera that Sara runs but that gives no
+  empty: a camera added later is then watched, not forgotten. When the owner names the few cameras to watch, name
+  those in `cameras`. A watched camera that Sara runs but that gives no
   picture, or whose process ended after it played, for `[watch] camera_gone_after_s` (300; 0: off) is told to the
   operator in one line (cameras gone together in one), and once more when it gives pictures again; the operator
   decides who else hears it.
+- `[sara] recent_minutes`: the cameras' `--recent` in minutes (30 with step 1's line; the example has 10).
 - `[site] vocab`: words of the site the open object model should look for (`["heron", "tractor"]`).
 - `about`: what the place is and what they want watched; every model reads it.
 - `language`: the language the owner reads (`en` by default; [LANGUAGES.md](LANGUAGES.md)).
-- `quiet_hours`, `never_touch` (cameras Diane must never change or restart, e.g. one that streams live; she still
-  watches them: `[watch] cameras` and `skip` decide that), `severity` (the owner's own guide; the generic one: 0 nothing
+- `quiet_hours`, `never_touch` (cameras Diane must never change or restart, e.g. one that streams live: ask the
+  owner whether there is one, and name its id; she still watches them: `[watch] cameras` and `skip` decide that), `severity` (the owner's own guide; the generic one: 0 nothing
   real, 1 routine, 2 for the report, 3 urgent).
 - `persona`: how Diane speaks to people (messages, the morning message, answers in the chat), a character in the
   owner's words; empty, she is a calm, attentive colleague of the team who writes whole natural sentences, never like a
@@ -125,7 +127,8 @@ says what is wrong). `[watch]` says which cameras, `[site]` holds the rest:
 Two roles. The **observer** gives the first look at every event that passes the free filters: many calls, it must
 be fast and see pictures. The **operator** (Diane) checks what matters, tells each episode in one line, reviews
 each camera every few hours and answers the chat. `[models.observer]` and `[models.operator]` (and
-`[models.chat]`, the operator's by default) each name a provider:
+`[models.chat]`, the operator's by default) each name a provider; the operator's lasting session takes its own
+model at step 7:
 
 | provider | observer | operator | how it is paid | set up |
 |---|---|---|---|---|
@@ -212,7 +215,9 @@ enabled = false`, or install it.
 As a service that starts by itself: `venv/bin/diane service install` (Linux: a systemd user unit; macOS: a
 launchd agent, its output in `~/Library/Logs/diane/diane.log`; Windows: a task of Task Scheduler, without a
 window, its output in `DATA\logs\diane.log`). `diane service status` shows it, `diane service remove` takes it
-away. End a `diane run` started by hand first: only one watcher runs at a time. On macOS and Windows Diane's
+away. End a `diane run` started by hand first: only one watcher runs at a time. On Linux the units are the
+owner's: they start at the owner's login, and at boot without a login only after `loginctl enable-linger` (the
+install says when that is not set; ask the owner whether the machine should run Diane with nobody logged in). On macOS and Windows Diane's
 services belong to the owner's login session: they start when the owner logs in, not at boot (on a Mac Claude
 Code's sign-in is in the login keychain, which only that session opens; on Windows the task runs in the owner's
 session with their own rights), so a machine that should run Diane without a person logs in by itself (the
@@ -237,7 +242,9 @@ the session does not): Claude Opus 5.5 at high effort unless you say otherwise, 
 
 It chooses this system's form, and says which:
 
-- **console** on Linux and macOS with tmux (macOS: `sudo port install tmux` or `brew install tmux`): an
+- **console** on Linux and macOS with tmux. Where tmux is missing, setup chooses the hosted form there too and
+  says so: for the console install tmux first (Linux: `sudo apt install tmux` or `sudo dnf install tmux`; macOS:
+  `sudo port install tmux` or `brew install tmux`), and ask the owner when they did not say which. It is an
   interactive session in a tmux server of its own, kept running by the system (a systemd user unit; on macOS a
   launchd agent of the owner's login session, like the watcher's). The owner can attach to it as their console
   (`tmux -L diane-operator attach`), and with `--remote-control NAME` reach it from the Claude app as NAME. It
@@ -250,7 +257,7 @@ It chooses this system's form, and says which:
 
 It writes `[session]` in `DATA/diane.toml` (a copy of the file first), Claude Code's deny rules in the session's
 folder (added, never taken away), a short `CLAUDE.md` there when there is none, the service, restarts the watcher
-and waits until the operator listens. What it cannot do it says, with whose it is: the folder's trust question
+and waits until the operator listens (the console) or its host runs (the hosted session). What it cannot do it says, with whose it is: the folder's trust question
 is answered once by the owner (`tmux -L diane-operator attach`; setup answers no dialog), a missing sign-in is
 theirs too. Run it again after that: it changes only what is not yet so. `diane operator status` shows the form
 and what runs; the way back is the same command with the other `--form` (the two never run together: setting one
@@ -306,7 +313,7 @@ Then tell it:
 venv/bin/diane session send "Read handover.md in your folder and fold what matters into your CLAUDE.md."
 ```
 
-Read its answer (`diane session screen`; in the console form, the console itself). From then on the owner talks
+Read its answer (`diane session screen`: the hosted session's log, or the console's screen). From then on the owner talks
 to Diane in Telegram; where Telegram waits, on the machine: `diane session send "..."`, with the answer in the same
 place. Your session can end.
 

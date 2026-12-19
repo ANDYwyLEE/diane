@@ -35,8 +35,9 @@ whoever gives it: the promise is kept in Diane's ledger, and a late or second an
 The console is an ordinary interactive Claude Code session that the owner can open as their console:
 [examples/operator-session.sh](../examples/operator-session.sh) starts it in a tmux server of its own, and it
 listens with `diane wait` (`[session] listen = true`, [WAKE.md](WAKE.md#listening-instead-of-a-wake-diane-wait)).
-What it gives up against the hosted session: `diane session status` and `screen` (the transcript in
-`~/.claude/projects/` takes the place of the log), Diane's own compaction (Claude Code compacts by itself), and
+What it gives up against the hosted session: the session's own log (`diane session screen` shows the console's
+screen in its place, and the transcript in `~/.claude/projects/` is the record; `diane operator status` says how
+it is), Diane's own compaction (Claude Code compacts by itself), and
 the inbox: an item nobody takes is answered by the fallback. What it gains: the owner can talk to it there and,
 with Remote Control, from the Claude app.
 
@@ -44,10 +45,11 @@ with Remote Control, from the Claude app.
 
 A model asked one question at a time forgets what it saw two minutes earlier, what it said, and what it was told.
 Diane's session is one Claude Code session that stays: it hears each event and message as a line, looks with
-Diane's commands, and keeps what matters in its notes (`CLAUDE.md` in its folder) and its journal. Claude Code runs
+Diane's commands, and keeps what matters in its notes (`CLAUDE.md` in its folder) and its journal. As a console it
+takes those lines itself with `diane wait`, and the owner can type into it. As the hosted session, Claude Code runs
 in print mode, fed and read as JSON lines by a small host of Diane's (`diane session run`), the same on Linux,
-macOS and Windows. Nobody types into it, and what it says there goes only to its log (`diane session screen`):
-the owner talks to Diane in Telegram. What reaches it:
+macOS and Windows: nobody types into it, and what it says there goes only to its log. `diane session screen` shows
+either one. The owner talks to Diane in Telegram. What reaches it:
 
 - `[Camera ID HH:MM:SS · look N] a second look: ...`: a first look the watcher wants checked. The session answers
   with `diane decide N ...`; one it leaves undecided for `[session] answer_seconds` (`urgent_answer_seconds` for severity 3) goes the one-shot way, and it

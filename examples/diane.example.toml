@@ -110,7 +110,8 @@ site_model_about = ""             # what it knows: "COCO plus fox, badger, wild 
 
 [sara]
 # command = "~/sara/sara"         # the sara command (default: on PATH, else ~/sara/sara; on Windows ~/sara/sara.bat)
-ini = ""                          # its cameras.ini (default: beside the command)
+ini = ""                          # its cameras.ini (default: the one `sara paths` names; with a Sara from before
+                                  # 2026-12-19, the one beside the command)
 recent_minutes = 10               # what Sara's memory holds (its --recent): clips of the last minutes in the chat
 
 [media]
@@ -191,13 +192,15 @@ digest_at = "07:30"               # what was held in the quiet hours goes as one
 # [models.chat]                   # the chat's model (default: the operator's)
 # model = "claude-sonnet-5-5"
 
-# Diane's session (docs/OPERATOR.md): the operator as one lasting AI agent session (Claude Code, fed by Diane one
-# line at a time), in its own folder, with its own notes and journal. It takes the second looks and the chat; it
-# answers through diane (rules, case, decide, say, note, label, dev). A second look it leaves undecided for
-# answer_seconds (urgent_answer_seconds for a first look of severity 3) goes the one-shot way; when it does not run,
-# everything does.
+# Diane's session (docs/OPERATOR.md): the operator as one lasting AI agent session (Claude Code) in its own
+# folder, with its own notes and journal. It takes the second looks and the chat; it answers through diane (rules,
+# case, decide, say, note, label, dev). A second look it leaves undecided for answer_seconds (urgent_answer_seconds
+# for a first look of severity 3) goes the one-shot way; when it does not run, everything does.
 # Needs Claude Code signed in by the owner (Linux, macOS, Windows). `diane operator setup` writes this table and
-# starts it (docs/INSTALL.md, step 7); its log: `diane session screen`.
+# starts the session (docs/INSTALL.md, step 7), in one of two forms: the hosted session (Windows, or --form hosted:
+# fed by Diane one line at a time; `enabled = true`), or a console in tmux (Linux, macOS: an interactive session
+# that listens with `diane wait`; `enabled = false` and `listen = true`, further down). `diane session screen`
+# shows what it says, in both.
 # [session]
 # enabled = true
 # routes = ["second_looks", "chat"]

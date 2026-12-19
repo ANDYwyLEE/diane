@@ -384,6 +384,23 @@ def test_ask_and_review_without_a_model_say_so_in_one_line(data, monkeypatch, ca
     assert '[models.chat] has provider "none"' in code
 
 
+def test_ask_whose_model_gives_no_answer_says_so_in_one_line(data, monkeypatch, capsys):
+    """A fresh agent's check over ssh on a Mac whose keychain was locked ended in a traceback (12-19); the provider's
+    own words are the answer to "why"."""
+    from diane import chat, config, llm
+    data.mkdir(parents=True, exist_ok=True)
+    (data / "diane.toml").write_text('[models.operator]\nprovider = "claude-code"\nmodel = "claude-opus-5-5"\n',
+                                     encoding="utf-8")
+    config.reload()
+
+    def answer(self, q):
+        raise llm.AskError("claude-code: Not logged in · Please run /login")
+    monkeypatch.setattr(chat.Asker, "answer", answer)
+    out, code = run_cli(monkeypatch, capsys, "ask", "what is at the gate?")
+    assert out == "" and isinstance(code, str) and "\n" not in code
+    assert code == "diane ask: the chat's model gave no answer: claude-code: Not logged in · Please run /login"
+
+
 # ---------------------------------------------------------------------- the MCP server
 
 def meta(version=MODERN):

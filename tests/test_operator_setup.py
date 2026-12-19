@@ -208,7 +208,48 @@ def test_a_dry_run_writes_and_starts_nothing(op, tmp_path):
     assert (config.DATA / "diane.toml").read_text(encoding="utf-8") == before
     assert not (tmp_path / "session").exists() and not op.service.file("diane-operator").exists()
     assert not any(c[:3] in (["systemctl", "--user", "enable"], ["systemctl", "--user", "restart"]) for c in op.ran)
-    assert lines[-1].startswith("(dry run")
+    assert lines[0].startswith("dry run: what would be done") and not any(" written in " in x for x in lines)
+    assert any("deny rules:" in x and " to add to " in x for x in lines) and any("CLAUDE.md to write in" in x for x in lines)
+
+
+def test_the_session_s_screen_and_status_serve_the_console_form(op, monkeypatch, capsys):
+    """A fresh agent that installed the console form asked `diane session screen` for the answer, as the guide
+    said, and got an empty line: the hosted session's log is not the console's."""
+    from argparse import Namespace
+    from diane import cli
+    pane = {"rc": 0, "out": "● I folded handover.md into CLAUDE.md\n\n❯ \n\n\n"}
+
+    def run(cmd, timeout=60):
+        assert cmd == ["/usr/bin/tmux", "-L", "diane-operator", "capture-pane", "-p", "-t", "operator"]
+        return type("R", (), {"returncode": pane["rc"], "stdout": pane["out"], "stderr": ""})()
+    monkeypatch.setattr(op, "run", run)
+    assert op.console_screen() == "● I folded handover.md into CLAUDE.md\n\n❯"
+    cli.cmd_session(Namespace(action="screen", text=[]))
+    assert "I folded handover.md" in capsys.readouterr().out
+    cli.cmd_session(Namespace(action="status", text=[]))
+    said = capsys.readouterr().out
+    assert "the operator is a console here" in said and "diane operator status" in said
+    pane.update(rc=1, out="")                                # no server of the operator's: the hosted session's own words
+    assert op.console_screen() is None
+    cli.cmd_session(Namespace(action="status", text=[]))
+    assert capsys.readouterr().out.startswith("not running; ")
+    cli.cmd_session(Namespace(action="screen", text=[]))
+    assert capsys.readouterr().out == "\n"
+    monkeypatch.setattr(op, "tmux", lambda: None)            # Windows, or no tmux installed
+    assert op.console_screen() is None
+
+
+def test_without_tmux_the_hosted_form_is_chosen_and_the_first_line_says_why(op, monkeypatch):
+    monkeypatch.setattr(op, "tmux", lambda: None)
+    lines = op.setup(dry=True)
+    assert lines[1].startswith("form: hosted (chosen because tmux is not installed here") and "apt install tmux" in lines[1]
+    monkeypatch.setattr(op, "WINDOWS", True)                 # Windows: hosted is the form, nothing to install
+    assert op.setup(dry=True)[1] == "form: hosted (this system's default)"
+    monkeypatch.setattr(op, "WINDOWS", False)
+    assert op.setup("hosted", dry=True)[1] == "form: hosted (this system's default)"      # asked for: no reason to give
+    monkeypatch.setattr(op, "tmux", lambda: "/usr/bin/tmux")
+    assert op.setup("hosted", dry=True)[1] == "form: hosted"
+    assert op.setup(dry=True)[1] == "form: console (this system's default)"
 
 
 def test_what_cannot_be_done_here_is_said_and_nothing_written(op, monkeypatch):

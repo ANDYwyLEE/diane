@@ -303,7 +303,10 @@ def cmd_ask(a) -> None:
                  else '[models.chat] is not set and [models.operator] has provider "none"') +
                  " (give [models.chat] a provider and a model: docs/INSTALL.md, section 4)")
     asker = chat.Asker(Ledger(), llm.Model(s.chat_role), Vision(), translator=llm.Model(s.observer))
-    out = asker.answer(chat.Question(chat="cli", text=" ".join(a.text), owner=a.owner, pictures=a.picture or []))
+    try:
+        out = asker.answer(chat.Question(chat="cli", text=" ".join(a.text), owner=a.owner, pictures=a.picture or []))
+    except llm.AskError as e:               # not signed in, no key, the provider down: its words in one line
+        sys.exit(f"diane ask: the chat's model gave no answer: {e}")
     print(out.text)
     for path, cap, _ in out.photos + out.videos:
         print(f"  {cap}: {path}")
@@ -856,12 +859,22 @@ def cmd_session(a) -> None:
     elif a.action == "status":
         st, n = se.state(), se.context_tokens()
         up = se.alive()
+        if not up:                          # the console form: this command is the hosted session's
+            from diane import operator_setup
+            if operator_setup.console_screen() is not None:
+                print("the operator is a console here, not the hosted session: `diane operator status` says how it "
+                      f"is; its screen: `diane session screen`, or attached: tmux -L {operator_setup.TMUX} attach")
+                return
         print(f"{('running, ' + ('working on a turn' if st.get('busy') else 'waiting')) if up else 'not running'}; "
               f"context {n if n is not None else '?'} tokens; {st.get('turns') or 0} turns since "
               f"{time.strftime('%m-%d %H:%M', time.localtime(st['started'])) if st.get('started') else '?'}; "
               f"folder {se.folder}; its log: diane session screen")
     elif a.action == "screen":
-        print(se.screen())
+        text = se.screen()
+        if not se.alive():                  # a console keeps no log of Diane's: what there is to read is its screen
+            from diane import operator_setup
+            text = operator_setup.console_screen() or text
+        print(text)
     elif a.action == "send":                # to the operator as it is set: the hosted session, or an agent that
         from diane import wake              # listens with diane wait or is woken (a note item)
         s = config.current()

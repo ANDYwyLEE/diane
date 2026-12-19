@@ -162,7 +162,7 @@ class Settings:
     site_model_about: str = ""              # what it knows, for the operator ("COCO plus fox, badger, ...")
     # [sara]
     sara_command: str = field(default_factory=_sara_default)
-    sara_ini: str = ""                      # empty: cameras.ini beside the sara command
+    sara_ini: str = ""                      # empty: the cameras.ini Sara reads (ini_path below)
     sara_recent_minutes: float = 10.0       # what Sara's memory holds (its --recent), for clips of the last minutes
     # [media]: what is kept to show an event
     keep_pictures_days: int = 30            # every first look's pictures (sheets, stills, tracks)

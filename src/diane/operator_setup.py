@@ -36,6 +36,9 @@ TMUX = "diane-operator"
 WAIT_S = 90                 # how long setup waits for the operator to listen (Claude Code starts in some seconds)
 
 
+DRY = "dry run: what would be done here (nothing is written, started or stopped):"   # first, so no line reads as done
+
+
 class SetupError(RuntimeError):
     """A step that cannot be done here: the message says what is missing and whose it is to do."""
 
@@ -48,6 +51,23 @@ def run(cmd: list[str], timeout: float = 60) -> subprocess.CompletedProcess:
 def tmux() -> str | None:
     """tmux on the PATH, or where MacPorts and Homebrew put it (a service's and an ssh session's PATH are short)."""
     return session.find_tool("tmux")
+
+
+def console_screen(lines: int = 60) -> str | None:
+    """What the console shows now, as text; None where no console of the operator's runs (no tmux, no server)."""
+    t = tmux()
+    if not t:
+        return None
+    try:
+        r = run([t, "-L", TMUX, "capture-pane", "-p", "-t", "operator"], timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    rows = [ln.rstrip() for ln in r.stdout.splitlines()]
+    while rows and not rows[-1]:
+        rows.pop()
+    return "\n".join(rows[-lines:])
 
 
 def default_form() -> str:
@@ -165,7 +185,7 @@ def prepare_folder(folder: Path, form: str, dry: bool = False) -> list[str]:
     deny = data.setdefault("permissions", {}).setdefault("deny", [])
     added = [r for r in rules if r not in deny]
     if added:
-        said.append(f"deny rules: {len(added)} added to {sp}")
+        said.append(f"deny rules: {len(added)} {'to add' if dry else 'added'} to {sp}")
         if not dry:
             deny.extend(added)
             sp.parent.mkdir(parents=True, exist_ok=True)
@@ -174,7 +194,8 @@ def prepare_folder(folder: Path, form: str, dry: bool = False) -> list[str]:
             os.replace(tmp, sp)
     notes = folder / "CLAUDE.md"
     if form == "console" and not notes.exists():
-        said.append(f"CLAUDE.md written in {folder} (it points to the skill file; the session keeps its notes there)")
+        said.append(f"CLAUDE.md {'to write' if dry else 'written'} in {folder} (it points to the skill file; the session "
+                    f"keeps its notes there)")
         if not dry:
             folder.mkdir(parents=True, exist_ok=True)
             skill = config.HOME / "skills" / "diane-operator" / "SKILL.md"
@@ -194,7 +215,7 @@ def keep_conversation(folder: Path, dry: bool = False) -> str | None:
         mine.parent.mkdir(parents=True, exist_ok=True)
         os.chmod(mine.parent, 0o700)
         mine.write_text(f"{sid}\n", encoding="utf-8")
-    return "the console resumes the hosted session's last conversation"
+    return ("the console would resume" if dry else "the console resumes") + " the hosted session's last conversation"
 
 
 # -- Claude Code
@@ -297,7 +318,7 @@ def install_watcher(dry: bool = False) -> list[str]:
     if by_hand:
         out.append("a `diane run` started by hand runs now, and only one watcher runs at a time: end that one (its "
                    "terminal, or its process); the service's own takes over within half a minute")
-    return out + (["(dry run: nothing written, started or stopped)"] if dry else [])
+    return ([DRY] if dry else []) + out
 
 
 # -- the whole step
@@ -305,11 +326,18 @@ def setup(form: str | None = None, model: str | None = None, effort: str | None 
           wake: list[str] | None = None, restart: bool = True, dry: bool = False, wait_s: float = WAIT_S) -> list[str]:
     """Set the operator's form up, then check it; the lines say what was done, what to do, and whose it is."""
     s = config.current()
+    chosen = not form                       # setup's own choice: its reason is said where it is not the usual one
     form = form or default_form()
     if form not in FORMS:
         raise SetupError(f"form is one of {', '.join(FORMS)}")
     folder = Path(os.path.expanduser(s.session_folder))
-    out = [f"form: {form}" + ("" if form != default_form() else " (this system's default)")]
+    why = "" if form != default_form() else " (this system's default)"
+    if chosen and form == "hosted" and not WINDOWS and not tmux() and service.manager() is not None:
+        # a fresh agent on a Linux PC without tmux got the hosted form and could not tell why (12-19)
+        why = (" (chosen because tmux is not installed here: with tmux, this system's default is the console, which "
+               "the owner can open and reach by Remote Control. For the console: install tmux (Linux: apt install "
+               "tmux or dnf install tmux; macOS: sudo port install tmux or brew install tmux) and run this again)")
+    out = [f"form: {form}{why}"]
     if form in ("console", "hosted"):
         path, signed = claude_state(s.session_command)
         if not path:
@@ -392,7 +420,7 @@ def setup(form: str | None = None, model: str | None = None, effort: str | None 
     except service.ServiceError as e:
         raise SetupError(str(e)) from None
     if dry:
-        return out + ["(dry run: nothing written, started or stopped)"]
+        return [DRY] + out
     if form != "wake":
         out.append(check(form, wait_s))
     return out
