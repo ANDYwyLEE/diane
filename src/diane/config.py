@@ -141,6 +141,7 @@ class Settings:
     sara_change_min_hours: float = 6.0      # at most one Sara change per camera in this time
     # [watch]
     cameras: list[str] = field(default_factory=list)  # empty: every camera that writes event files
+    skip: list[str] = field(default_factory=list)     # cameras whose events are never looked at (over cameras)
     workers: int = 4
     settle_seconds: float = 3.0             # wait this long after an event for its neighbours, to look at them as one
     # [vision]: the free local object models (tools/vision_server.py in venv-detect)
@@ -270,6 +271,17 @@ class Settings:
                 setattr(s, name, str(Path(v).expanduser()))
         return s
 
+    def watches(self, cam: str | None) -> bool:
+        """Whether a camera's events are looked at: [watch] cameras (empty: all) without [watch] skip, which wins
+        where both name one. `never_touch` only keeps Diane from changing or restarting a camera."""
+        return bool(cam) and cam not in self.skip and (not self.cameras or cam in self.cameras)
+
+    def watching(self) -> str:
+        """The watched cameras in words, for logs and `diane status`."""
+        if self.cameras:
+            return ", ".join(c for c in self.cameras if c not in self.skip) or "none"
+        return "all cameras" + (f" but {', '.join(self.skip)}" if self.skip else "")
+
     @property
     def chat_role(self) -> dict:
         return self.chat_model or self.operator
@@ -365,7 +377,7 @@ SECTIONS = {
     "operator": {k: k for k in ("review_every_hours", "review_min_events", "verify_min_severity",
                                   "verify_per_camera_per_hour", "verify_per_hour", "verify_min_confidence",
                                   "sara_changes", "sara_change_min_hours")},
-    "watch": {k: k for k in ("cameras", "workers", "settle_seconds")},
+    "watch": {k: k for k in ("cameras", "skip", "workers", "settle_seconds")},
     "vision": {"enabled": "vision", "python": "vision_python", "device": "vision_device", "conf": "vision_conf",
                "general_model": "general_model", "open_model": "open_model", "site_model": "site_model",
                "site_model_about": "site_model_about"},

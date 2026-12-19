@@ -197,7 +197,7 @@ def test_wants_verify(tmp_path, monkeypatch):
 
 def test_a_camera_never_touched_is_still_watched():
     """An installer put its one camera in never_touch to protect it, and Diane looked at nothing for 53 minutes
-    (12-19): never_touch only keeps her from changing or restarting it; [watch] cameras alone decides what is
+    (12-19): never_touch only keeps her from changing or restarting it; [watch] cameras and skip decide what is
     watched, and `diane status --json` says the same."""
     from diane import config, read
     from diane.watch import Diane
@@ -212,6 +212,88 @@ def test_a_camera_never_touched_is_still_watched():
     d.s = config.reload()
     assert d.watched("gate") and not d.watched("stream")
     assert read.status()["watched"] == ["gate"]
+    (config.DATA / "diane.toml").unlink()
+    config.reload()
+
+
+def skip_diane(toml: str):
+    from diane import config
+    from diane.watch import Diane
+    config.DATA.mkdir(parents=True, exist_ok=True)
+    (config.DATA / "diane.toml").write_text(toml, encoding="utf-8")
+    d = Diane.__new__(Diane)
+    d.s = config.reload()
+    d.unwatched_told = set()
+    return d
+
+
+def test_watch_skip_wins_over_cameras_and_never_touch_stays_apart(monkeypatch, capsys):
+    """[watch] skip: a camera never looked at, every other one watched as before; where cameras and skip both name
+    one, skip wins; never_touch decides nothing about watching. `diane status` names the skipped ones."""
+    from diane import cli, config, read
+    d = skip_diane('[site]\nnever_touch = ["gate"]\n[watch]\nskip = ["stream"]\n')
+    assert d.watched("gate") and d.watched("new") and not d.watched("stream")
+    st = read.status()
+    assert st["watched"] == "all" and st["skipped"] == ["stream"]
+    monkeypatch.setattr(sys, "argv", ["diane", "status"])
+    cli.main()
+    assert "watched: all cameras but stream; skipped: stream" in capsys.readouterr().out
+    d = skip_diane('[watch]\ncameras = ["gate", "stream"]\nskip = ["stream"]\n')
+    assert d.watched("gate") and not d.watched("stream") and not d.watched("new")
+    st = read.status()
+    assert st["watched"] == ["gate"] and st["skipped"] == ["stream"]
+    assert d.s.watching() == "gate"
+    d = skip_diane("")
+    assert read.status()["skipped"] == [] and d.s.watching() == "all cameras"
+    (config.DATA / "diane.toml").unlink()
+    config.reload()
+
+
+def test_a_skipped_camera_is_not_reviewed():
+    from types import SimpleNamespace
+    from diane import config
+    d = skip_diane('[watch]\nskip = ["stream"]\n[operator]\nreview_min_events = 1\n')
+    d.ledger = SimpleNamespace(q=lambda sql, args=(): [("gate",), ("stream",)] if "DISTINCT" in sql else [(5,)],
+                               last_review=lambda cam: 0)
+    assert d.review_due() == ["gate"]
+    (config.DATA / "diane.toml").unlink()
+    config.reload()
+
+
+def test_an_unwatched_camera_s_events_are_said_once_a_run(caplog):
+    import logging
+    from diane import config
+    d = skip_diane('[watch]\ncameras = ["gate", "stream"]\nskip = ["stream"]\n')
+    with caplog.at_level(logging.INFO, logger="diane"):
+        for _ in range(3):
+            d.take("stream", {"kind": "motion", "state": "end"})
+            d.take("new", {"kind": "motion", "state": "end"})
+    said = [(r.levelname, r.getMessage()) for r in caplog.records if "not looked at" in r.getMessage()]
+    assert said == [("INFO", "events of stream are not looked at: [watch] skip names it"),
+                    ("WARNING", "events of new are not looked at: [watch] cameras does not name it")]
+    (config.DATA / "diane.toml").unlink()
+    config.reload()
+
+
+def test_names_in_watch_that_sara_does_not_know_are_said_at_the_start(monkeypatch, caplog):
+    import logging
+    from diane import config, sara
+    d = skip_diane('[watch]\ncameras = ["gate", "gaet"]\nskip = ["strem"]\n')
+    monkeypatch.setattr(sara, "cameras", lambda: {"gate": {}, "stream": {}})
+    with caplog.at_level(logging.INFO, logger="diane"):
+        d.check_names()
+    warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert warned == ["[watch] skip names cameras Sara does not know: strem",
+                      "[watch] cameras names cameras Sara does not know: gaet"]
+    caplog.clear()
+
+    def away():
+        raise sara.SaraError("failed", "no answer")
+    monkeypatch.setattr(sara, "cameras", away)
+    with caplog.at_level(logging.INFO, logger="diane"):
+        d.check_names()                                            # Sara cannot be asked: no false warning
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
+    assert any("names not checked" in r.getMessage() for r in caplog.records)
     (config.DATA / "diane.toml").unlink()
     config.reload()
 

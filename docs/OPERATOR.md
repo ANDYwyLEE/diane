@@ -99,7 +99,9 @@ An answer comes as a comment on the issue, and a fix as a new version: `git pull
   counts and shapes, not contents.
 - **Nothing of the site in git**: settings, policy, notes, people, ledger and media stay in `DATA/` and
   `~/.config/diane/` ([what stays on your machine](INSTALL.md#what-stays-on-your-machine)).
-- **Cameras**: change or restart one only by its id, never one in `never_touch`.
+- **Cameras**: change or restart one only by its id, never one in `never_touch`. Which cameras are looked at is
+  apart: `[watch] cameras` (empty: all) and `[watch] skip` (never, even when `cameras` names it); a camera in
+  `never_touch` is still watched.
 - **Tests never touch the site**: point `DIANE_DATA` and `DIANE_CONFIG` at a scratch folder.
 - **The owner's word first** for what costs money or reaches people: a bigger budget, a new channel, a message
   to a group, a change to the people list.

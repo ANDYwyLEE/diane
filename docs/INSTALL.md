@@ -99,12 +99,14 @@ In `DATA/diane.toml`, `[site]`:
 
 Ask the owner, and write their answers, in their words:
 
-- `[watch] cameras`: the cameras to watch (empty: every camera that writes event files).
+- `[watch] cameras`: the cameras to watch (empty: every camera that writes event files); `[watch] skip`: cameras
+  never to look at, even when `cameras` names them. To leave one camera out, name it in `skip` and keep `cameras`
+  empty: a camera added later is then watched, not forgotten.
 - `vocab`: words of the site the open object model should look for (`["heron", "tractor"]`).
 - `about`: what the place is and what they want watched; every model reads it.
 - `language`: the language the owner reads (`en` by default; [LANGUAGES.md](LANGUAGES.md)).
 - `quiet_hours`, `never_touch` (cameras Diane must never change or restart, e.g. one that streams live; she still
-  watches them: only `[watch] cameras` decides that), `severity` (the owner's own guide; the generic one: 0 nothing
+  watches them: `[watch] cameras` and `skip` decide that), `severity` (the owner's own guide; the generic one: 0 nothing
   real, 1 routine, 2 for the report, 3 urgent).
 - `persona`: how Diane speaks to people (messages, the morning message, answers in the chat), a character in the
   owner's words; empty, she is a calm, attentive colleague of the team who writes whole natural sentences, never like a

@@ -90,14 +90,41 @@ class Diane:
         self.verify_q: queue.Queue[int] = queue.Queue()
         self.stop = threading.Event()
         self.cam_info: dict[str, dict] = {}
+        self.unwatched_told: set[str] = set()     # cameras whose unwatched events were said (once a run)
         self.cam_info_at = 0.0
         self.policy_lock = threading.Lock()
 
     # -- helpers
     def watched(self, cam: str | None) -> bool:
-        """Whether a camera's events are looked at: [watch] cameras alone decides (empty: all). `never_touch` only
-        keeps Diane from changing or restarting a camera; she still watches it."""
-        return bool(cam) and (not self.s.cameras or cam in self.s.cameras)
+        """Whether a camera's events are looked at (config.Settings.watches): [watch] cameras and skip."""
+        return self.s.watches(cam)
+
+    def unwatched(self, cam: str) -> None:
+        """An event of a camera not watched: said once per camera and run. A warning when the camera is only missing
+        from [watch] cameras (a new camera unwatched without a word), an info line for one in [watch] skip."""
+        if not cam or cam in self.unwatched_told:
+            return
+        self.unwatched_told.add(cam)
+        if cam in self.s.skip:
+            log.info("events of %s are not looked at: [watch] skip names it", cam)
+        else:
+            log.warning("events of %s are not looked at: [watch] cameras does not name it", cam)
+
+    def check_names(self) -> None:
+        """At the start: a name in [watch] skip or cameras that Sara does not know is said, once (a typing error
+        in skip would leave the camera watched without a word). Nothing is said of names while Sara does not
+        answer."""
+        if not self.s.skip and not self.s.cameras:
+            return
+        try:
+            known = set(sara.cameras())
+        except Exception as e:      # Sara not there, not answering, or a reply of another shape
+            log.info("[watch] names not checked: sara cameras: %s", e)
+            return
+        for key in ("skip", "cameras"):
+            unknown = [c for c in getattr(self.s, key) if c not in known]
+            if unknown:
+                log.warning("[watch] %s names cameras Sara does not know: %s", key, ", ".join(unknown))
 
     def info(self, cam: str) -> dict:
         if time.time() - self.cam_info_at > 3600:
@@ -145,6 +172,7 @@ class Diane:
 
     def take(self, cam: str, ev: dict) -> None:
         if not self.watched(cam):
+            self.unwatched(cam)
             return
         kind = ev.get("kind")
         if kind in ("motion", "sound") and ev.get("state") != "end":
@@ -650,6 +678,8 @@ class Diane:
     def review_due(self) -> list[str]:
         due = []
         for (cam,) in self.ledger.q("SELECT DISTINCT camera FROM verdicts"):
+            if not self.watched(cam):
+                continue
             last = self.ledger.last_review(cam) or 0
             if time.time() - last < self.s.review_every_hours * 3600:
                 continue
@@ -884,7 +914,8 @@ class Diane:
             words.ensure(self.languages(), None if self.dry else self.observer, self.ledger)
         except Exception as e:
             log.warning("words: %s", e)
-        threads = [threading.Thread(target=self.follow, name="follow", daemon=True)]
+        threads = [threading.Thread(target=self.follow, name="follow", daemon=True),
+                   threading.Thread(target=self.check_names, name="names", daemon=True)]
         threads += [threading.Thread(target=self.worker, name=f"look{i}", daemon=True) for i in range(self.s.workers)]
         threads += [threading.Thread(target=self.verifier, name="verify", daemon=True),
                     threading.Thread(target=self.reviews, name="review", daemon=True),
@@ -905,7 +936,7 @@ class Diane:
                  f"{self.observer.provider}:{self.observer.name} + " +
                  (f"{self.operator.model.provider}:{self.operator.model.name}" if self.operator else "no operator model")
                  + (f"; the operator agent is woken by {self.s.session_wake!r}" if self.s.session_wake else ""),
-                 ", ".join(self.s.cameras) or "all cameras", self.s.budget_usd_per_day, self.ledger.spent_today(), "on" if self.vision.enabled else "off",
+                 self.s.watching(), self.s.budget_usd_per_day, self.ledger.spent_today(), "on" if self.vision.enabled else "off",
                  [c.name for c in self.notifier.channels] or "none (DATA/alerts.jsonl only)")
         try:
             while not self.stop.wait(1):

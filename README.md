@@ -186,7 +186,8 @@ people) are not in git: [what stays on your machine](docs/INSTALL.md#what-stays-
 
 ## Guard rails
 
-- A camera in `never_touch` is never changed or restarted.
+- A camera in `never_touch` is never changed or restarted. Whether a camera is looked at is a separate matter:
+  `[watch] cameras` (empty: all) and `[watch] skip` (never, over `cameras`) decide that; `never_touch` does not.
 - Sara changes only with `sara_changes = "direct"`, at most once per camera in `sara_change_min_hours`, never more
   than 60 % of the picture ignored, a watched area of at least 10 %, a backup of cameras.ini first, then that
   camera alone restarted by its id. Otherwise the operator only proposes.

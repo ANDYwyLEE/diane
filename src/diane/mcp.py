@@ -56,7 +56,7 @@ TOOLS = [
     {"name": "diane_status", "title": "Diane today",
      "description": "Today at a glance: whether Diane's watcher and session run, events by status, first looks "
                     "and real ones per camera, episodes, second looks, money spent against the day's budget, the "
-                    "cameras she watches.",
+                    "cameras she watches and those she skips.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "diane_episodes", "title": "What happened",
      "description": "What happened, one episode per happening (a flock feeding for 30 minutes is one), oldest first: "
