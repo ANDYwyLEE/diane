@@ -413,7 +413,7 @@ def test_a_private_chat_speaks_the_persons_language_and_a_group_its_own(stub, en
 
 SAID = r"""
 import json, sys
-open(sys.argv[1], "a", encoding="utf-8").write(json.dumps(json.loads(sys.stdin.read())) + "\n")
+open(sys.argv[1], "a", encoding="utf-8").write(json.dumps(json.loads(sys.stdin.buffer.read().decode("utf-8"))) + "\n")
 """
 
 
@@ -458,7 +458,8 @@ def diane_cmd(env, *args):
     import subprocess
     root = Path(__file__).resolve().parents[1]
     e = {**os.environ, "DIANE_DATA": str(env / "data"), "PYTHONPATH": str(root / "src")}
-    return subprocess.run([sys.executable, "-m", "diane", *args], capture_output=True, text=True, env=e)
+    return subprocess.run([sys.executable, "-m", "diane", *args], capture_output=True, text=True, encoding="utf-8",
+                          env=e)                            # Diane's commands print UTF-8 on every system
 
 
 def handed(lis, text, mid=7):

@@ -228,7 +228,7 @@ def test_without_an_answer_the_one_shot_model_decides_and_the_agent_hears_it(tmp
                                "notify_now": False}
     assert told["needs_answer"] is False and told["why"]["rule"] == "no_answer"
     late = subprocess.run([sys.executable, "-m", "diane", "decide", str(v1), "--confirmed", "--severity", "3",
-                           "--label", "a thief", "--report", "r"], capture_output=True, text=True)
+                           "--label", "a thief", "--report", "r"], capture_output=True, text=True, encoding="utf-8")
     assert late.returncode == 3 and late.stderr.startswith(f"refused: look {v1} was already answered by the "
                                                            f"operator's model at ")
     assert "«a visitor»" in late.stderr and "Nobody was told again" in late.stderr
@@ -465,7 +465,7 @@ def test_the_example_wake_command(tmp_path):
 # ---------------------------------------------------------------------- diane wait, take, pending
 
 def diane_cmd(*args, **kw):
-    return subprocess.run([sys.executable, "-m", "diane", *args], capture_output=True, text=True, **kw)
+    return subprocess.run([sys.executable, "-m", "diane", *args], capture_output=True, text=True, encoding="utf-8", **kw)
 
 
 def test_diane_wait_hands_each_kept_item_once_in_order_and_listening_is_seen(tmp_path):
@@ -487,7 +487,8 @@ def test_diane_wait_hands_each_kept_item_once_in_order_and_listening_is_seen(tmp
     out = p.communicate(timeout=20)[0].splitlines()
     kept = Path(out[0].split()[2])
     assert out[0] == f"[Diane] second_look {kept}" and json.loads(kept.read_text())["look_id"] == v1
-    assert kept.stat().st_mode & 0o777 == 0o600 and kept.parent.stat().st_mode & 0o777 == 0o700
+    if os.name != "nt":                                     # a Windows home is its user's already: no modes there
+        assert kept.stat().st_mode & 0o777 == 0o600 and kept.parent.stat().st_mode & 0o777 == 0o700
     assert d.session.alive()                                # it ended lately: its agent is at the item
     token = asks.claim(led, asks.by_key(led, asks.key_look(v2))["id"], "operator")   # v2 answered meanwhile
     asks.finish(led, asks.by_key(led, asks.key_look(v2))["id"], token, "the operator", {})
@@ -552,6 +553,7 @@ def test_items_made_in_the_same_second_by_two_processes_keep_their_own_files(tmp
     assert [json.loads(Path(p).read_text())["look_id"] for p in paths] == [v1, v2]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="a shell's background job; on Windows diane wait does not see its agent go")
 def test_diane_wait_ends_when_the_program_that_started_it_is_gone(tmp_path):
     import signal
     sh = subprocess.Popen(["sh", "-c", f"{sys.executable} -m diane wait --timeout 60 & echo $!; sleep 60"],
@@ -575,6 +577,7 @@ def test_diane_wait_ends_when_the_program_that_started_it_is_gone(tmp_path):
         pytest.fail("diane wait outlived the program that started it")
 
 
+@pytest.mark.skipif(os.name == "nt", reason="tmux is not on Windows")
 def test_the_tmux_wake_command_types_nothing_when_it_cannot_reach_a_pane(tmp_path):
     script = ROOT / "examples" / "wake-tmux.py"
     kept = tmp_path / "data" / "items" / "1-w1-1.json"

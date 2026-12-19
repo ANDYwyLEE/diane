@@ -84,7 +84,8 @@ The tests check the install without a camera or a model: `pip install -r require
 pytest -q tests` (both with the venv's `pip` and `python`). The lines above were run as written, with the tests, on
 an Intel iMac (macOS 15.8, MacPorts' Python 3.12) and a Windows 11 PC (Python 3.13) beside one camera in Sara
 (2026-12-17), and again on 2026-12-19 with nothing of Diane left on the machine, there and on an iMac of 2012 with
-macOS 10.15; on Windows the tests whose stand-in `claude` or `sara` is a Unix script are skipped.
+macOS 10.15; on Windows the tests whose stand-in `claude` or `sara` is a Unix script are skipped, and those of tmux, systemd and
+launchd.
 
 Optional, the free local object models and voice transcription (about 6 GB with torch; a GPU helps; weights
 download into `models/` on first use; run on Linux only so far):

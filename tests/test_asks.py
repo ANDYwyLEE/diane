@@ -3,7 +3,6 @@ processes, many rounds; an answerer killed between its hold and its answer; the 
 tmp_path; no model, no message leaves the machine."""
 import json
 import os
-import signal
 import subprocess
 import sys
 import threading
@@ -156,7 +155,7 @@ def test_an_answerer_killed_between_its_hold_and_its_answer(tmp_path, stage):
     script.write_text(HOLDER, encoding="utf-8")
     p = subprocess.Popen([sys.executable, str(script), str(aid), stage], stdout=subprocess.PIPE, text=True)
     assert p.stdout.readline().strip() == "held"
-    p.send_signal(signal.SIGKILL)
+    p.kill()                                                     # no word of goodbye (Windows has no SIGKILL to send)
     p.wait(10)
     assert asks.claim(led, aid, "fallback") is None              # its hold still runs
     later = time.time() + asks.OPERATOR_HOLD_S + asks.SEND_HOLD_S + 1

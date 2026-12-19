@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+posix = pytest.mark.skipif(os.name == "nt", reason="systemd's and launchd's service files hold POSIX paths")
+
 
 @pytest.fixture
 def op(tmp_path, monkeypatch):
@@ -255,6 +257,7 @@ def test_status_says_the_form_and_what_runs(op):
 
 
 # -- the watcher's service
+@posix
 def test_the_watcher_as_a_systemd_unit(op, monkeypatch):
     from diane import config
     home = Path.home()
@@ -279,6 +282,7 @@ def test_no_service_manager_is_said(op, monkeypatch):
 
 
 # -- macOS: launchd agents in the owner's login session
+@posix
 def test_on_a_mac_the_console_is_a_launchd_agent(mac, tmp_path):
     lines = mac.setup("console", remote_control="diane", wait_s=1)
     path = mac.service.file("diane-operator")
@@ -300,6 +304,7 @@ def test_on_a_mac_the_console_is_a_launchd_agent(mac, tmp_path):
     assert st["services"]["diane-operator"] is True
 
 
+@posix
 def test_on_a_mac_a_sign_in_that_cannot_be_read_does_not_stop_the_setup(mac, monkeypatch):
     monkeypatch.setattr(mac, "claude_state", lambda c: ("/Users/x/.local/bin/claude", False))    # over ssh: keychain shut
     lines = mac.setup("console", wait_s=1)
@@ -307,6 +312,7 @@ def test_on_a_mac_a_sign_in_that_cannot_be_read_does_not_stop_the_setup(mac, mon
     assert any("loaded and started" in ln for ln in lines)
 
 
+@posix
 def test_on_a_mac_a_second_setup_leaves_the_agent_running(mac):
     mac.setup("console", wait_s=1)
     mac.ran.clear()
@@ -318,6 +324,7 @@ def test_on_a_mac_a_second_setup_leaves_the_agent_running(mac):
     assert [c[1] for c in mac.ran if c[0] == "launchctl" and c[1] in ("bootout", "bootstrap")] == ["bootout", "bootstrap"]
 
 
+@posix
 def test_on_a_mac_the_other_form_s_agent_is_taken_away(mac):
     mac.setup("console", wait_s=1)
     from diane import session
@@ -334,6 +341,7 @@ def test_on_a_mac_the_other_form_s_agent_is_taken_away(mac):
     assert any("diane-operator stopped, its file removed" in ln for ln in lines)
 
 
+@posix
 def test_on_a_mac_nobody_logged_in_is_said_and_nothing_is_loaded(mac):
     mac.there["login"] = False
     lines = mac.setup("console", wait_s=1)
@@ -342,6 +350,7 @@ def test_on_a_mac_nobody_logged_in_is_said_and_nothing_is_loaded(mac):
     assert "starts when the owner logs in at this Mac" in "\n".join(lines) and "not started yet" in lines[-1]
 
 
+@posix
 def test_the_watcher_as_a_launchd_agent(mac):
     lines = mac.install_watcher()
     a = agent(mac, "diane")
@@ -355,6 +364,7 @@ def test_the_watcher_as_a_launchd_agent(mac):
     assert mac.service.remove("diane") and not mac.service.file("diane").exists()
 
 
+@posix
 def test_launchd_refusing_is_said_with_its_words(mac, monkeypatch):
     real = mac.service.run
 
