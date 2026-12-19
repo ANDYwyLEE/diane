@@ -1,0 +1,529 @@
+"""What Diane knows, read without touching it: the data behind `diane status`, `last`, `episodes`, `episode`,
+`policy` and `rules` with --json, and behind the tools of `diane mcp` (src/diane/mcp.py). One function per question,
+each returning plain data; the command's --json prints it and the tool returns it.
+
+Read-only for real: the ledger is opened by SQLite as read-only (`mode=ro`), and as immutable where no writer has it
+open (no -wal beside it: `mode=ro` alone would create -wal and -shm files there and leave them); nothing here makes a
+folder or a file, takes a lock, or calls a model or Sara. It works while `diane run` writes the ledger (a reader of a
+WAL database neither waits for the writer nor holds it up) and in a data folder that has no ledger yet.
+
+The replies follow Sara's: {"ok": true, ...} or {"ok": false, "error": CODE, "message": a sentence, "hint": ...};
+a camera is `camera` (Sara's id), a moment is {"t": seconds since 1970, "time": local text}. Picture paths are
+absolute; one written in the ledger before the data folder moved (`diane migrate`, 2026-12-19) is given where the
+file is now."""
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import sqlite3
+import time
+from collections import Counter
+from pathlib import Path
+
+from . import config
+
+ERRORS = ("bad_parameter", "not_found", "no_ledger", "ledger_unreadable")
+LIMITS = {"episodes": (20, 200), "looks": (20, 100), "episode_looks": 30}   # (default, most); looks in one episode
+SECOND_LOOK_PURPOSES = ("verify", "episode", "review")
+
+
+class Failed(Exception):
+    """A question that cannot be answered: its reply (failure())."""
+    def __init__(self, reply):
+        super().__init__(reply["message"])
+        self.reply = reply
+
+
+def failure(code: str, message: str, hint: str | None = None, **facts) -> dict:
+    if code not in ERRORS:
+        raise ValueError(f"not an error code: {code}")
+    return {"ok": False, "error": code, "message": message, "hint": hint, **facts}
+
+
+# ---------------------------------------------------------------------- moments (as Sara writes them)
+
+def stamp(t: float) -> str:
+    """2026-12-12 02:13:20.4: a moment on this computer's clock, to the tenth of a second (rounded down)."""
+    whole = math.floor(float(t) * 10) / 10
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(whole)) + f".{int(round(whole * 10)) % 10}"
+
+
+def moment(t) -> dict | None:
+    """{"t": seconds since 1970, "time": its local text}; None stays None."""
+    if t is None:
+        return None
+    t = math.ceil(float(t) * 1000 - 0.001) / 1000
+    return {"t": t, "time": stamp(t)}
+
+
+WHEN_TEXT = ("`now`, a time ago (`-30m`, `-2h`, `-3d`), a time of day today (`14:03`), `2026-12-12 02:13:20`, or "
+             "seconds since 1970")
+
+
+def when(text, name: str = "since") -> float:
+    """A WHEN (WHEN_TEXT) -> seconds since 1970; Failed(bad_parameter) when it is none."""
+    if isinstance(text, bool):
+        text = None
+    if isinstance(text, (int, float)):
+        return float(text)
+    s = str(text or "").strip()
+    if s == "now":
+        return time.time()
+    m = re.fullmatch(r"-(\d+(?:\.\d+)?)([smhd])", s)
+    if m:
+        return time.time() - float(m[1]) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[m[2]]
+    try:
+        return float(s)
+    except ValueError:
+        pass
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})(?::(\d{2}(?:\.\d+)?))?", s)
+    if m:
+        lt = time.localtime()
+        sec = float(m[3] or 0)
+        return time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, int(m[1]), int(m[2]), int(sec), 0, 0, -1)) + sec % 1
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d"):
+        try:
+            return time.mktime(time.strptime(s, fmt))
+        except ValueError:
+            pass
+    raise Failed(failure("bad_parameter", f"`{name}` is {WHEN_TEXT}; not {s[:40]!r}."))
+
+
+def day_window(day) -> tuple[float, float, str]:
+    """A day (YYYY-MM-DD, `today`, `yesterday`; None: today) -> its local midnight, the next one, its name."""
+    s = str(day or "today").strip()
+    if s in ("today", "yesterday"):
+        lt = time.localtime(time.time() - (86400 if s == "yesterday" else 0))
+        s = time.strftime("%Y-%m-%d", lt)
+    try:
+        lt = time.strptime(s, "%Y-%m-%d")
+    except ValueError:
+        raise Failed(failure("bad_parameter", f"`day` is YYYY-MM-DD, today or yesterday; not {s[:40]!r}.")) from None
+    t0 = time.mktime(lt)
+    t1 = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday + 1, 0, 0, 0, 0, 0, -1))   # (a day of 23 or 25 hours)
+    return t0, t1, s
+
+
+def bounded(value, name: str, default: int, most: int, least: int = 1) -> int:
+    if value is None:
+        return default
+    if isinstance(value, bool) or not isinstance(value, int) and not (isinstance(value, str) and value.isdigit()):
+        raise Failed(failure("bad_parameter", f"`{name}` is a whole number from {least} to {most}."))
+    value = int(value)
+    if not least <= value <= most:
+        raise Failed(failure("bad_parameter", f"`{name}` is from {least} to {most}; not {value}."))
+    return value
+
+
+# ---------------------------------------------------------------------- the ledger, read-only
+
+def ledger_path() -> Path:
+    return config.DATA / "ledger.sqlite3"
+
+
+def connect(path: Path | None = None) -> sqlite3.Connection | None:
+    """The ledger opened read-only, or None when there is none yet. With a writer at work (-wal and -shm beside
+    it) SQLite's read-only mode reads what the writer committed; with none, the file alone is read as immutable,
+    so that no -wal or -shm file is made beside it. A writer that starts meanwhile writes into a new -wal, not
+    the file, so a reading of a few milliseconds stays whole."""
+    p = Path(path or ledger_path())
+    if not p.is_file():
+        return None
+    p = p.resolve()
+    live = all(p.with_name(p.name + x).exists() for x in ("-wal", "-shm"))
+    try:
+        db = sqlite3.connect(p.as_uri() + ("?mode=ro" if live else "?mode=ro&immutable=1"), uri=True, timeout=5,
+                             check_same_thread=False)
+        db.row_factory = sqlite3.Row
+        db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
+    except sqlite3.Error as e:
+        raise Failed(failure("ledger_unreadable", f"Diane's ledger cannot be read now ({e}).")) from None
+    return db
+
+
+class Reader:
+    """One read-only look at the ledger (a connection for the time of one question)."""
+    def __init__(self, path: Path | None = None):
+        self.db = connect(path)
+        self._cols: dict[str, set[str]] = {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        if self.db is not None:
+            self.db.close()
+
+    def cols(self, table: str) -> set[str]:
+        if table not in self._cols:
+            self._cols[table] = {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")} if self.db else set()
+        return self._cols[table]
+
+    def q(self, sql: str, args=()) -> list[sqlite3.Row]:
+        try:
+            return self.db.execute(sql, args).fetchall()
+        except sqlite3.Error as e:
+            raise Failed(failure("ledger_unreadable", f"Diane's ledger cannot be read now ({e}).")) from None
+
+
+NO_LEDGER = ("Diane has recorded nothing yet: there is no ledger in her data folder (`diane run` makes it with the "
+             "first event).")
+
+
+def lock_held(name: str) -> bool:
+    """Is DATA/name (run.lock: `diane run`; session.lock: the session's host) held by a running Diane? Never
+    creates the file. On Linux it reads /proc/locks (no lock taken); elsewhere it tries a shared lock and gives it
+    back at once (a `diane run` starting in that instant would find it held)."""
+    p = config.DATA / name
+    try:
+        st = p.stat()
+    except OSError:
+        return False
+    try:
+        with open("/proc/locks", encoding="ascii", errors="replace") as f:
+            mine = f":{st.st_ino}"
+            dev = (f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}{mine}",
+                   f"{os.major(st.st_dev)}:{os.minor(st.st_dev)}{mine}")
+            for line in f:
+                parts = line.split()
+                if "FLOCK" in parts and any(x in dev for x in parts):
+                    return True
+            return False
+    except OSError:
+        pass
+    try:
+        f = open(p, "rb")
+    except OSError:
+        return False
+    try:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBRLCK, 1)
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+        return False
+    except OSError:
+        return True
+    finally:
+        f.close()
+
+
+# ---------------------------------------------------------------------- pictures
+
+ANCHORS = ("pictures", "media", "reports")      # the data folder's own folders that hold what the ledger names
+
+
+def placed(path) -> str | None:
+    """Where a picture the ledger names is now (absolute), or None when it is gone (pruned, or never made). A path
+    written before the data folder moved is found under today's data folder by its folder there (pictures/...,
+    media/...)."""
+    if not path or not isinstance(path, str):
+        return None
+    p = Path(path)
+    if not p.is_absolute():
+        p = config.DATA / p
+    if p.is_relative_to(config.DATA) and p.is_file():
+        return str(p)
+    parts = p.parts                                 # today's data folder first, then the place it names
+    for i, part in enumerate(parts):
+        if part in ANCHORS:
+            q = config.DATA.joinpath(*parts[i:])
+            if q.is_file():
+                return str(q)
+    return str(p) if p.is_file() else None
+
+
+def pictures(named: dict) -> tuple[dict, list]:
+    """{name: path} of a row -> ({name: where it is now}, [names recorded but gone])."""
+    here, gone = {}, []
+    for name, path in named.items():
+        if not path or not isinstance(path, str):
+            continue
+        at = placed(path)
+        if at:
+            here[name] = at
+        else:
+            gone.append(name)
+    return here, gone
+
+
+def _json(text, default):
+    try:
+        v = json.loads(text) if text else default
+    except (TypeError, ValueError):
+        return default
+    return v if isinstance(v, type(default)) else default
+
+
+# ---------------------------------------------------------------------- looks (first looks, and the second)
+
+def _look(r: dict, second: dict | None) -> dict:
+    """A first look: the moment of its event (`from`), what it found, why, its pictures; `unverified` (what the
+    local models did not confirm) only where it says something."""
+    pics, gone = pictures({"sheet": r.get("sheet"), "zoom": r.get("zoom")})
+    out = {"id": r["id"], "camera": r["camera"], "episode": r.get("episode_id"), "from": moment(r.get("t_from")),
+           "real": bool(r.get("real")), "what": r.get("what"), "label": r.get("label"), "count": r.get("count"),
+           "severity": r.get("severity"), "confidence": r.get("confidence"), "reason": r.get("reason"),
+           "pictures": pics}
+    if r.get("unverified"):
+        out["unverified"] = r["unverified"]
+    if gone:
+        out["pictures_gone"] = gone
+    out["second_look"] = None if second is None else {
+        "confirmed": bool(second["confirmed"]), "severity": second["severity"], "label": second["label"],
+        "report": second["report"], "notify_now": bool(second["notify_now"]), "at": moment(second["created"])}
+    return out
+
+
+def _seconds(rd: Reader, ids: list[int]) -> dict[int, dict]:
+    """The operator's newest second look at each of these first looks."""
+    if not ids:
+        return {}
+    marks = ",".join("?" for _ in ids)
+    out = {}
+    for r in rd.q(f"SELECT * FROM incidents WHERE verdict_id IN ({marks}) ORDER BY id", ids):
+        out[r["verdict_id"]] = dict(r)
+    return out
+
+
+def looks(camera: str | None = None, since=None, real_only: bool = False, limit=None) -> dict:
+    """The newest first looks (`diane last`), oldest first, each with the operator's second look if it took one."""
+    try:
+        n = bounded(limit, "limit", *LIMITS["looks"])
+        t0 = when(since) if since is not None else None
+        with Reader() as rd:
+            if rd.db is None:
+                return {"ok": True, "looks": [], "found": 0, "notes": [NO_LEDGER]}
+            where, args = [], []
+            if camera:
+                where.append("camera=?")
+                args.append(str(camera))
+            if t0 is not None:
+                where.append("t_from>=?")
+                args.append(t0)
+            if real_only:
+                where.append("real=1")
+            cond = (" WHERE " + " AND ".join(where)) if where else ""
+            found = rd.q(f"SELECT COUNT(*) FROM verdicts{cond}", args)[0][0]
+            rows = [dict(r) for r in reversed(rd.q(f"SELECT * FROM verdicts{cond} ORDER BY id DESC LIMIT ?",
+                                                   (*args, n)))]
+            second = _seconds(rd, [r["id"] for r in rows])
+            out = {"ok": True, "looks": [_look(r, second.get(r["id"])) for r in rows], "found": found}
+            if found > len(rows):
+                out["notes"] = [f"{found - len(rows)} older looks left out (limit {n})."]
+            return out
+    except Failed as f:
+        return f.reply
+
+
+# ---------------------------------------------------------------------- episodes
+
+def _episode(r: dict, full: bool = False) -> dict:
+    media = _json(r.get("media"), {})
+    named = {"sheet": r.get("sheet") or media.get("sheet")}
+    for k in ("picture", "clip", "timelapse"):
+        named[k] = media.get(k)
+    pics, gone = pictures(named)
+    t0, t1 = r.get("t_start"), r.get("t_last")
+    out = {"id": r["id"], "camera": r["camera"], "family": r["family"], "status": r["status"],
+           "start": moment(t0), "last": moment(t1),
+           "seconds": round(max(0.0, t1 - t0), 1) if t0 is not None and t1 is not None else None,
+           "events": r.get("events"), "looks": r.get("looks"), "severity": r.get("severity"),
+           "max_count": r.get("max_count"), "label": r.get("label"),
+           "labels": dict(Counter(_json(r.get("labels"), {})).most_common(None if full else 3)),
+           "report": r.get("report"), "verified": bool(r.get("verified")), "files": pics}
+    if gone:
+        out["files_gone"] = gone
+    if full:
+        out.update(seen=_json(r.get("seen"), []), message=r.get("message") or None,
+                   notify_now=bool(r.get("notify_now")), told_by=r.get("told_by"),
+                   cost_usd=r.get("cost"), closed=moment(r.get("closed")),
+                   representative_look=media.get("look") if isinstance(media.get("look"), int) else None)
+    return out
+
+
+FAMILIES = ("real", "false")
+
+
+def episodes(day=None, since=None, camera: str | None = None, min_severity=None, family: str | None = None,
+             limit=None) -> dict:
+    """What happened, one episode a happening: those that began on `day` (default today) or since `since`, the
+    newest `limit`, oldest first."""
+    try:
+        if day is not None and since is not None:
+            raise Failed(failure("bad_parameter", "Give `day` or `since`, not both."))
+        n = bounded(limit, "limit", *LIMITS["episodes"])
+        sev = bounded(min_severity, "min_severity", 0, 3, least=0) if min_severity is not None else None
+        if family is not None and family not in FAMILIES:
+            raise Failed(failure("bad_parameter", f"`family` is real or false; not {str(family)[:20]!r}."))
+        if since is not None:
+            t0, t1, named = when(since), None, None
+        else:
+            t0, t1, named = day_window(day)
+        with Reader() as rd:
+            out = {"ok": True, "day": named, "from": moment(t0), "to": moment(t1 if t1 is not None else time.time())}
+            if rd.db is None:
+                return {**out, "episodes": [], "found": 0, "notes": [NO_LEDGER]}
+            where, args = ["t_start>=?"], [t0]
+            if t1 is not None:
+                where.append("t_start<?")
+                args.append(t1)
+            if camera:
+                where.append("camera=?")
+                args.append(str(camera))
+            if sev is not None:
+                where.append("severity>=?")
+                args.append(sev)
+            if family:
+                where.append("family=?")
+                args.append(family)
+            cond = " WHERE " + " AND ".join(where)
+            found = rd.q(f"SELECT COUNT(*) FROM episodes{cond}", args)[0][0]
+            rows = reversed(rd.q(f"SELECT * FROM episodes{cond} ORDER BY t_start DESC, id DESC LIMIT ?", (*args, n)))
+            out.update(episodes=[_episode(dict(r)) for r in rows], found=found)
+            if found > len(out["episodes"]):
+                out["notes"] = [f"{found - len(out['episodes'])} earlier episodes left out (limit {n})."]
+            return out
+    except Failed as f:
+        return f.reply
+
+
+def episode(episode_id) -> dict:
+    """One episode: its fields, its first looks (with the second looks) and the picture that shows it."""
+    try:
+        if isinstance(episode_id, bool) or not isinstance(episode_id, int) and not str(episode_id).isdigit():
+            raise Failed(failure("bad_parameter", "`id` is an episode's number (`id` in diane_episodes)."))
+        eid = int(episode_id)
+        with Reader() as rd:
+            if rd.db is None:
+                raise Failed(failure("no_ledger", NO_LEDGER))
+            rows = rd.q("SELECT * FROM episodes WHERE id=?", (eid,))
+            if not rows:
+                raise Failed(failure("not_found", f"There is no episode {eid}.",
+                                     hint="diane_episodes lists them, with their ids."))
+            ep = _episode(dict(rows[0]), full=True)
+            vs = []
+            if "episode_id" in rd.cols("verdicts"):
+                vs = [dict(r) for r in rd.q("SELECT * FROM verdicts WHERE episode_id=? ORDER BY id", (eid,))]
+            most = LIMITS["episode_looks"]
+            shown = vs if len(vs) <= most else vs[:most // 2] + vs[-(most - most // 2):]
+            second = _seconds(rd, [v["id"] for v in shown])
+            out = {"ok": True, "episode": ep, "looks": [_look(v, second.get(v["id"])) for v in shown],
+                   "looks_found": len(vs)}
+            if len(vs) > len(shown):
+                out["notes"] = [f"{len(vs) - len(shown)} looks in the middle of the episode left out (the first "
+                                f"{most // 2} and the last {most - most // 2} are here); diane_looks with its camera "
+                                f"and `since` gives them."]
+            pic, kind = None, None
+            for k in ("sheet", "picture"):
+                if ep["files"].get(k):
+                    pic, kind = ep["files"][k], k
+                    break
+            if pic is None:                         # a short or open episode: its looks' own pictures
+                for lk in reversed(out["looks"]):
+                    for k in ("sheet", "zoom"):
+                        if lk["pictures"].get(k):
+                            pic, kind = lk["pictures"][k], f"look {lk['id']} {k}"
+                            break
+                    if pic:
+                        break
+            out["picture"] = pic
+            out["picture_kind"] = kind
+            return out
+    except Failed as f:
+        return f.reply
+
+
+# ---------------------------------------------------------------------- status
+
+def status() -> dict:
+    """Today: is Diane running, events by status, looks and real ones per camera, episodes, second looks, money,
+    which cameras she watches."""
+    try:
+        s = config.current()
+        t0, _, day = day_window(None)
+        out = {"ok": True, "day": day, "data": str(config.DATA),
+               "running": {"watcher": lock_held("run.lock"), "session": lock_held("session.lock")},
+               "watched": list(s.cameras) or None}
+        with Reader() as rd:
+            if rd.db is None:
+                return {**out, "events": {}, "cameras": [], "episodes": {"real": 0, "false": 0, "open": 0}, "second_looks": 0,
+                        "spend": {"usd": 0.0, "budget_usd": s.budget_usd_per_day}, "notes": [NO_LEDGER]}
+            out["events"] = {r["status"]: r["n"] for r in rd.q(
+                "SELECT status, COUNT(*) n FROM events WHERE received>? GROUP BY status ORDER BY n DESC", (t0,))}
+            looked = {r["camera"]: (r["n"], r["r"] or 0) for r in rd.q(
+                "SELECT camera, COUNT(*) n, SUM(real) r FROM verdicts WHERE created>? GROUP BY camera", (t0,))}
+            evs = {r["camera"]: r["n"] for r in rd.q(
+                "SELECT camera, COUNT(*) n FROM events WHERE received>? GROUP BY camera", (t0,))}
+            cams = sorted(set(looked) | set(evs), key=lambda c: (-looked.get(c, (0, 0))[0], -evs.get(c, 0), c))
+            out["cameras"] = [{"camera": c, "events": evs.get(c, 0), "looks": looked.get(c, (0, 0))[0],
+                               "real": looked.get(c, (0, 0))[1]} for c in cams]
+            eps = Counter()
+            for r in rd.q("SELECT family, status, COUNT(*) n FROM episodes WHERE t_start>=? GROUP BY 1, 2", (t0,)):
+                eps[r["family"]] += r["n"]
+                if r["status"] == "open":
+                    eps["open"] += r["n"]
+            out["episodes"] = {k: eps.get(k, 0) for k in ("real", "false", "open")}
+            out["second_looks"] = rd.q("SELECT COUNT(*) FROM incidents WHERE created>?", (t0,))[0][0]
+            by = {r["model"]: round(r["c"] or 0, 4) for r in rd.q(
+                "SELECT model, SUM(cost) c FROM spend WHERE day=? GROUP BY model ORDER BY c DESC", (day,))}
+            out["spend"] = {"usd": round(sum(by.values()), 4), "budget_usd": s.budget_usd_per_day, "by_model": by}
+        try:
+            q = json.loads((config.DATA / "quota.json").read_text(encoding="utf-8"))
+            out["subscription"] = {"fullest_window": q.get("used"), "at": moment(q.get("at")),
+                                   "calls": q.get("calls"), "list_usd": q.get("list_usd")}
+        except (OSError, ValueError, AttributeError):
+            pass
+        return out
+    except Failed as f:
+        return f.reply
+
+
+# ---------------------------------------------------------------------- policy and rules
+
+def policy(camera: str | None = None) -> dict:
+    """A camera's policy and the owner's notes about it (and about every camera); without a camera, each camera
+    in short."""
+    from .policy import CAMERA_DEFAULT, Policy, owner_all
+    try:
+        p = Policy.load()
+        notes = owner_all()
+    except (OSError, ValueError) as e:
+        return failure("ledger_unreadable", f"Diane's policy or the owner's notes cannot be read now ({e}).")
+
+    def listed(cam):
+        return [{"since": n.get("since"), "text": n.get("text")} for n in notes.get(cam, []) if isinstance(n, dict)]
+
+    if camera:
+        cam = str(camera)
+        return {"ok": True, "camera": cam, "set": cam in p.data.get("cameras", {}), "policy": p.camera(cam),
+                "owner_notes": listed(cam), "owner_notes_all_cameras": listed("*")}
+    cams = sorted(set(p.data.get("cameras", {})) | {c for c in notes if c != "*"})
+    short = []
+    for cam in cams:
+        c = p.camera(cam)
+        changed = sorted(k for k in CAMERA_DEFAULT if c.get(k) != CAMERA_DEFAULT[k])
+        short.append({"camera": cam, "ignore": len(c["ignore"]), "watch": len(c["watch"]),
+                      "vision_gate": c["vision_gate"], "max_per_10min": c["max_per_10min"],
+                      "instructions": bool(c["instructions"]), "own_severity": bool(c["severity"]),
+                      "changed": changed, "owner_notes": len(listed(cam))})
+    return {"ok": True, "version": p.data.get("version"), "cameras": short,
+            "owner_notes_all_cameras": listed("*")}
+
+
+def rules() -> dict:
+    """How a second look and a message are weighed: the operator's instructions, the message rule, the site's
+    words, and the session's way to answer (what `diane rules` prints)."""
+    from .operator import MESSAGE_RULE, VERIFY_SYSTEM
+    from .policy import site_orders
+    from .cli import DECIDE_SYNTAX
+    parts = {"second_look": VERIFY_SYSTEM.strip(), "messages": MESSAGE_RULE.strip(), "site": site_orders().strip(),
+             "answer": "In Diane's session, the second look's answer is given with: " + DECIDE_SYNTAX}
+    return {"ok": True, **parts, "text": "\n\n".join(parts.values())}

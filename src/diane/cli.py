@@ -1,12 +1,15 @@
 """Diane: the monitoring assistant on Sara.
 
   diane run [--dry]               the standing loop (diane.service); --dry: pictures, detector and ledger, no model
-  diane status                    today: events, what was looked at, verdicts, incidents, money
+  diane status [--json]           today: events, what was looked at, verdicts, incidents, money
   diane review CAMERA             the operator's review of one camera now
   diane morning [--from WHEN]     the summary of the night (default: since 19:00 yesterday)
-  diane last [N]                  the newest verdicts
+  diane last [N] [--camera C] [--since WHEN] [--real] [--json]   the newest verdicts
+  diane episodes [--day DAY | --since WHEN] [--camera C] [--min-severity N] [--family real|false] [--limit N]
+                                  [--json]   what happened, one episode per happening (default: today)
+  diane episode N [--json]        one episode: its fields, its looks, its picture
   diane label VERDICT right|wrong [--what WHAT] [--severity N] [--text TEXT]   the owner's word on a verdict
-  diane policy [CAMERA]           the policy now
+  diane policy [CAMERA] [--json]  the policy now (--json: with the owner's notes; all cameras in short)
   diane note CAMERA [TEXT...]     the owner's facts about a camera (* for all); --clear N removes one
   diane keep EPISODE... | --day DAY   make (again) a real episode's picture, clip and timelapse; the day's gallery
   diane gallery [DAY]             the day's page of real episodes (DATA/reports/DAY.html)
@@ -22,7 +25,9 @@
   diane session start|stop|status|screen|send TEXT   Diane's session: one lasting Claude Code session that takes
                                   the second looks and the chat (src/diane/session.py; `session run` is its host, for
                                   a service)
-  diane rules | case LOOK | decide LOOK ... | say --to WHO TEXT | dev TEXT   the session's commands: the rules of a
+  diane mcp                       the read-only tools of an MCP server on standard input and output, for the
+                                  owner's own AI agent (an app starts it: diane mcp --help)
+  diane rules [--json] | case LOOK | decide LOOK ... | say --to WHO TEXT | dev TEXT   the session's commands: the rules of a
                                   second look, its case, its answer, a message, a word to Diane's developer
 """
 from __future__ import annotations
@@ -41,7 +46,17 @@ from diane.ledger import Ledger, day_of
 from diane.policy import Policy
 
 
+def _print_json(reply: dict) -> None:
+    """A reply of read.py on one line; the exit code says whether it was answered (2: the question was wrong)."""
+    print(json.dumps(reply, ensure_ascii=False))
+    if not reply.get("ok"):
+        sys.exit(2 if reply.get("error") == "bad_parameter" else 1)
+
+
 def cmd_status(a) -> None:
+    if a.json:
+        from diane import read
+        return _print_json(read.status())
     led = Ledger()
     t0 = time.mktime(time.strptime(day_of(), "%Y-%m-%d"))
     rows = led.q("SELECT status, COUNT(*) n FROM events WHERE received>? GROUP BY status", (t0,))
@@ -63,8 +78,22 @@ def cmd_status(a) -> None:
 
 
 def cmd_last(a) -> None:
+    from diane import read
+    if a.json:
+        return _print_json(read.looks(a.camera, a.since, a.real, a.n))
     led = Ledger()
-    for v in reversed(led.q("SELECT * FROM verdicts ORDER BY id DESC LIMIT ?", (a.n,))):
+    where, args = [], []
+    if a.camera:
+        where.append("camera=?"); args.append(a.camera)
+    if a.since:
+        try:
+            where.append("t_from>=?"); args.append(read.when(a.since))
+        except read.Failed as f:
+            sys.exit(f.reply["message"])
+    if a.real:
+        where.append("real=1")
+    cond = (" WHERE " + " AND ".join(where)) if where else ""
+    for v in reversed(led.q(f"SELECT * FROM verdicts{cond} ORDER BY id DESC LIMIT ?", (*args, a.n))):
         print(f"{v['id']:>6} {time.strftime('%m-%d %H:%M:%S', time.localtime(v['t_from']))} {v['camera']:<18} "
               f"{'REAL ' if v['real'] else 'false'} s{v['severity']} c{v['confidence']:.2f} {v['what']:<16} "
               f"{v['label']} | {v['reason']}")
@@ -81,11 +110,72 @@ def cmd_label(a) -> None:
 
 
 def cmd_policy(a) -> None:
+    if a.json:
+        from diane import read
+        return _print_json(read.policy(a.camera))
     p = Policy.load()
     if a.camera:
         print(json.dumps(p.camera(a.camera), indent=2, ensure_ascii=False))
     else:
         print(json.dumps(p.data, indent=2, ensure_ascii=False))
+
+
+def _span(e: dict) -> str:
+    a, b = e["start"], e["last"]
+    if not a:
+        return "?"
+    same = b and a["time"][:10] == b["time"][:10]
+    return f"{a['time'][5:16]}~{(b['time'][11:16] if same else b['time'][5:16]) if b else '?'}"
+
+
+def cmd_episodes(a) -> None:
+    from diane import read
+    reply = read.episodes(a.day, a.since, a.camera, a.min_severity, a.family, a.limit)
+    if a.json or not reply.get("ok"):
+        return _print_json(reply) if a.json else sys.exit(reply["message"])
+    for e in reply["episodes"]:
+        marks = [e["family"], f"s{e['severity']}", f"{e['events']} events", f"{e['looks']} looks"]
+        marks += [e["status"]] if e["status"] != "closed" else []
+        marks += ["verified"] if e["verified"] else []
+        label = e["label"] or next(iter(e["labels"]), "") or "?"
+        print(f"ep{e['id']:<6} {_span(e)} {e['camera']:<18} {' '.join(marks):<34} {label}"
+              + (f" | {e['report']}" if e["report"] else ""))
+    for n in reply.get("notes") or []:
+        print(n)
+    if not reply["episodes"] and not reply.get("notes"):
+        print("no episode began " + (f"on {reply['day']}" if reply["day"] else f"since {reply['from']['time']}"))
+
+
+def cmd_episode(a) -> None:
+    from diane import read
+    reply = read.episode(a.id)
+    if a.json or not reply.get("ok"):
+        return _print_json(reply) if a.json else sys.exit(reply["message"])
+    e = reply["episode"]
+    print(f"ep{e['id']} {e['camera']} {e['family']} {e['status']}{' verified' if e['verified'] else ''}: "
+          f"{_span(e)} ({e['seconds']:.0f} s), {e['events']} events, {e['looks']} looks, severity {e['severity']}"
+          + (f", up to {e['max_count']}" if e["max_count"] else ""))
+    print(f"label: {e['label'] or '?'}; first looks: " + ", ".join(f"{k} {n}" for k, n in e["labels"].items()))
+    if e["seen"]:
+        print("the local models saw: " + ", ".join(e["seen"]))
+    for name in ("report", "message"):
+        if e.get(name):
+            print(f"{name}: {e[name]}")
+    for name, path in e["files"].items():
+        print(f"{name}: {path}")
+    if e.get("files_gone"):
+        print("gone from the disk: " + ", ".join(e["files_gone"]))
+    print(f"looks ({reply['looks_found']}):")
+    for v in reply["looks"]:
+        s2 = v["second_look"]
+        conf = f"c{v['confidence']:.2f}" if v["confidence"] is not None else "c?"
+        print(f"{v['id']:>6} {v['from']['time'][5:19] if v['from'] else '?':<14} {'REAL ' if v['real'] else 'false'} "
+              f"s{v['severity']} {conf} {v['label']}"
+              + (f" | second look: {'confirmed' if s2['confirmed'] else 'rejected'} s{s2['severity']} {s2['label']}"
+                 if s2 else ""))
+    for n in reply.get("notes") or []:
+        print(n)
+    print(f"picture: {reply['picture'] or '(none on the disk)'}")
 
 
 def cmd_morning(a) -> None:
@@ -478,6 +568,11 @@ def _operator():
 
 
 def cmd_rules(a) -> None:
+    if a.json:
+        from diane import read
+        reply = read.rules()
+        reply.pop("text")
+        return _print_json(reply)
     from diane.operator import MESSAGE_RULE, VERIFY_SYSTEM
     from diane.policy import site_orders
     print(VERIFY_SYSTEM.strip(), MESSAGE_RULE.strip(), site_orders().strip(),
@@ -604,19 +699,34 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%m-%d %H:%M:%S")
     logging.getLogger("httpx2").setLevel(logging.WARNING)
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    if sys.argv[1:2] == ["mcp"]:                # its own options (--help), and nothing else before it
+        from diane import mcp
+        sys.exit(mcp.main(sys.argv[2:]))
     ap = argparse.ArgumentParser(prog="diane", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("run"); p.add_argument("--dry", action="store_true"); p.set_defaults(f=cmd_run)
-    sub.add_parser("status").set_defaults(f=cmd_status)
+    p = sub.add_parser("status"); p.add_argument("--json", action="store_true"); p.set_defaults(f=cmd_status)
     p = sub.add_parser("review"); p.add_argument("camera"); p.set_defaults(f=cmd_review)
     p = sub.add_parser("morning"); p.add_argument("--since"); p.set_defaults(f=cmd_morning)
-    p = sub.add_parser("last"); p.add_argument("n", nargs="?", type=int, default=20); p.set_defaults(f=cmd_last)
+    p = sub.add_parser("last"); p.add_argument("n", nargs="?", type=int, default=20)
+    p.add_argument("--camera"); p.add_argument("--since", help="a time ago (-2h), a time of day (14:03), a date")
+    p.add_argument("--real", action="store_true", help="only looks that found something real")
+    p.add_argument("--json", action="store_true"); p.set_defaults(f=cmd_last)
+    p = sub.add_parser("episodes", help="what happened, one episode per happening (default: those that began today)")
+    p.add_argument("--day", help="YYYY-MM-DD, today or yesterday"); p.add_argument("--since")
+    p.add_argument("--camera"); p.add_argument("--min-severity", type=int); p.add_argument("--family", choices=["real", "false"])
+    p.add_argument("--limit", type=int); p.add_argument("--json", action="store_true"); p.set_defaults(f=cmd_episodes)
+    p = sub.add_parser("episode", help="one episode: its fields, its looks, its picture"); p.add_argument("id", type=int)
+    p.add_argument("--json", action="store_true"); p.set_defaults(f=cmd_episode)
+    sub.add_parser("mcp", help="the read-only tools of an MCP server on standard input and output (an AI app starts "
+                              "it; main() runs it before this parser)")
     p = sub.add_parser("label"); p.add_argument("verdict", type=int); p.add_argument("word", choices=["right", "wrong"])
     p.add_argument("--what"); p.add_argument("--severity", type=int); p.add_argument("--text"); p.set_defaults(f=cmd_label)
     p = sub.add_parser("note", help="the owner's facts about a camera (* for all); --clear N removes one")
     p.add_argument("camera"); p.add_argument("text", nargs="*"); p.add_argument("--clear", type=int)
     p.set_defaults(f=cmd_note)
-    p = sub.add_parser("policy"); p.add_argument("camera", nargs="?"); p.set_defaults(f=cmd_policy)
+    p = sub.add_parser("policy"); p.add_argument("camera", nargs="?"); p.add_argument("--json", action="store_true")
+    p.set_defaults(f=cmd_policy)
     p = sub.add_parser("keep"); p.add_argument("episodes", nargs="*", type=int); p.add_argument("--day")
     p.set_defaults(f=cmd_keep)
     p = sub.add_parser("gallery"); p.add_argument("day", nargs="?"); p.set_defaults(f=cmd_gallery)
@@ -633,7 +743,8 @@ def main() -> None:
     sub.add_parser("init", help="a first settings file, from the example, in Diane's data folder").set_defaults(f=cmd_init)
     p = sub.add_parser("migrate", help="move what the checkout's data/ kept (Diane before 2026-12-19) to Diane's data folder")
     p.add_argument("--dry-run", action="store_true"); p.set_defaults(f=cmd_migrate)
-    sub.add_parser("rules", help="how second looks and messages are weighed (for Diane's session)").set_defaults(f=cmd_rules)
+    p = sub.add_parser("rules", help="how second looks and messages are weighed (for Diane's session)")
+    p.add_argument("--json", action="store_true"); p.set_defaults(f=cmd_rules)
     p = sub.add_parser("case", help="a second look's case: text and pictures"); p.add_argument("look", type=int)
     p.set_defaults(f=cmd_case)
     p = sub.add_parser("decide", help="a second look's answer (Diane's session)"); p.add_argument("look", type=int)
