@@ -67,12 +67,14 @@ tmux -L "$sock" -f /dev/null new-session -d -s operator -x 200 -y 50 -c "$folder
 echo "operator-session: started in tmux -L $sock (conversation $(cat "$state/session-id"))"
 
 # A dialog waits for a person (trust, sign-in): one plain word to the developer, once; nothing is answered here.
+# Only the dialogs' own words, at the foot of the screen: the conversation above shows any words (Claude Code's
+# note after an idle compaction says "before the prompt cache expired"; a reply may name /login).
 told=""
 while tmux -L "$sock" has-session -t operator 2>/dev/null; do
     sleep 10
-    screen=$(tmux -L "$sock" capture-pane -p -t operator 2>/dev/null | tail -n 25)
+    screen=$(tmux -L "$sock" capture-pane -p -t operator 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 12)
     case "$screen" in
-        *"rust this folder"*|*"Do you trust"*|*"/login"*|*"Please log in"*|*"expired"*)
+        *"rust this folder"*|*"Do you trust the files"*|*"Please run /login"*|*"Select login method"*)
             if [ -z "$told" ]; then
                 told=1
                 msg="the operator's session waits for a person (a trust question or the sign-in): attach with tmux -L $sock attach"
