@@ -13,7 +13,7 @@
 # when it is missing this script writes it from `diane session deny`, the hosted session's rules; one that is there is
 # never written over. Answers no dialog: the first time, the owner attaches once and answers the trust question himself.
 # Environment: DIANE_TMUX (the tmux socket's name, default diane-operator), DIANE_REMOTE_CONTROL=1 (Remote Control on;
-# off by default), DIANE_BOOT (the first words of a fresh conversation).
+# off by default; a name instead of 1, letters, digits, - and _, is the name it shows in claude.ai and the Claude app), DIANE_BOOT (the first words of a fresh conversation).
 set -u
 folder=$(cd "${1:?usage: operator-session.sh FOLDER [MODEL] [EFFORT]}" && pwd) || exit 2
 model=${2-}
@@ -43,7 +43,12 @@ export PATH="$PATH:$(dirname "$claude")"
 flags="--permission-mode auto --strict-mcp-config"
 [ -n "$model" ] && flags="$flags --model $model"
 [ -n "$effort" ] && flags="$flags --effort $effort"
-[ "${DIANE_REMOTE_CONTROL:-0}" = 1 ] && flags="$flags --remote-control"
+case "${DIANE_REMOTE_CONTROL:-0}" in
+    0|"") ;;
+    1) flags="$flags --remote-control" ;;
+    *[!A-Za-z0-9_-]*) echo "operator-session: DIANE_REMOTE_CONTROL is 1 or a name of letters, digits, - and _" >&2; exit 2 ;;
+    *) flags="$flags --remote-control $DIANE_REMOTE_CONTROL" ;;
+esac
 
 # The exact conversation when there is one; fresh with the first words when there is none, or when resuming it ends
 # within 30 s (a conversation Claude Code cannot open). A fresh id is kept before it starts.
