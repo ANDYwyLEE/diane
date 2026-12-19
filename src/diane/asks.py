@@ -156,7 +156,8 @@ NOT_OUT = re.compile(r": 4\d\d\b|Errno (111|101|113|-2|-3|-5)\b|Connection refus
 def surely_not_sent(result: str) -> bool:
     """A send's "error: ..." that says it did not go out: Telegram answered with a refusal (4xx), or there was no
     connection at all. A timeout, a server error after the retry, or a command that failed may have delivered."""
-    return bool(NOT_OUT.search(result or ""))
+    from .notify import PART_OUT
+    return PART_OUT not in (result or "") and bool(NOT_OUT.search(result or ""))
 
 
 def finish(led, ask_id: int, token: str, by: str, outcome: dict) -> bool:
@@ -248,8 +249,8 @@ def abandoned(led, now: float | None = None) -> list:
     """Chat rows whose answer was going out when its holder stopped: whether it arrived is unknown. Closed as
     unknown (never answered again) and said in the log; the rows."""
     now = time.time() if now is None else now
-    rows = led.q("SELECT * FROM asks WHERE sending IS NOT NULL AND done IS NULL AND until < ?", (now,))
-    for r in rows:
+    closed = []
+    for r in led.q("SELECT * FROM asks WHERE sending IS NOT NULL AND done IS NULL AND until < ?", (now,)):
         with led.lock:
             n = led.db.execute("UPDATE asks SET done=?, answered_by='unknown', outcome=? WHERE id=? AND done IS NULL "
                                "AND until < ?", (now, _j({"what": "an answer was going out when its sender stopped: "
@@ -257,7 +258,8 @@ def abandoned(led, now: float | None = None) -> list:
         if n:
             log.warning("%s: an answer was going out when its sender stopped (%s): not answered again; whether it "
                         "arrived is unknown", name_of(r), role(r["holder"]))
-    return rows
+            closed.append(r)
+    return closed
 
 
 # ---------------------------------------------------------------------- what the operator reads

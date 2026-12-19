@@ -776,7 +776,15 @@ class Listener:
         speaker = q.who.split(",")[0] if q.who else "owner" if q.owner else "member"
         hist.append((speaker, (q.text + " " + q.heard).strip()[:500] or "(a picture)"))
         hist.append(("Diane", out.text[:500]))
-        self.send(q.chat, mid, out, typing)
+        try:
+            self.send(q.chat, mid, out, typing)
+        except Exception as e:
+            if aid is not None and asks.surely_not_sent(f"error: {e}"):     # nothing went out: open again
+                asks.unsend(self.ledger, aid, token)
+                asks.set_due(self.ledger, aid, time.time() + asks.RETRY_S)
+                log.warning("chat: the answer to message %s did not go out (%s): asked again in a minute", aid,
+                            self.bot.mask(str(e))[:160])
+            raise
         from . import session
         session.typing_stop(q.chat)
         if aid is not None:
@@ -794,7 +802,12 @@ class Listener:
                 log.warning("chat: fallback: %s", self.bot.mask(str(e))[:200])
 
     def sweep(self, now: float | None = None) -> None:
-        asks.abandoned(self.ledger, now)
+        for r in asks.abandoned(self.ledger, now):
+            if self.session is not None:            # the operator hears it, not only in diane pending
+                by = {"fallback": "the chat model", "operator": "your answer"}.get(asks.role(r["holder"]), "an answer")
+                self.session.submit(f"[Diane] {asks.name_of(r)}: {by} was going out when it failed; whether it "
+                                    f"arrived is unknown, and it is not answered again (diane say --correct "
+                                    f"{r['id']} ... to say it once more)")
         now = time.time() if now is None else now
         for r in self.ledger.q("SELECT * FROM asks WHERE kind='message' AND done IS NULL AND due <= ? AND "
                                "question IS NOT NULL AND sending IS NULL AND (holder IS NULL OR until < ?) "
@@ -878,6 +891,16 @@ class Listener:
         return True
 
     def send(self, chat: str, mid: int | None, out: Out, typing: Typing | None = None) -> None:
+        """The answer in as many calls as it needs; a failure after the first went out says so (notify.PART_OUT)."""
+        parts: list = []
+        try:
+            self._send(chat, mid, out, typing, parts)
+        except notify.NotifyError as e:
+            if parts:
+                raise notify.NotifyError(f"{notify.PART_OUT}: {e}") from None
+            raise
+
+    def _send(self, chat: str, mid: int | None, out: Out, typing: Typing | None, parts: list) -> None:
         ref = {"chat_answer": True, "episodes": out.episodes}
         photos = [p for p in out.photos if Path(p[0]).exists()]
         if len(photos) == 1 and len(out.text) <= notify.CAPTION_MAX - 60 and not out.videos:
@@ -885,21 +908,26 @@ class Listener:
             if typing:
                 typing.what = "upload_photo"
             ids = self.bot.file("sendPhoto", "photo", chat, path, "image/jpeg", f"{out.text}\n— {cap}", mid)
+            parts.append(1)
             self.notifier.remember(chat, ids, {**ref, **r}, "chat")
             return
         if out.text:
-            self.notifier.remember(chat, self.bot.text(chat, out.text, mid), ref, "chat")
+            ids = self.bot.text(chat, out.text, mid)
+            parts.append(1)
+            self.notifier.remember(chat, ids, ref, "chat")
         if photos and typing:
             typing.what = "upload_photo"
         for path, cap, r in photos:
-            self.notifier.remember(chat, self.bot.file("sendPhoto", "photo", chat, path, "image/jpeg", cap), r,
-                                   "chat")
+            ids = self.bot.file("sendPhoto", "photo", chat, path, "image/jpeg", cap)
+            parts.append(1)
+            self.notifier.remember(chat, ids, r, "chat")
         if out.videos and typing:
             typing.what = "upload_video"
         for path, cap, r in out.videos:
             if Path(path).exists() and Path(path).stat().st_size <= notify.VIDEO_MAX:
-                self.notifier.remember(chat, self.bot.file("sendVideo", "video", chat, path, "video/mp4", cap,
-                                                           supports_streaming="true"), r, "chat")
+                ids = self.bot.file("sendVideo", "video", chat, path, "video/mp4", cap, supports_streaming="true")
+                parts.append(1)
+                self.notifier.remember(chat, ids, r, "chat")
 
     def command(self, chat: str, mid: int | None, text: str, lang: str = "") -> bool:
         """The free commands; False: not one of them (the text goes to the model)."""

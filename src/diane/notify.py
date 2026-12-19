@@ -87,6 +87,9 @@ class Item:
                                     # no title); the title stays for digests and records
 
 
+PART_OUT = "after a part went out"     # a NotifyError's head when a message in several calls failed after the first
+
+
 class NotifyError(Exception):
     """A channel could not deliver; the message is the short reason shown after "error: "."""
 
@@ -544,7 +547,10 @@ class TelegramChannel(Channel):
             return self._id(self._call("sendMessage", payload={"chat_id": self._chat, "text": cut(text, TEXT_MAX),
                                                               **({"reply_parameters": reply} if reply else {})}))
         if caption != text:
-            ids += self._text(item.text or text)
+            try:
+                ids += self._text(item.text or text)
+            except NotifyError as e:                # the picture went out: the rest failing is no "not sent"
+                raise NotifyError(f"{PART_OUT}: {e}") from None
         return ids
 
     def deliver_digest(self, items: list[Item], now: float, words: str | None = None,

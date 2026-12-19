@@ -657,3 +657,33 @@ def test_close_ends_a_message_without_a_word_and_take_can_say_one(stub, env):
     assert d.returncode == 0 and len(said(env)) == 2
     lis.sweep(now=time.time() + 2000)
     assert "sendMessage" not in stub.methods() and not asks.streak(led)
+
+
+def test_the_chat_models_answer_that_did_not_go_out_is_asked_again_and_an_unknown_one_is_told(stub, env):
+    from diane import asks, notify
+    promised(env, chat_answer_s=300)
+    lis, led, n = listener(stub, FakeModel(plan(reply="All quiet."), plan(reply="All quiet.")))
+    lis.session = op = FakeOperator()
+    aid = handed(lis, "anything at the gate?", mid=51)
+    real, fails = lis.send, []
+
+    def once(*a, **k):
+        if not fails:
+            fails.append(1)
+            raise notify.NotifyError("sendMessage: [Errno 111] Connection refused")
+        return real(*a, **k)
+    lis.send = once
+    with pytest.raises(notify.NotifyError):
+        lis.sweep(now=time.time() + 301)
+    r = asks.get(led, aid)
+    assert r["done"] is None and r["sending"] is None and r["due"] > time.time() + asks.RETRY_S - 5
+    lis.sweep(now=time.time() + asks.RETRY_S + 1)
+    assert [c["json"]["text"] for c in stub.calls if c["method"] == "sendMessage"] == ["All quiet."]
+    assert asks.get(led, aid)["answered_by"] == "the chat model"
+    assert not asks.surely_not_sent(f"error: NotifyError: {notify.PART_OUT}: sendMessage: [Errno 111] Connection refused")
+    a2 = handed(lis, "and the pond?", mid=52)                            # a send that may have arrived
+    token = asks.claim(led, a2, "operator")
+    assert asks.sending(led, a2, token)
+    lis.sweep(now=time.time() + asks.SEND_HOLD_S + 5)
+    assert asks.get(led, a2)["answered_by"] == "unknown"
+    assert op.lines[-1].startswith(f"[Diane] message {a2}") and "unknown" in op.lines[-1]

@@ -906,7 +906,8 @@ def main() -> None:
     p.add_argument("--free", action="store_true", help="your own word, not an answer: never refused")
     p.add_argument("--owner-asked", action="store_true",
                    help="the owner asked for this message in his private chat (in the last 30 "
-                        "minutes): it may go to a channel that takes no announcement now; logged")
+                        "minutes): it may go to a channel that takes no announcement now; logged. It is your own "
+                        "word and closes nothing: to answer an open question with his OK, give --answer ASK too")
     p.set_defaults(f=cmd_say)
     p = sub.add_parser("take", help="hold an open message (ASK) or look (--look N) a few minutes more")
     p.add_argument("ask", type=int, nargs="?"); p.add_argument("--look", type=int)
