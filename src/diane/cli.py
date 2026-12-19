@@ -43,6 +43,7 @@ import time
 from pathlib import Path
 
 from diane import config
+from diane.commands import DECIDE_SYNTAX
 from diane.ledger import Ledger, day_of
 from diane.policy import Policy
 
@@ -557,10 +558,6 @@ def cmd_migrate(a) -> None:
         print(f"left where it is (that name is at the new place too): {x}   <- Diane no longer looks there: "
               f"keep one of the two by hand")
     print("done: start Diane and its session again")
-
-
-DECIDE_SYNTAX = ('diane decide N --confirmed|--rejected --severity 0-3 --label "..." --report "..." --message "..." '
-                 '[--notify-now] [--ongoing] [--best sheet|zoom|around|now]')
 
 
 def _operator():

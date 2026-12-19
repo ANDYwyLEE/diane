@@ -523,7 +523,7 @@ def rules() -> dict:
     words, and the session's way to answer (what `diane rules` prints)."""
     from .operator import MESSAGE_RULE, VERIFY_SYSTEM
     from .policy import site_orders
-    from .cli import DECIDE_SYNTAX
+    from .commands import DECIDE_SYNTAX
     parts = {"second_look": VERIFY_SYSTEM.strip(), "messages": MESSAGE_RULE.strip(), "site": site_orders().strip(),
              "answer": "In Diane's session, the second look's answer is given with: " + DECIDE_SYNTAX}
     return {"ok": True, **parts, "text": "\n\n".join(parts.values())}
