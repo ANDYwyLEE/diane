@@ -108,7 +108,11 @@ def small(path) -> str | None:
 
 
 def existing(path) -> str | None:
-    return str(Path(path).resolve()) if path and Path(path).is_file() else None
+    """Where a file the ledger names is now (absolute; one named before the data folder moved is found in the new
+    one), or None when it is gone."""
+    from .read import placed
+    at = placed(str(path)) if path else None
+    return str(Path(at).resolve()) if at else None
 
 
 def quote(arg: str) -> str:
