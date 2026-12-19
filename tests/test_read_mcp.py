@@ -487,3 +487,13 @@ def test_a_file_named_jpg_that_is_no_jpeg_is_not_sent(tmp_path):
     p.write_bytes(b"not a picture")
     block, note = mcp.jpeg(str(p))
     assert block is None and "not a JPEG" in note
+
+
+def test_a_time_ago_after_since_is_one_argument_on_every_python():
+    """argparse before Python 3.14 refuses `--since -2h` (a value that begins with `-`): the line is joined first."""
+    from diane import cli
+    assert cli.time_values(["episodes", "--since", "-2h", "--json"]) == ["episodes", "--since=-2h", "--json"]
+    assert cli.time_values(["last", "--since", "-30m"]) == ["last", "--since=-30m"]
+    assert cli.time_values(["last", "--since", "14:03", "--real"]) == ["last", "--since", "14:03", "--real"]
+    assert cli.time_values(["episodes", "--since", "--json"]) == ["episodes", "--since", "--json"]
+    assert cli.time_values(["morning", "--since"]) == ["morning", "--since"]

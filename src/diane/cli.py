@@ -37,6 +37,7 @@ import json
 import logging
 import os
 import shutil
+import re
 import sys
 import time
 from pathlib import Path
@@ -689,6 +690,23 @@ def cmd_session(a) -> None:
         print("sent" if se.submit(line if line.startswith("[") else "[Diane] " + line) else "not running")
 
 
+AGO = re.compile(r"-\d+(?:\.\d+)?[a-z]*")       # a time ago: -30m, -2h, -3d
+
+
+def time_values(argv: list[str]) -> list[str]:
+    """`--since -2h` as `--since=-2h`: argparse before Python 3.14 takes a value that begins with `-` for an option
+    and refuses the line."""
+    out, i = [], 0
+    while i < len(argv):
+        if argv[i] == "--since" and i + 1 < len(argv) and AGO.fullmatch(argv[i + 1]):
+            out.append(f"--since={argv[i + 1]}")
+            i += 2
+        else:
+            out.append(argv[i])
+            i += 1
+    return out
+
+
 def main() -> None:
     for stream in (sys.stdout, sys.stderr):     # Windows' pipes speak cp1252: every word Diane prints is UTF-8
         if (getattr(stream, "encoding", "") or "").lower().replace("-", "") != "utf8":
@@ -769,7 +787,7 @@ def main() -> None:
     p = sub.add_parser("session", help="Diane's session (run: its host, in the foreground)")
     p.add_argument("action", choices=["start", "stop", "status", "screen", "send", "run"])
     p.add_argument("text", nargs="*"); p.set_defaults(f=cmd_session)
-    a = ap.parse_args()
+    a = ap.parse_args(time_values(sys.argv[1:]))
     from diane import words
     words.load_all()
     a.f(a)
