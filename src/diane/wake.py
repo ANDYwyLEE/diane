@@ -365,16 +365,6 @@ class Wake:
         """The item whole in DATA/items/<id>.json (0600, in a 0700 folder) and its row of asks: the look's or the
         message's, or a row of its own for a word that asks nothing. `diane wait` and a wake command hand on its
         path; the file stays ITEMS_KEEP_S."""
-        d = config.DATA / ITEMS
-        d.mkdir(parents=True, exist_ok=True)
-        os.chmod(d, 0o700)
-        path = d / f"{obj['id']}.json"
-        obj["file"] = str(path)
-        tmp = d / f".{obj['id']}.tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(obj, f, ensure_ascii=False)
-        os.replace(tmp, path)
         led = self.ledger()
         if obj.get("kind") == "second_look" and obj.get("look_id"):
             aid = asks.open_(led, "look", asks.key_look(obj["look_id"]), look=int(obj["look_id"]))[0]
@@ -382,6 +372,16 @@ class Wake:
             aid = int(obj["ask"])
         else:
             aid = asks.open_(led, "word")[0]
+        d = config.DATA / ITEMS
+        d.mkdir(parents=True, exist_ok=True)
+        os.chmod(d, 0o700)
+        path = d / f"{aid}-{obj['id']}.json"           # the row's number first: unique whoever made the item
+        obj["file"] = str(path)
+        tmp = d / f".{aid}.tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(obj, f, ensure_ascii=False)
+        os.replace(tmp, path)
         led.update("asks", aid, item=obj["id"], path=str(path))
         obj["_ask"] = aid
         if next(_seq) % 50 == 0:
@@ -410,9 +410,9 @@ class Wake:
         obj["skill"] = skill()
         self.remember(obj)
         self.keep_item(obj)
-        if self.program() is None:
+        if self.program() is None or (self.s.session_listen and listening()):
             obj.pop("_ask", None)
-            return True                         # nothing to run: `diane wait` hands it on
+            return True                         # `diane wait` hands it on; the wake command is for when nobody listens
         self.q.put(obj)
         with self.lock:
             if self.thread is None or not self.thread.is_alive():

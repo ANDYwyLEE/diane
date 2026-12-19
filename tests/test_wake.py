@@ -533,3 +533,63 @@ def test_take_holds_a_look_off_the_fallback_and_pending_tells_what_went_without_
     assert dec.returncode == 0 and led.second_look(v1)["label"] == "a shadow"
     again = diane_cmd("take", "--look", str(v1))
     assert again.returncode == 3 and "already answered by the operator" in again.stderr
+
+
+def test_items_made_in_the_same_second_by_two_processes_keep_their_own_files(tmp_path, monkeypatch):
+    import itertools
+    from diane import asks, wake
+    s = settings(tmp_path, session_wake="", session_listen=True)
+    d, led, ep, (v1, v2) = world(tmp_path, s)
+    monkeypatch.setattr(time, "time", lambda: 1797658105.4)          # one second, two counters starting at 1
+    paths = []
+    for v in (v1, v2):
+        monkeypatch.setattr(wake, "_seq", itertools.count(1))
+        row = led.q("SELECT * FROM verdicts WHERE id=?", (v,))[0]
+        obj = {**d.look_wake(row), "id": "w1797658105-1"}
+        d.session.keep_item(obj)
+        paths.append(obj["file"])
+    assert paths[0] != paths[1]
+    assert [json.loads(Path(p).read_text())["look_id"] for p in paths] == [v1, v2]
+
+
+def test_diane_wait_ends_when_the_program_that_started_it_is_gone(tmp_path):
+    import signal
+    sh = subprocess.Popen(["sh", "-c", f"{sys.executable} -m diane wait --timeout 60 & echo $!; sleep 60"],
+                          stdout=subprocess.PIPE, text=True)
+    pid = int(sh.stdout.readline())
+    time.sleep(1.5)
+    sh.send_signal(signal.SIGKILL)                          # the agent crashes; its child is left behind
+    sh.wait(5)
+    t0 = time.time()
+    while time.time() - t0 < 10:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        try:
+            os.waitpid(pid, os.WNOHANG)
+        except ChildProcessError:
+            pass
+        time.sleep(0.2)
+    else:
+        pytest.fail("diane wait outlived the program that started it")
+
+
+def test_the_tmux_wake_command_types_nothing_when_it_cannot_reach_a_pane(tmp_path):
+    script = ROOT / "examples" / "wake-tmux.py"
+    kept = tmp_path / "data" / "items" / "1-w1-1.json"
+    kept.parent.mkdir(parents=True)
+    kept.write_text("{}")
+    def run(item):
+        return subprocess.run([sys.executable, str(script), "--socket", f"diane-test-none-{os.getpid()}",
+                               "--target", "operator"], input=json.dumps(item), capture_output=True, text=True)
+    assert run({"kind": "second_look"}).returncode == 2                         # no file Diane kept
+    assert run({"kind": "second_look", "file": str(tmp_path / "x; rm -rf ~.json")}).returncode == 2
+    r = run({"kind": "second_look", "file": str(kept)})
+    assert r.returncode == 3 and ("no pane" in r.stderr or "tmux" in r.stderr)
+    from importlib.util import module_from_spec, spec_from_file_location
+    spec = spec_from_file_location("wake_tmux", script)
+    m = module_from_spec(spec)
+    spec.loader.exec_module(m)
+    assert m.box_text("──\n❯ \n──\n  ⏵⏵ auto mode on") == ""
+    assert m.box_text("──\n❯ Please also check the pon\n──") == "Please also check the pon"

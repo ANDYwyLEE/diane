@@ -636,8 +636,11 @@ def cmd_wait(a) -> None:
     led = Ledger()
     beat = config.DATA / wake.WAIT_BEAT
     t0 = time.time()
+    parent, above = os.getppid(), _ancestors(os.getppid(), 2)
     try:
         while True:
+            if os.getppid() != parent or not all(_alive(p) for p in above):   # its agent is gone (a crash, an end
+                sys.exit("diane wait: the program that started it ended")      # that left its shell behind)
             beat.touch()
             r = next_item(led)
             if r is not None:
@@ -658,6 +661,31 @@ def cmd_wait(a) -> None:
     finally:
         beat.touch()
         held.close()
+
+
+def _ancestors(pid: int, n: int) -> list[int]:
+    """The parent's parents (Linux: /proc), n levels: an agent's shell may outlive the agent."""
+    out = []
+    for _ in range(n):
+        try:
+            with open(f"/proc/{pid}/stat", encoding="ascii", errors="replace") as f:
+                pid = int(f.read().rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            break
+        if pid <= 1:
+            break
+        out.append(pid)
+    return out
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
 
 
 def next_item(led):

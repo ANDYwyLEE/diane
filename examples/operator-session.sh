@@ -1,0 +1,73 @@
+#!/bin/sh
+# Diane's operator as an ordinary interactive Claude Code session in a tmux server of its own: an example for owners,
+# not part of Diane. The owner attaches to it (tmux -L diane-operator attach) and uses it as his console; Diane wakes it
+# by nothing more than a background `diane wait` the session runs itself (docs/OPERATOR.md). Every promise of an answer
+# is kept by Diane's ledger, not by this script: when the session is away, the fallback answers.
+#
+#   operator-session.sh FOLDER [MODEL] [EFFORT]        (in the foreground: it ends when Claude Code ends)
+#
+# FOLDER is the operator's folder: its CLAUDE.md (the owner's agent writes it from skills/diane-operator/SKILL.md;
+# this script never writes into it), and .claude/settings.json, which carries the deny rules (secrets, Diane's code,
+# git push, sudo; `diane session` writes the same rules for its hosted session). Answers no dialog: the first time, the
+# owner attaches once and answers the folder's trust question himself.
+# Environment: DIANE_TMUX (the tmux socket's name, default diane-operator), DIANE_REMOTE_CONTROL=1 (Remote Control on;
+# off by default), DIANE_BOOT (the first words of a fresh conversation).
+set -u
+folder=$(cd "${1:?usage: operator-session.sh FOLDER [MODEL] [EFFORT]}" && pwd) || exit 2
+model=${2:-opus}
+effort=${3-high}
+sock=${DIANE_TMUX:-diane-operator}
+state="$folder/.operator"
+boot=${DIANE_BOOT:-"[Diane] You start as Diane's operator: read CLAUDE.md, run diane rules and diane pending, then run diane wait in the background."}
+mkdir -p "$state" && chmod 700 "$state"
+
+# One process per conversation: a second launcher (a second unit, a hand start) stops here.
+exec 9>"$state/lock"
+flock -n 9 || { echo "operator-session: another launcher holds $state/lock" >&2; exit 1; }
+tmux -L "$sock" has-session -t operator 2>/dev/null && { echo "operator-session: tmux $sock already runs" >&2; exit 1; }
+
+# The owner's subscription and nothing of a Claude Code session that may have started this script.
+unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDECODE
+for v in $(env | sed -n 's/^\(CLAUDE_[A-Z0-9_]*\)=.*/\1/p'); do unset "$v"; done
+export DISABLE_AUTOUPDATER=1
+claude=$(command -v claude || echo "$HOME/.local/bin/claude")
+export PATH="$PATH:$(dirname "$claude")"
+
+flags="--model $model --permission-mode auto --strict-mcp-config"
+[ -n "$effort" ] && flags="$flags --effort $effort"
+[ "${DIANE_REMOTE_CONTROL:-0}" = 1 ] && flags="$flags --remote-control"
+
+# The exact conversation when there is one; fresh with the first words when there is none, or when resuming it ends
+# within 30 s (a conversation Claude Code cannot open). A fresh id is kept before it starts.
+if [ -s "$state/session-id" ]; then
+    id=$(cat "$state/session-id")
+    run="t=\$(date +%s); '$claude' $flags --resume $id \"\$DIANE_RESUME\"; [ \$((\$(date +%s) - t)) -ge 30 ] && exit 0"
+    run="$run; n=\$(cat /proc/sys/kernel/random/uuid); echo \$n > '$state/session-id'"
+    run="$run; exec '$claude' $flags --session-id \$n \"\$DIANE_BOOT\""
+else
+    id=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen)
+    echo "$id" > "$state/session-id"
+    run="exec '$claude' $flags --session-id $id \"\$DIANE_BOOT\""
+fi
+export DIANE_BOOT="$boot" DIANE_RESUME="[Diane] You were restarted: run diane pending, then start diane wait in the background."
+tmux -L "$sock" -f /dev/null new-session -d -s operator -x 200 -y 50 -c "$folder" "$run" || exit 1
+echo "operator-session: started in tmux -L $sock (conversation $(cat "$state/session-id"))"
+
+# A dialog waits for a person (trust, sign-in): one plain word to the developer, once; nothing is answered here.
+told=""
+while tmux -L "$sock" has-session -t operator 2>/dev/null; do
+    sleep 10
+    screen=$(tmux -L "$sock" capture-pane -p -t operator 2>/dev/null | tail -n 25)
+    case "$screen" in
+        *"rust this folder"*|*"Do you trust"*|*"/login"*|*"Please log in"*|*"expired"*)
+            if [ -z "$told" ]; then
+                told=1
+                msg="the operator's session waits for a person (a trust question or the sign-in): attach with tmux -L $sock attach"
+                echo "operator-session: $msg" >&2
+                command -v diane >/dev/null && diane dev "$msg" >/dev/null 2>&1
+            fi ;;
+        *) told="" ;;
+    esac
+done
+echo "operator-session: Claude Code ended" >&2
+exit 1
