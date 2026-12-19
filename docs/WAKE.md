@@ -116,7 +116,9 @@ holds the others that were true.
   another severity than the one that stood, other kinds of thing seen, or now urgent (`why.text` says what). Sent
   only when something changed, never one per event.
 - **`message`**: a message in Diane's own Telegram chat (route `chat`): answer with `diane say`.
-- **`note`**: any other word of Diane's.
+- **`note`**: any other word of Diane's. A camera without a picture (`camera_state`: `gone`) or giving pictures
+  again (`back`) is a note with `camera_state`, `since` and `cameras` (`[{"camera", "place", "since", "minutes"}]`;
+  several gone within two minutes of each other come in one); `camera` is set when there is one.
 
 ## How answers come back
 

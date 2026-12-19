@@ -101,7 +101,9 @@ An answer comes as a comment on the issue, and a fix as a new version: `git pull
   `~/.config/diane/` ([what stays on your machine](INSTALL.md#what-stays-on-your-machine)).
 - **Cameras**: change or restart one only by its id, never one in `never_touch`. Which cameras are looked at is
   apart: `[watch] cameras` (empty: all) and `[watch] skip` (never, even when `cameras` names it); a camera in
-  `never_touch` is still watched.
+  `never_touch` is still watched. A watched camera without a picture for `camera_gone_after_s` (5 minutes) reaches
+  you as one line, `[Diane] camera without a picture: ...` (several gone together in one), and again when it is back;
+  nobody else hears it from Diane: tell the owner when it matters (a switch or power supply, a camera on his list).
 - **Tests never touch the site**: point `DIANE_DATA` and `DIANE_CONFIG` at a scratch folder.
 - **The owner's word first** for what costs money or reaches people: a bigger budget, a new channel, a message
   to a group, a change to the people list.

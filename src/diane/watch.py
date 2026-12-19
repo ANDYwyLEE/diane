@@ -34,6 +34,8 @@ def _message(msg: str | None, report: str, severity: int, urgent: bool) -> str:
     return " ".join(sentences[:2 if severity >= 3 or urgent else 1])
 
 
+CAMERA_POLL_S = 60        # how often Sara's cameras are read, for one that gives no picture (Diane.camera_state)
+TOGETHER_S = 120          # cameras gone within this of each other are told in one line (one switch, the power)
 REPEAT_S = 3 * 3600      # a thing told from a camera is not told again from there for this long, unless urgent
 
 
@@ -91,6 +93,7 @@ class Diane:
         self.stop = threading.Event()
         self.cam_info: dict[str, dict] = {}
         self.unwatched_told: set[str] = set()     # cameras whose unwatched events were said (once a run)
+        self.gone: dict[str, dict] = {}           # camera -> {"played", "since", "told"} (Diane.camera_state)
         self.cam_info_at = 0.0
         self.policy_lock = threading.Lock()
 
@@ -125,6 +128,77 @@ class Diane:
             unknown = [c for c in getattr(self.s, key) if c not in known]
             if unknown:
                 log.warning("[watch] %s names cameras Sara does not know: %s", key, ", ".join(unknown))
+
+    # -- a camera that gives no picture
+    def cameras_watch(self) -> None:
+        """Every CAMERA_POLL_S, Sara's cameras (`sara cameras --json`) for camera_state. 12-19: the back pond's camera
+        gave nothing from 08:07 and nobody was told; Sara's lost events were only counted. Off with
+        camera_gone_after_s = 0."""
+        if self.s.camera_gone_after_s <= 0:
+            return
+        while not self.stop.is_set():
+            try:
+                rows = sara.cameras()
+            except Exception as e:          # Sara not answering: nothing is said of its cameras
+                log.info("cameras not checked: %s", e)
+            else:
+                self.camera_state(rows, time.time())
+            self.stop.wait(CAMERA_POLL_S)
+
+    def camera_state(self, rows: dict, now: float) -> None:
+        """A watched camera that Sara runs but that plays nothing, or whose process ended after it played, for
+        camera_gone_after_s: one line to the operator (only to it, at night too: it decides who hears it); one more
+        when it plays again. Cameras gone within TOGETHER_S of each other go in one line. A camera already without
+        a picture when the watcher starts counts from its last picture. Not told: one in standby (held on purpose),
+        one that did not run and never played in this run (off on purpose), one no longer in Sara's list."""
+        for cam in [c for c in self.gone if c not in rows]:
+            del self.gone[cam]
+        back = []
+        for cam, r in rows.items():
+            if not self.watched(cam):
+                continue
+            st = self.gone.setdefault(cam, {"played": False, "since": None, "told": False})
+            if r.get("standby"):
+                st.update(since=None, told=False)
+            elif r.get("running") and r.get("playing"):
+                if st["told"]:
+                    back.append((cam, st["since"]))
+                st.update(played=True, since=None, told=False)
+            elif r.get("running") or st["played"]:
+                if st["since"] is None:
+                    held = ((r.get("held") or {}).get("to") or {}).get("t")
+                    st["since"] = min(now, float(held)) if held and r.get("running") else now
+        waiting = {c: st["since"] for c, st in self.gone.items() if st["since"] is not None and not st["told"]}
+        due = [t for t in waiting.values() if now - t >= self.s.camera_gone_after_s]
+        if due:
+            first = min(due)
+            told = sorted((c for c, t in waiting.items() if t <= max(due) + TOGETHER_S), key=lambda c: waiting[c])
+            if self.tell_cameras("gone", [(c, waiting[c], rows[c]) for c in told], now, first) or self.session is None:
+                for c in told:
+                    self.gone[c]["told"] = True     # else the operator is down for now: asked again in a minute
+        if back:
+            self.tell_cameras("back", [(c, t, rows[c]) for c, t in back], now, min(t for _, t in back))
+
+    def tell_cameras(self, state: str, cams: list, now: float, since: float) -> bool:
+        hm = lambda t: time.strftime("%H:%M", time.localtime(t))
+        mins = lambda t: max(1, round((now - t) / 60))
+        if state == "gone":
+            parts = [f"{c} since {hm(t)} ({mins(t)} min; " + ("Sara runs it, nothing comes from the camera)"
+                                                            if r.get("running") else "its Sara process ended)")
+                     for c, t, r in cams]
+            line = (f"[Diane] {'camera' if len(cams) == 1 else f'{len(cams)} cameras'} without a picture: "
+                    f"{'; '.join(parts)}." + (" Gone together: perhaps one switch, link or power supply."
+                                               if len(cams) > 1 else "")
+                    + " Only you hear this from me; I say when it gives pictures again.")
+        else:
+            line = (f"[Diane] {'camera' if len(cams) == 1 else f'{len(cams)} cameras'} giving pictures again at "
+                    f"{hm(now)}: " + "; ".join(f"{c} (without a picture from {hm(t)}, {mins(t)} min)" for c, t, _ in cams)
+                    + ".")
+        heard = self.session is not None and self.session.submit(
+            line, lambda: wake.cameras_item(state, [(c, t, self.info(c)) for c, t, _ in cams], since, now))
+        (log.warning if state == "gone" else log.info)(
+            "%s%s", line[len("[Diane] "):], "" if heard else " (no operator runs to hear it)")
+        return heard
 
     def info(self, cam: str) -> dict:
         if time.time() - self.cam_info_at > 3600:
@@ -915,7 +989,8 @@ class Diane:
         except Exception as e:
             log.warning("words: %s", e)
         threads = [threading.Thread(target=self.follow, name="follow", daemon=True),
-                   threading.Thread(target=self.check_names, name="names", daemon=True)]
+                   threading.Thread(target=self.check_names, name="names", daemon=True),
+                   threading.Thread(target=self.cameras_watch, name="cameras", daemon=True)]
         threads += [threading.Thread(target=self.worker, name=f"look{i}", daemon=True) for i in range(self.s.workers)]
         threads += [threading.Thread(target=self.verifier, name="verify", daemon=True),
                     threading.Thread(target=self.reviews, name="review", daemon=True),

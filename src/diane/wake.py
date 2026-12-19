@@ -138,6 +138,17 @@ def sara() -> str:
     return quote(Path(os.path.expanduser(config.current().sara_command)).as_posix())
 
 
+def cameras_item(state: str, cams: list, since: float, now: float) -> dict:
+    """Cameras without a picture (state "gone": Sara runs them and nothing comes, or their process ended) or giving
+    pictures again ("back"): a note with the facts; cams [(camera, since, Sara's info)]. Nothing is asked."""
+    item = _base("note", cams[0][0] if len(cams) == 1 else None, cams[0][2] if len(cams) == 1 else None, now)
+    item.update({"needs_answer": False, "answer": [], "camera_state": state, "since": moment(since),
+                 "cameras": [{"camera": c, "place": place_of(info), "since": moment(t),
+                              "minutes": max(1, round((now - t) / 60))} for c, t, info in cams],
+                 "more": [f"{sara()} status {c}" for c, _, _ in cams]})
+    return item
+
+
 def skill() -> str | None:
     p = config.HOME / "skills" / "diane-operator" / "SKILL.md"
     return str(p) if p.is_file() else None

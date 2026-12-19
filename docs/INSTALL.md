@@ -101,7 +101,10 @@ Ask the owner, and write their answers, in their words:
 
 - `[watch] cameras`: the cameras to watch (empty: every camera that writes event files); `[watch] skip`: cameras
   never to look at, even when `cameras` names them. To leave one camera out, name it in `skip` and keep `cameras`
-  empty: a camera added later is then watched, not forgotten.
+  empty: a camera added later is then watched, not forgotten. A watched camera that Sara runs but that gives no
+  picture, or whose process ended after it played, for `[watch] camera_gone_after_s` (300; 0: off) is told to the
+  operator in one line (cameras gone together in one), and once more when it gives pictures again; the operator
+  decides who else hears it.
 - `vocab`: words of the site the open object model should look for (`["heron", "tractor"]`).
 - `about`: what the place is and what they want watched; every model reads it.
 - `language`: the language the owner reads (`en` by default; [LANGUAGES.md](LANGUAGES.md)).

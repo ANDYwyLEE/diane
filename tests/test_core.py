@@ -696,3 +696,98 @@ def test_a_translation_still_in_the_source_script_is_no_translation():
     fr = ["Un chat à la réception", "Un peu après 7 h, un chat était à la réception."]
     assert translate.translate(Echo([fr]), ko, "fr", source="ko") == fr
     assert translate._foreign_script(["un chat"], "fr") is False and translate._foreign_script(["고양이"], "ja") is False
+
+
+class Heard:
+    """The operator, as the watcher sees it: what it was handed."""
+    def __init__(self):
+        self.lines, self.items = [], []
+
+    def submit(self, line, item=None, limit=1500):
+        self.lines.append(line)
+        self.items.append(item() if callable(item) else item)
+        return True
+
+
+def cam(running=True, playing=True, held=None, standby=False):
+    return {"running": running, "playing": playing, "standby": standby,
+            "held": {"to": {"t": held, "time": "?"}} if held else None}
+
+
+def test_a_camera_without_a_picture_is_told_to_the_operator_once_and_again_when_back(caplog):
+    """12-19: the back pond's camera gave nothing from 08:07 and nobody was told. A watched camera that Sara runs but
+    that plays nothing, or whose process ended after it played, is told after camera_gone_after_s, in one line for
+    those gone together; once more when it plays again. Off ones, standby, skipped ones: never."""
+    import logging
+    from diane import config, wake
+    d = skip_diane('[watch]\nskip = ["stream"]\n')
+    d.session, d.gone, d.cam_info, d.cam_info_at = Heard(), {}, {"pond": {"description": "the back pond"}}, 1e12
+    t0 = 1_800_000_000.0
+    rows = {"gate": cam(), "pond": cam(playing=False, held=t0 - 600), "off": cam(running=False, playing=None),
+            "stream": cam(playing=False, held=t0 - 900), "held": cam(playing=False, standby=True)}
+    with caplog.at_level(logging.INFO, logger="diane"):
+        d.camera_state(rows, t0)            # already without a picture at the start: counted from its last picture
+    assert len(d.session.lines) == 1
+    line = d.session.lines[0]
+    assert line.startswith("[Diane] camera without a picture: pond since ") and "(10 min; Sara runs it" in line
+    assert "stream" not in line and "off" not in line and "held" not in line and "gate" not in line
+    item = d.session.items[0]
+    assert item["kind"] == "note" and item["camera_state"] == "gone" and item["camera"] == "pond"
+    assert item["cameras"][0]["minutes"] == 10 and item["cameras"][0]["place"] == "the back pond"
+    assert item["needs_answer"] is False and item["v"] == wake.VERSION
+    assert any("pond since" in r.getMessage() and r.levelname == "WARNING" for r in caplog.records)
+    d.camera_state(rows, t0 + 60)
+    assert len(d.session.lines) == 1                                    # told once
+    # a short loss is not told
+    rows["gate"] = cam(playing=False, held=t0 + 100)
+    d.camera_state(rows, t0 + 120)
+    rows["gate"] = cam()
+    d.camera_state(rows, t0 + 240)
+    assert len(d.session.lines) == 1
+    # three go within a minute or so (one switch): one line for them; the gate's process ends
+    rows.update({"gate": cam(running=False, playing=None), "a": cam(playing=False, held=t0 + 290)})
+    for t in range(300, 660, 60):
+        if t == 420:                        # b goes 2 minutes after the others: told with them, before its 5 minutes
+            rows["b"] = cam(playing=False, held=t0 + 410)
+        d.camera_state(rows, t0 + t)
+        assert len(d.session.lines) == (2 if t >= 600 else 1), t
+    assert d.gone["b"]["told"] and "(3 min;" in d.session.lines[1]
+    line = d.session.lines[1]
+    assert line.startswith("[Diane] 3 cameras without a picture: a since ") and "gate since" in line and "b since" in line
+    assert "its Sara process ended" in line and "perhaps one switch" in line
+    assert d.session.items[1]["camera"] is None and [c["camera"] for c in d.session.items[1]["cameras"]] == ["a", "gate", "b"]
+    # pond and a play again: one line
+    rows.update({"pond": cam(), "a": cam()})
+    d.camera_state(rows, t0 + 720)
+    assert len(d.session.lines) == 3
+    assert d.session.lines[2].startswith("[Diane] 2 cameras giving pictures again at ")
+    assert "pond (without a picture from" in d.session.lines[2] and d.session.items[2]["camera_state"] == "back"
+    # the operator is down for a moment: asked again at the next look, not lost
+    d.session.submit = lambda line, item=None, limit=1500: False
+    rows["c"] = cam(playing=False, held=t0 + 300)
+    d.camera_state(rows, t0 + 720)
+    assert not d.gone["c"]["told"]
+    d.session = Heard()
+    d.camera_state(rows, t0 + 780)
+    assert d.gone["c"]["told"] and d.session.lines[0].startswith("[Diane] camera without a picture: c since")
+    # a camera gone from Sara's list is forgotten; no operator at all: the log says so, once
+    del rows["b"], rows["c"]
+    d.session = None
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="diane"):
+        rows["e"] = cam(playing=False, held=t0)
+        d.camera_state(rows, t0 + 840)
+        d.camera_state(rows, t0 + 900)
+    assert "b" not in d.gone and d.gone["e"]["told"]
+    assert len([r for r in caplog.records if "no operator runs to hear it" in r.getMessage()]) == 1
+    (config.DATA / "diane.toml").unlink()
+    config.reload()
+
+
+def test_the_camera_check_is_off_at_zero(monkeypatch):
+    from diane import config, sara
+    d = skip_diane('[watch]\ncamera_gone_after_s = 0\n')
+    monkeypatch.setattr(sara, "cameras", lambda: (_ for _ in ()).throw(AssertionError("asked")))
+    d.cameras_watch()                       # returns at once, Sara not asked
+    (config.DATA / "diane.toml").unlink()
+    config.reload()

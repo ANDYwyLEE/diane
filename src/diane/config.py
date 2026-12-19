@@ -144,6 +144,7 @@ class Settings:
     skip: list[str] = field(default_factory=list)     # cameras whose events are never looked at (over cameras)
     workers: int = 4
     settle_seconds: float = 3.0             # wait this long after an event for its neighbours, to look at them as one
+    camera_gone_after_s: float = 300.0      # a watched camera without a picture this long is told to the operator (0: off)
     # [vision]: the free local object models (tools/vision_server.py in venv-detect)
     vision: bool = True                     # off, or venv-detect missing: the models judge from pictures alone
     vision_python: str = ""                 # empty: venv-detect's Python beside this file
@@ -377,7 +378,7 @@ SECTIONS = {
     "operator": {k: k for k in ("review_every_hours", "review_min_events", "verify_min_severity",
                                   "verify_per_camera_per_hour", "verify_per_hour", "verify_min_confidence",
                                   "sara_changes", "sara_change_min_hours")},
-    "watch": {k: k for k in ("cameras", "skip", "workers", "settle_seconds")},
+    "watch": {k: k for k in ("cameras", "skip", "workers", "settle_seconds", "camera_gone_after_s")},
     "vision": {"enabled": "vision", "python": "vision_python", "device": "vision_device", "conf": "vision_conf",
                "general_model": "general_model", "open_model": "open_model", "site_model": "site_model",
                "site_model_about": "site_model_about"},
