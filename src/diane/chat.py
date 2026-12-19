@@ -411,13 +411,17 @@ class Bot:
 
     def file(self, method: str, field_: str, chat: str, path: str, ctype: str, caption: str = "",
              reply_to: int | None = None, **extra) -> list[int]:
+        more = {}
+        if method == "sendVideo":                   # its shape, length and thumbnail (notify.video_facts)
+            facts, more = notify.video_facts(Path(path))
+            extra = {**{k: str(v) for k, v in facts.items()}, **extra}
         fields_ = {"chat_id": chat, **extra}
         if caption:
             fields_["caption"] = notify.cut(caption, notify.CAPTION_MAX)
         if reply_to:
             fields_["reply_parameters"] = json.dumps({"message_id": reply_to, "allow_sending_without_reply": True})
         p = Path(path)
-        r = self.call(method, fields_=fields_, files={field_: (p.name, ctype, p.read_bytes())})
+        r = self.call(method, fields_=fields_, files={field_: (p.name, ctype, p.read_bytes()), **more})
         return [r["message_id"]] if isinstance(r, dict) and "message_id" in r else []
 
     def action(self, chat: str, what: str = "typing") -> None:

@@ -300,6 +300,48 @@ def _multipart(fields_: dict[str, str], files: dict[str, tuple[str, str, bytes]]
     return b"".join(out), f"multipart/form-data; boundary={boundary}"
 
 
+THUMB_MAX = 200 * 1024         # Telegram's bound for a video's thumbnail (JPEG, at most 320 px a side)
+
+
+def video_facts(path: Path) -> tuple[dict, dict]:
+    """What Telegram is told with a video, by ffprobe and ffmpeg: its width and height as shown (the sample aspect
+    ratio applied, a rotation turned), its duration, and a thumbnail; ({}, {}) when they cannot say. Without them
+    Telegram's apps showed a 34 MB clip in other proportions (12-19). Returns (fields, files): the thumbnail is the
+    file part "thumb", named in fields as attach://thumb."""
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                            "stream=width,height,sample_aspect_ratio:stream_side_data=rotation:format=duration",
+                            "-of", "json", str(path)], capture_output=True, text=True, timeout=30)
+        d = json.loads(r.stdout or "{}")
+        s = (d.get("streams") or [{}])[0]
+        w, h = int(s["width"]), int(s["height"])
+    except (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError):
+        return {}, {}
+    m = re.fullmatch(r"(\d+):(\d+)", str(s.get("sample_aspect_ratio") or ""))
+    if m and int(m.group(1)) and int(m.group(2)) and m.group(1) != m.group(2):
+        w = max(2, round(w * int(m.group(1)) / int(m.group(2))))
+    rot = next((sd.get("rotation") for sd in s.get("side_data_list") or [] if "rotation" in sd), 0)
+    if abs(int(rot or 0)) % 180 == 90:
+        w, h = h, w
+    fields_ = {"width": w, "height": h}
+    try:
+        fields_["duration"] = max(1, round(float((d.get("format") or {}).get("duration"))))
+    except (TypeError, ValueError):
+        pass
+    files = {}
+    try:
+        t = subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-ss", "1" if fields_.get("duration", 0) > 1
+                            else "0", "-i", str(path), "-frames:v", "1", "-vf",
+                            "scale=320:320:force_original_aspect_ratio=decrease,setsar=1", "-q:v", "5", "-f", "mjpeg",
+                            "pipe:1"], capture_output=True, timeout=30).stdout
+        if t and len(t) <= THUMB_MAX:
+            files["thumb"] = ("thumb.jpg", "image/jpeg", t)
+            fields_["thumbnail"] = "attach://thumb"
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return fields_, files
+
+
 def _filename(p: Path, default: str) -> str:
     name = re.sub(r"[^A-Za-z0-9._-]", "_", p.name)
     return name if name.strip("._") else default
@@ -517,9 +559,10 @@ class TelegramChannel(Channel):
     def _text(self, text: str) -> list[int]:
         return self._id(self._call("sendMessage", payload={"chat_id": self._chat, "text": cut(text, TEXT_MAX)}))
 
-    def _file(self, method: str, field: str, path: Path, ctype: str, default: str, **extra: str) -> list[int]:
+    def _file(self, method: str, field: str, path: Path, ctype: str, default: str, more: dict | None = None,
+              **extra: str) -> list[int]:
         return self._id(self._call(method, fields_={"chat_id": self._chat, **extra},
-                                   files={field: (_filename(path, default), ctype, path.read_bytes())}))
+                                   files={field: (_filename(path, default), ctype, path.read_bytes()), **(more or {})}))
 
     def deliver(self, item: Item) -> list[int]:
         """The picture and the clip as one album with the text as its caption; the picture alone, the clip alone or
@@ -530,19 +573,20 @@ class TelegramChannel(Channel):
         reply = {"message_id": item.reply_to, "allow_sending_without_reply": True} if item.reply_to else None
         answer = {"reply_parameters": json.dumps(reply)} if reply else {}
         caption = cut(text, CAPTION_MAX)
+        facts, thumb = video_facts(clip) if clip else ({}, {})
         if photo and clip:
             media = [{"type": "photo", "media": "attach://picture", "caption": caption},
-                     {"type": "video", "media": "attach://clip", "supports_streaming": True}]
+                     {"type": "video", "media": "attach://clip", "supports_streaming": True, **facts}]
             files = {"picture": (_filename(photo, "picture.jpg"), "image/jpeg", photo.read_bytes()),
-                     "clip": (_filename(clip, "clip.mp4"), "video/mp4", clip.read_bytes())}
+                     "clip": (_filename(clip, "clip.mp4"), "video/mp4", clip.read_bytes()), **thumb}
             result = self._call("sendMediaGroup", fields_={"chat_id": self._chat, "media": json.dumps(
                 media, ensure_ascii=False), **answer}, files=files)
             ids = [m["message_id"] for m in result or [] if isinstance(m, dict) and "message_id" in m]
         elif photo:
             ids = self._file("sendPhoto", "photo", photo, "image/jpeg", "picture.jpg", caption=caption, **answer)
         elif clip:
-            ids = self._file("sendVideo", "video", clip, "video/mp4", "clip.mp4", caption=caption,
-                             supports_streaming="true", **answer)
+            ids = self._file("sendVideo", "video", clip, "video/mp4", "clip.mp4", thumb, caption=caption,
+                             supports_streaming="true", **{k: str(v) for k, v in facts.items()}, **answer)
         else:
             return self._id(self._call("sendMessage", payload={"chat_id": self._chat, "text": cut(text, TEXT_MAX),
                                                               **({"reply_parameters": reply} if reply else {})}))

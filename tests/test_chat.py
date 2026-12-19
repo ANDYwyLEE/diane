@@ -687,3 +687,18 @@ def test_the_chat_models_answer_that_did_not_go_out_is_asked_again_and_an_unknow
     lis.sweep(now=time.time() + asks.SEND_HOLD_S + 5)
     assert asks.get(led, a2)["answered_by"] == "unknown"
     assert op.lines[-1].startswith(f"[Diane] message {a2}") and "unknown" in op.lines[-1]
+
+
+@pytest.mark.skipif(not (__import__("shutil").which("ffmpeg") and __import__("shutil").which("ffprobe")),
+                    reason="needs ffmpeg and ffprobe")
+def test_a_video_in_the_chat_goes_with_its_shape_and_length(stub, tmp_path):
+    import subprocess
+    from diane import chat
+    mp4 = tmp_path / "v.mp4"
+    subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=10",
+                    "-t", "2", "-pix_fmt", "yuv420p", str(mp4)], check=True)
+    chat.Bot(TOKEN, stub.base).file("sendVideo", "video", GROUP, str(mp4), "video/mp4", "a van",
+                                     supports_streaming="true")
+    f = stub.calls[-1]["fields"]
+    assert stub.methods()[-1] == "sendVideo" and (f[b"width"], f[b"height"], f[b"duration"]) == (b"320", b"180", b"2")
+    assert f[b"thumbnail"] == b"attach://thumb" and f[b"supports_streaming"] == b"true"

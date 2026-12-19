@@ -3,6 +3,8 @@ import json
 import logging
 import os
 import re
+import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -570,3 +572,31 @@ def test_the_morning_message_carries_the_pictures_she_chose_and_no_more(tmp_path
         n2.send(it, now=it.t_start + 60)
     n2.tick(now=at(8, 1))
     assert len(json.loads(stub.calls[-1]["fields"]["media"])) == 3
+
+
+@pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="needs ffmpeg and ffprobe")
+def test_a_video_goes_with_its_shape_length_and_a_thumbnail(tmp_path, stub, token):
+    """12-19: a 34 MB clip sent without width and height showed in other proportions in the owner's Telegram.
+    Every video now names its width and height as shown (the sample aspect ratio applied), its duration and a
+    thumbnail, in an album and alone; a file ffprobe cannot read goes as before."""
+    mp4 = tmp_path / "van.mp4"
+    subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=480x270:rate=10",
+                    "-t", "3", "-vf", "setsar=4/3", "-pix_fmt", "yuv420p", str(mp4)], check=True)
+    facts, files = notify.video_facts(mp4)
+    assert facts["width"] == 640 and facts["height"] == 270 and facts["duration"] == 3
+    assert facts["thumbnail"] == "attach://thumb" and files["thumb"][1] == "image/jpeg"
+    assert files["thumb"][2][:2] == b"\xff\xd8" and len(files["thumb"][2]) <= notify.THUMB_MAX
+    n = Notifier({"channels": [tg(stub)]}, tmp_path / "state", "ko")
+    n.send(Item("incident", "gate", "트럭", severity=3, t_start=at(10, 0), picture=pic(tmp_path, "v.jpg"),
+                video=str(mp4), urgent=True), now=at(10, 1))
+    video = json.loads(stub.calls[-1]["fields"]["media"])[1]
+    assert (video["width"], video["height"], video["duration"], video["thumbnail"]) == (640, 270, 3, "attach://thumb")
+    assert stub.calls[-1]["files"]["thumb"]["type"] == "image/jpeg"
+    n.send(Item("incident", "yard", "트럭", severity=3, t_start=at(10, 5), video=str(mp4), urgent=True), now=at(10, 6))
+    alone = stub.calls[-1]
+    assert stub.methods()[-1] == "sendVideo"
+    assert (alone["fields"]["width"], alone["fields"]["height"], alone["fields"]["duration"]) == ("640", "270", "3")
+    assert alone["fields"]["thumbnail"] == "attach://thumb" and "thumb" in alone["files"]
+    bad = tmp_path / "bad.mp4"
+    bad.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+    assert notify.video_facts(bad) == ({}, {})
