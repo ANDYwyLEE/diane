@@ -139,7 +139,11 @@ subscription, and a refused question leaves that event unlooked (`failed` in `di
 true` is another thing, for the `anthropic` provider only: Anthropic's server answers a refusal with another
 Claude model.
 
-To check that the subscription answers: `venv/bin/diane ask "What does camera ID show now?"`. Not
+To check that the subscription answers: `venv/bin/diane ask "What does camera ID show now?"` (it needs a chat
+model: `[models.chat]`, else the operator's). With an agent you already have as the operator and `provider =
+"none"` ([below](#with-the-agent-you-already-have)), check the observer's sign-in on an event of a dry run instead:
+`venv/bin/python tools/try_observer.py EVENT_ID`, with the id of the newest event the dry run kept:
+`venv/bin/python -c "from diane.ledger import Ledger; print(Ledger().q(\"SELECT MAX(id) FROM events WHERE status='dry'\")[0][0])"`. Not
 `claude auth status`: it prints account ids, which go nowhere.
 
 ## 5. Messages and the chat (Telegram by default)

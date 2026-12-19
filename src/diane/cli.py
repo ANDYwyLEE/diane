@@ -193,7 +193,10 @@ def cmd_morning(a) -> None:
 
 
 def cmd_review(a) -> None:
-    from diane.watch import Diane
+    from diane.watch import Diane, no_model
+    if no_model(config.current().operator):
+        sys.exit('diane review needs an operator model, and none is set: [models.operator] has provider "none" '
+                 '(give it a provider and a model: docs/INSTALL.md, section 4)')
     d = Diane()
     out = d.review(a.camera)
     print(json.dumps(out, indent=2, ensure_ascii=False))
@@ -289,7 +292,12 @@ def cmd_send(a) -> None:
 def cmd_ask(a) -> None:
     from diane import chat, llm
     from diane.detector import Vision
+    from diane.watch import no_model
     s = config.current()
+    if no_model(s.chat_role):
+        sys.exit("diane ask needs a chat model, and none is set: " + ('[models.chat] has provider "none"' if s.chat_model
+                 else '[models.chat] is not set and [models.operator] has provider "none"') +
+                 " (give [models.chat] a provider and a model: docs/INSTALL.md, section 4)")
     asker = chat.Asker(Ledger(), llm.Model(s.chat_role), Vision(), translator=llm.Model(s.observer))
     out = asker.answer(chat.Question(chat="cli", text=" ".join(a.text), owner=a.owner, pictures=a.picture or []))
     print(out.text)

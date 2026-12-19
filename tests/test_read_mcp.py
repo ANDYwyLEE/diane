@@ -337,6 +337,24 @@ def test_episodes_and_episode_as_text(world, monkeypatch, capsys):
     assert code == "There is no episode 999."
 
 
+def test_ask_and_review_without_a_model_say_so_in_one_line(data, monkeypatch, capsys):
+    """With the operator's provider "none" and no [models.chat], `diane ask` ended in a traceback (12-19): one line
+    that names the setting, exit code 1 (sys.exit with a text)."""
+    from diane import config
+    data.mkdir(parents=True, exist_ok=True)
+    (data / "diane.toml").write_text('[models.operator]\nprovider = "none"\n', encoding="utf-8")
+    out, code = run_cli(monkeypatch, capsys, "ask", "what is at the gate?")
+    assert out == "" and isinstance(code, str) and "\n" not in code
+    assert "needs a chat model" in code and "[models.chat] is not set" in code and 'provider "none"' in code
+    out, code = run_cli(monkeypatch, capsys, "review", "gate")
+    assert out == "" and isinstance(code, str) and "needs an operator model" in code and "[models.operator]" in code
+    (data / "diane.toml").write_text('[models.operator]\nprovider = "none"\n[models.chat]\nprovider = "none"\n',
+                                     encoding="utf-8")
+    config.reload()
+    out, code = run_cli(monkeypatch, capsys, "ask", "what is at the gate?")
+    assert '[models.chat] has provider "none"' in code
+
+
 # ---------------------------------------------------------------------- the MCP server
 
 def meta(version=MODERN):
