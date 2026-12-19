@@ -56,6 +56,23 @@ Severity: 0 nothing real (light, shadow, rain, insects, screens), 1 routine, 2 o
 - **Sara's notes** on the camera's timeline (`diane-first-look`, `diane-second-look`, `diane-episode`, with the
   keepsake's paths), so any other agent asking Sara sees what Diane found.
 - `diane morning`: the night in numbers, episodes, what was false, what changed, what it cost.
+- **Your own agent can ask her** (`diane mcp`, below).
+
+## For your own agent (MCP)
+
+The AI agent you already use (in a terminal, a desktop app, an editor, a chat bot) can ask Diane what happened:
+`diane mcp` is an MCP server whose tools only read what she recorded (`diane_status`, `diane_episodes`,
+`diane_episode` with its picture, `diane_looks`, `diane_policy`, `diane_rules`). The app starts it itself, on the
+computer where Diane runs:
+
+```
+claude mcp add diane -- /path/to/diane/venv/bin/diane mcp
+```
+
+Any other app: the command `diane` (its whole path) with the argument `mcp`, over standard input and output. Camera
+ids are Sara's, so the same agent sees the cameras with `sara mcp`. The same data comes from `diane status`, `last`,
+`episodes`, `episode N`, `policy` and `rules` with `--json`. Everything else:
+[docs/MCP.md](docs/MCP.md).
 
 ## Install
 
@@ -116,6 +133,9 @@ The per-camera policy the operator writes lives in `DATA/policy.json`; every cha
 |---|---|
 | `run [--dry]` | the standing loop |
 | `status`, `last [N]`, `morning [--since T]` | today, the newest verdicts, the night's summary |
+| `episodes [--day DAY \| --since T]`, `episode N` | what happened, one episode per happening; one episode, its looks and picture |
+| `mcp` | the read-only tools of an MCP server, for your own agent ([docs/MCP.md](docs/MCP.md)) |
+| `... --json` | `status`, `last`, `episodes`, `episode`, `policy`, `rules`: the same data as the tools, as JSON |
 | `review CAMERA` | the operator's review of one camera now |
 | `label VERDICT right\|wrong` | your word on a verdict (the test set of the future) |
 | `note CAMERA [TEXT]` | your facts about a camera (`*` for all) |
@@ -149,6 +169,7 @@ The per-camera policy the operator writes lives in `DATA/policy.json`; every cha
 | `src/diane/session.py`, `src/diane/session.md` | Diane's session: one Claude Code session fed over stream-json, its host, its first notes |
 | `src/diane/saracfg.py` | Sara's motion regions in its cameras.ini (only those options; a backup first) |
 | `src/diane/ledger.py` | the ledger (SQLite): events, verdicts, second looks, episodes, reviews, changes, labels, spend |
+| `src/diane/read.py`, `src/diane/mcp.py` | what Diane knows, read without writing (`--json`); `diane mcp`, the MCP server on it |
 
 `DATA/` (the settings, ledger, policy, notes, pictures, media, reports) and `~/.config/diane/` (token, chat ids,
 people) are not in git: [what stays on your machine](docs/INSTALL.md#what-stays-on-your-machine).
