@@ -283,6 +283,13 @@ def test_on_a_mac_the_console_is_a_launchd_agent(mac, tmp_path):
     assert st["services"]["diane-operator"] is True
 
 
+def test_on_a_mac_a_sign_in_that_cannot_be_read_does_not_stop_the_setup(mac, monkeypatch):
+    monkeypatch.setattr(mac, "claude_state", lambda c: ("/Users/x/.local/bin/claude", False))    # over ssh: keychain shut
+    lines = mac.setup("console", wait_s=1)
+    assert any("cannot be read from this terminal" in ln for ln in lines)
+    assert any("loaded and started" in ln for ln in lines)
+
+
 def test_on_a_mac_a_second_setup_leaves_the_agent_running(mac):
     mac.setup("console", wait_s=1)
     mac.ran.clear()

@@ -297,7 +297,13 @@ def setup(form: str | None = None, model: str | None = None, effort: str | None 
         if not path:
             raise SetupError("Claude Code is not installed: the owner installs it (https://claude.com/claude-code) "
                              "and signs in, then run this again")
-        if signed is False:
+        if signed is False and sys.platform == "darwin":
+            # On a Mac the sign-in is in the login keychain: a terminal over ssh often cannot open it, and Claude
+            # Code says "not signed in" there while the owner's login session, where the service runs, is signed in.
+            out.append("Claude Code's sign-in cannot be read from this terminal (on a Mac it is in the login "
+                       "keychain, which the owner's login session opens): if the operator asks for a sign-in, "
+                       "that is the owner's to do, at the Mac")
+        elif signed is False:
             raise SetupError("Claude Code is not signed in: the owner runs `claude` once and signs in (theirs to do)")
     if form == "console":
         if not (config.HOME / "examples" / "operator-session.sh").exists():
