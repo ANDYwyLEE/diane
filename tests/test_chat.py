@@ -534,12 +534,14 @@ def test_the_operator_and_the_chat_model_race_for_one_message_many_rounds(stub, 
     rounds = 16
     lis, led, n = listener(stub, FakeModel(*[plan(reply="from the chat model")] * rounds))
     lis.session = FakeOperator()
-    aids = [handed(lis, f"question {k}", mid=100 + k) for k in range(rounds)]
-    import os
+    aids = []                                               # one message a round: an answer in a private chat also
+    import os                                               # answers its earlier open lines (cli.together)
     import subprocess
     root = Path(__file__).resolve().parents[1]
     e = {**os.environ, "DIANE_DATA": str(env / "data"), "PYTHONPATH": str(root / "src")}
-    for aid in aids:
+    for k in range(rounds):
+        aid = handed(lis, f"question {k}", mid=100 + k)
+        aids.append(aid)
         asks.set_due(led, aid, time.time())                   # this one's time is over now
         ps = [subprocess.Popen([sys.executable, "-m", "diane", "say", "--answer", str(aid), f"answer {aid}"],
                                env=e, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for k in range(2)]
@@ -582,3 +584,19 @@ def test_a_chat_fallback_that_fails_is_asked_again_a_minute_later_not_every_swee
     lis.sweep(now=time.time() + asks.RETRY_S + 1)
     sent = [c for c in stub.calls if c["method"] == "sendMessage"]
     assert len(calls) == 2 and len(sent) == 1 and asks.get(led, aid)["answered_by"] == "the chat model"
+
+
+def test_one_answer_to_a_private_chat_answers_the_lines_written_before_it(stub, env):
+    """The owner writes three lines; the operator answers once: the chat model does not answer the other two later."""
+    from diane import asks
+    promised(env, chat_answer_s=300)
+    lis, led, n = listener(stub, FakeModel())
+    lis.session = FakeOperator()
+    a1, a2, a3 = (handed(lis, t, mid=m) for t, m in (("Diane?", 21), ("is the gate shut?", 22), ("and the pond?", 23)))
+    done = diane_cmd(env, "say", "--to", "owner", "The gate is shut and the pond is calm.")
+    assert done.returncode == 0 and len(said(env)) == 1
+    rows = [asks.get(led, a) for a in (a1, a2, a3)]
+    assert all(r["done"] and r["answered_by"] == "the operator" for r in rows)
+    assert "together with message" in rows[1]["outcome"] and "together with message" in rows[2]["outcome"]
+    lis.sweep(now=time.time() + 400)
+    assert len(said(env)) == 1 and "sendMessage" not in stub.methods()

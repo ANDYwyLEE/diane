@@ -183,6 +183,8 @@ took in time.
 - `diane say --free` is your own word, never refused. A plain `diane say --to X` answers the oldest open message
   from X; when the chat model answered X in your place lately and you said nothing there since, it is refused and
   names `--correct` and `--free`, so that you say which it is.
+- In a private chat, an answer also answers that person's other open messages written before it (three lines, one
+  reply); in a group each question stays open on its own.
 - `diane take ASK` (or `--look N`) holds an item some minutes more (5 by default, 15 at most): the fallback waits
   and the chat shows "typing..."; answer by then, or take it again, or it goes back to the fallback.
 - `diane pending` says what is open now, the items no `diane wait` gave out yet, and what was answered without you

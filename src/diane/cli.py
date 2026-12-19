@@ -468,6 +468,7 @@ def cmd_say(a) -> None:
     said nothing there since (then --correct or --free says which it is)."""
     from diane import asks
     led = Ledger()
+    t0 = time.time()
     text = " ".join(a.text)
     target = a.answer or a.correct
     if target is not None:
@@ -523,11 +524,28 @@ def cmd_say(a) -> None:
     tmp.replace(config.DATA / SAID)
     if token is not None:
         asks.finish(led, a.answer, token, "the operator", {"what": f"«{text[:200]}»", "to": a.to, "result": sent})
+        together(led, a.answer, t0)
     elif a.correct is not None:
         r = asks.get(led, a.correct)
         out = json.loads(r["outcome"] or "{}")
         out.setdefault("corrections", []).append({"t": time.time(), "to": a.to, "text": text[:500], "result": sent})
         led.update("asks", a.correct, outcome=json.dumps(out, ensure_ascii=False))
+
+
+def together(led, aid: int, before: float) -> None:
+    """A private chat's other open messages, written before this answer, are answered with it: a person who writes
+    three lines gets one reply, not one from the operator and two from the chat model later. Not in a group, where
+    the open questions may be other people's. A row another answer holds is left to it."""
+    from diane import asks
+    r = asks.get(led, aid)
+    if r is None or json.loads(r["question"] or "{}").get("group", True):
+        return
+    for o in led.q("SELECT id FROM asks WHERE kind='message' AND chat=? AND id!=? AND done IS NULL AND created<=? "
+                   "AND created>?", (r["chat"], aid, before, before - asks.STALE_S)):
+        token = asks.claim(led, o["id"], "operator")
+        if token:
+            asks.finish(led, o["id"], token, "the operator", {"what": f"answered together with message {aid}",
+                                                              "to": r["recipient"]})
 
 
 def session_answer_window() -> float:
