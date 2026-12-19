@@ -17,7 +17,6 @@ def places(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "share"))
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "share"))
     from diane import config
-    monkeypatch.setattr(config, "OLD_DATA", tmp_path / "checkout" / "data")
     return tmp_path, config
 
 
@@ -78,6 +77,21 @@ def test_migrate_moves_the_checkout_s_data_and_the_session_s_notes_follow(places
     assert "done" in out
     run_cli(monkeypatch, "migrate")
     assert "nothing to move" in capsys.readouterr().out
+
+
+def test_migrate_brings_the_session_s_folder_where_the_data_folder_is_not_beside_it(places, monkeypatch, own_home):
+    """macOS and Windows: the session's folder was ~/.local/share/diane/session there too; it follows the data."""
+    tmp, config = places
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp / "elsewhere"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp / "elsewhere"))
+    config.OLD_DATA.mkdir(parents=True)
+    (config.OLD_DATA / "diane.toml").write_text("")
+    config.OLD_SESSION.mkdir(parents=True)
+    (config.OLD_SESSION / "journal.md").write_text("j")
+    monkeypatch.setattr(config, "DATA", config.OLD_DATA)
+    run_cli(monkeypatch, "migrate")
+    assert (tmp / "elsewhere" / "diane" / "session" / "journal.md").read_text() == "j"
+    assert not (config.OLD_SESSION / "journal.md").exists()
 
 
 def test_migrate_waits_while_diane_runs(places, monkeypatch):

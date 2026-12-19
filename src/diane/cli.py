@@ -325,7 +325,7 @@ def cmd_migrate(a) -> None:
             _move(entry, new / entry.name, left)
     s = config.Settings.load((old if a.dry_run else new) / "diane.toml")
     folder = Path(os.path.expanduser(s.session_folder))
-    earlier = Path.home() / ".local" / "share" / "diane" / "session"      # the session's folder on every system before
+    earlier = config.OLD_SESSION
     if folder == new / "session" and earlier != folder and earlier.is_dir():
         print(f"{'would move' if a.dry_run else 'moving'} {earlier} -> {folder}")
         if not a.dry_run:

@@ -24,6 +24,7 @@ from pathlib import Path
 
 HOME = Path(__file__).resolve().parents[2]      # the checkout (src/diane/ is the code): venv-detect, tools
 OLD_DATA = HOME / "data"                        # where Diane kept its files before 2026-12-19
+OLD_SESSION = Path.home() / ".local" / "share" / "diane" / "session"   # its session's folder, on every system
 
 
 def data_dir() -> Path:

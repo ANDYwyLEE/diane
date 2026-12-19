@@ -10,12 +10,14 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
-def data(tmp_path, monkeypatch):
+def data(tmp_path, monkeypatch, own_home):
     monkeypatch.setenv("DIANE_DATA", str(tmp_path / "data"))
     import importlib
     from diane import config
     importlib.reload(config)
     monkeypatch.setattr(config, "DATA", tmp_path / "data")
+    monkeypatch.setattr(config, "OLD_DATA", tmp_path / "checkout" / "data")     # the reload put back the real ones
+    monkeypatch.setattr(config, "OLD_SESSION", own_home / ".local" / "share" / "diane" / "session")
     return tmp_path
 
 
