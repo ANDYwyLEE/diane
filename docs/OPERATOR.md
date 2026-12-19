@@ -19,7 +19,8 @@ within the [rules](#rules).
 
 The operator's place is an agent's, reached in one of two ways that carry the same things and take the same answers:
 
-- **Diane's hosted session** (`[session] enabled = true`, below): one lasting session that Diane starts and feeds.
+- **Diane's own session** (`diane operator setup`, [INSTALL.md](INSTALL.md#7-the-operator)): one lasting Claude Code
+  session, as a console in tmux on Linux, or hosted (started and fed by Diane) on macOS and Windows.
 - **An agent the owner already has** (`[session] wake`, [WAKE.md](WAKE.md)): an agent in a terminal, a desk bot, an
   agent's one-shot command. Diane wakes it with a command of the site's, one JSON object per item; the agent
   answers with the same commands. Diane decides whether something matters and how urgent it is; the agent decides
@@ -31,12 +32,13 @@ Either way the guard rails stay in Diane's commands, and a second look left unde
 whoever gives it: the promise is kept in Diane's ledger, and a late or second answer is refused
 ([WAKE.md](WAKE.md#one-answer-per-look-and-per-message)).
 
-The outside agent can also be an ordinary interactive Claude Code session that the owner opens as their console:
-[examples/operator-session.sh](../examples/operator-session.sh) starts one in a tmux server of its own (with a
-systemd unit beside it), and the session listens with `diane wait` (`[session] listen = true`,
-[WAKE.md](WAKE.md#listening-instead-of-a-wake-diane-wait)). What it gives up against the hosted session:
-`diane session status` and `screen` (the transcript in `~/.claude/projects/` takes the place of the log), Diane's
-own compaction (Claude Code compacts by itself), and the inbox: an item nobody takes is answered by the fallback.
+The console is an ordinary interactive Claude Code session that the owner can open as their console:
+[examples/operator-session.sh](../examples/operator-session.sh) starts it in a tmux server of its own, and it
+listens with `diane wait` (`[session] listen = true`, [WAKE.md](WAKE.md#listening-instead-of-a-wake-diane-wait)).
+What it gives up against the hosted session: `diane session status` and `screen` (the transcript in
+`~/.claude/projects/` takes the place of the log), Diane's own compaction (Claude Code compacts by itself), and
+the inbox: an item nobody takes is answered by the fallback. What it gains: the owner can talk to it there and,
+with Remote Control, from the Claude app.
 
 ## Why one lasting session
 

@@ -1,6 +1,6 @@
 #!/bin/sh
-# Diane's operator as an ordinary interactive Claude Code session in a tmux server of its own: an example for owners,
-# not part of Diane. The owner attaches to it (tmux -L diane-operator attach) and uses it as their console; Diane wakes it
+# Diane's operator as an ordinary interactive Claude Code session in a tmux server of its own, run by the systemd
+# unit that `diane operator setup --form console` writes (or by hand, below). The owner attaches to it (tmux -L diane-operator attach) and uses it as their console; Diane wakes it
 # by nothing more than a background `diane wait` the session runs itself (docs/OPERATOR.md). Every promise of an answer
 # is kept by Diane's ledger, not by this script: when the session is away, the fallback answers.
 #

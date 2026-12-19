@@ -196,8 +196,8 @@ digest_at = "07:30"               # what was held in the quiet hours goes as one
 # answers through diane (rules, case, decide, say, note, label, dev). A second look it leaves undecided for
 # answer_seconds (urgent_answer_seconds for a first look of severity 3) goes the one-shot way; when it does not run,
 # everything does.
-# Needs Claude Code signed in by the owner (Linux, macOS, Windows). Start it with `diane session start`
-# (Linux: deploy/diane-session.service); its log: `diane session screen`.
+# Needs Claude Code signed in by the owner (Linux, macOS, Windows). `diane operator setup` writes this table and
+# starts it (docs/INSTALL.md, step 7); its log: `diane session screen`.
 # [session]
 # enabled = true
 # routes = ["second_looks", "chat"]

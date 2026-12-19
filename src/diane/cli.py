@@ -22,6 +22,8 @@
   diane telegram-setup [--wait S] after writing to your bot once (or while waiting S s for it): saves the chat
                                   id (never shown) for [notify]
   diane prune                     deletes pictures and media older than the settings keep
+  diane operator setup [--form console|hosted|listen|wake] [--remote-control NAME] [--dry-run] | status
+                       the operator's form set up in one step and checked (default: this system's form)
   diane session start|stop|status|screen|send TEXT|deny   Diane's session: one lasting Claude Code session that takes
                                   the second looks and the chat (src/diane/session.py; `session run` is its host, for
                                   a service)
@@ -788,6 +790,30 @@ def cmd_dev(a) -> None:
               "passwords, tokens, ids, plates, names or pictures of people)")
 
 
+def cmd_operator(a) -> None:
+    from diane import operator_setup as operator
+    if a.action == "status":
+        st = operator.status()
+        if a.json:
+            return _print_json(st)
+        units = ", ".join(f"{u} {'active' if on else 'inactive'}" for u, on in st["units"].items())
+        print(f"form: {st['form']}; folder {st['folder']}" + (f"; {units}" if units else ""))
+        for k, say in (("listening", "listens (diane wait)"), ("hosted_runs", "hosted session runs"),
+                       ("trusted", "Claude Code trusts the folder")):
+            if st[k] is not None:
+                print(f"{say}: {'yes' if st[k] else 'no'}")
+        if st["remote_control"]:
+            print(f"Remote Control: {st['remote_control']}")
+        if st["open"] is not None:
+            print(f"open now: {st['open']}")
+        return
+    try:
+        for line in operator.setup(a.form, a.model, a.effort, a.remote_control or "", a.wake, not a.no_restart, a.dry_run):
+            print(line)
+    except operator.SetupError as e:
+        sys.exit(f"diane operator setup: {e}")
+
+
 def cmd_session(a) -> None:
     from diane import session
     se = session.Session()
@@ -928,6 +954,19 @@ def main() -> None:
     p.set_defaults(f=cmd_wait)
     p = sub.add_parser("dev", help="the session's word to Diane's developer (TEXT, or - for standard input)")
     p.add_argument("text", nargs="+"); p.set_defaults(f=cmd_dev)
+    p = sub.add_parser("operator", help="set up the operator's form and check it (setup), or see it (status)")
+    p.add_argument("action", choices=["setup", "status"])
+    p.add_argument("--form", choices=["console", "hosted", "listen", "wake"],
+                   help="console: Claude Code in tmux (Linux); hosted: Claude Code fed by Diane (any system); "
+                        "listen/wake: another agent (default: this system's)")
+    p.add_argument("--model", help="the operator's model (default: [session] model)")
+    p.add_argument("--effort", help="its effort (default: [session] effort)")
+    p.add_argument("--remote-control", metavar="NAME", help="console: Remote Control on, shown as NAME")
+    p.add_argument("--wake", nargs="+", metavar="ARG", help="wake: the command that hands a wake to the agent")
+    p.add_argument("--no-restart", action="store_true", help="leave the watcher running as it is")
+    p.add_argument("--dry-run", action="store_true", help="say what would be done, do nothing")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(f=cmd_operator)
     p = sub.add_parser("session", help="Diane's session (run: its host, in the foreground)")
     p.add_argument("action", choices=["start", "stop", "status", "screen", "send", "run", "deny"])
     p.add_argument("text", nargs="*"); p.set_defaults(f=cmd_session)

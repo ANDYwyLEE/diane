@@ -153,6 +153,7 @@ The per-camera policy the operator writes lives in `DATA/policy.json`; every cha
 | `notify-test`, `telegram-setup [--group] [--wait S]` | try the channels; save the Telegram chat id (a person's, or a group's) without showing it |
 | `send [--channel NAME] TEXT` | a message of your own on the channels (also one with `auto = false`) |
 | `ask TEXT [--owner]` | what Diane would answer in the chat (calls the chat model) |
+| `operator setup\|status` | the operator set up in one step and checked: console (tmux) or hosted session, or another agent ([docs/INSTALL.md](docs/INSTALL.md#7-the-operator)) |
 | `session start\|stop\|status\|screen\|send TEXT` | Diane's session: the lasting agent session and its log ([docs/OPERATOR.md](docs/OPERATOR.md)) |
 | `rules`, `case LOOK`, `decide LOOK ...`, `say --to WHO TEXT`, `dev TEXT` | the session's own: the rules of a second look, a look's case and pictures, its decision, a message, a word to Diane's developer |
 | `prune` | delete pictures and media older than `[media]` keeps |

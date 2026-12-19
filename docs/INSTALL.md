@@ -206,37 +206,38 @@ enabled = false`, or install it.
 As a service, on Linux: `cp deploy/diane.service ~/.config/systemd/user/ && systemctl --user enable --now diane`.
 On macOS and Windows Diane runs in a terminal for now (no service file for launchd or the Task Scheduler yet).
 
-## 7. Diane's session
+## 7. The operator
 
-The operator as one lasting session ([why](OPERATOR.md#why-one-lasting-session)): Claude Code in print mode, fed by
-Diane one line at a time, with `--permission-mode auto` (Claude Code's own judgement allows or refuses each action;
-deny rules keep it out of the secrets and Diane's code). Tell the owner before they say yes. It needs Claude Code
-signed in by the owner (if you are Claude Code, the sign-in you run on is that one), nothing else, on Linux, macOS
-and Windows alike. Diane finds Claude Code on the `PATH` or in `~/.local/bin` (Windows too), `/opt/local/bin`,
-`/opt/homebrew/bin`, `/usr/local/bin`.
+The operator as one lasting Claude Code session ([why](OPERATOR.md#why-one-lasting-session)), with
+`--permission-mode auto` (Claude Code's own judgement allows or refuses each action; deny rules keep it out of the
+secrets, Sara's `cameras.ini` and Diane's code). Tell the owner before they say yes. It needs Claude Code installed
+and signed in by the owner (if you are Claude Code, the sign-in you run on is that one). One command sets it up and
+checks it:
 
-1. In `DATA/diane.toml`, the table `[session]` with `enabled = true` (the example file shows every setting). Two
-   Dianes on one machine each need their own `folder`.
-2. Start it. On Linux, as a service that starts at boot:
+```
+venv/bin/diane operator setup --dry-run      # what it would do
+venv/bin/diane operator setup                # Windows: venv\Scripts\diane operator setup
+```
 
-   ```
-   cp deploy/diane-session.service ~/.config/systemd/user/ && systemctl --user enable --now diane-session
-   ```
+It chooses this system's form, and says which:
 
-   On macOS and Windows: `venv/bin/diane session start` (Windows: `venv\Scripts\diane session start`), again after each login (no launchd or Task Scheduler file yet). It goes on in the background when your
-   terminal or ssh session ends.
+- **console** on Linux with tmux: an interactive session in a tmux server of its own, as a systemd user service.
+  The owner can attach to it as their console (`tmux -L diane-operator attach`), and with
+  `--remote-control NAME` reach it from the Claude app as NAME. It listens with `diane wait`.
+- **hosted** on macOS and Windows (and on Linux with `--form hosted`): Claude Code in print mode, fed one line at
+  a time by Diane; its log is `diane session screen`. On Linux it runs as a service; on macOS and Windows it starts
+  in the background, again after each login with `diane session start` (no launchd or Task Scheduler file yet).
 
-   It makes the session's folder (`DATA/session`: `CLAUDE.md`, `journal/`, Claude Code's deny rules
-   in `.claude/settings.json`, the host's files in `run/`), starts Claude Code there, and the session reads its
-   notes and Diane's rules. `diane session status` says whether it runs, whether a turn is under way and how
-   full its context is; `diane session screen` prints its log: each line handed in, what it ran and said, each
-   turn's end. Nobody else reads what it says there: people hear it through Telegram.
-3. Restart Diane (Linux: `systemctl --user restart diane`; macOS and Windows: stop `diane run` and start it
-   again). Second looks and Telegram messages now go to the session.
+It writes `[session]` in `DATA/diane.toml` (a copy of the file first), Claude Code's deny rules in the session's
+folder (added, never taken away), a short `CLAUDE.md` there when there is none, the service, restarts the watcher
+and waits until the operator listens. What it cannot do it says, with whose it is: the folder's trust question
+is answered once by the owner (`tmux -L diane-operator attach`; setup answers no dialog), a missing sign-in is
+theirs too. Run it again after that: it changes only what is not yet so. `diane operator status` shows the form
+and what runs; the way back is the same command with the other `--form`.
 
 ## With the agent you already have
 
-Instead of steps 7 and 8, the operator can be an agent the owner already runs: you, if you stay on this machine,
+Instead of the console or the hosted session, the operator can be an agent the owner already runs: you, if you stay on this machine,
 or a desk bot, or another agent's one-shot command. Diane then wakes it when something needs it, and it answers
 with Diane's commands. Nothing of the hosted session is needed ([WAKE.md](WAKE.md) has every detail).
 
@@ -244,12 +245,8 @@ with Diane's commands. Nothing of the hosted session is needed ([WAKE.md](WAKE.m
    [examples/wake.py](../examples/wake.py) appends it to a file the agent reads (`--append FILE`), or runs a
    command line with the wake's fields in its arguments (`--run ...`: a message bus, an agent's one-shot
    command). Try it by hand first: `echo '{"kind":"note","text":"test"}' | python3 examples/wake.py --append /tmp/t.jsonl`.
-2. **The setting**, in `DATA/diane.toml` (not `enabled = true`):
-
-   ```
-   [session]
-   wake = ["python3", "/path/to/diane/examples/wake.py", "--append", "/path/to/inbox.jsonl"]
-   ```
+2. **The setting**: `venv/bin/diane operator setup --form wake --wake python3 /path/to/diane/examples/wake.py
+   --append /path/to/inbox.jsonl` writes it in `[session]` and restarts the watcher.
 
    With the owner's word, `provider = "none"` in `[models.operator]`: then no operator model is asked in the
    agent's place, and a second look nobody decides leaves the first look standing ([WAKE.md](WAKE.md#without-an-answer)).
@@ -262,15 +259,11 @@ with Diane's commands. Nothing of the hosted session is needed ([WAKE.md](WAKE.m
 5. Restart Diane. `DATA/wakes.jsonl` shows each wake that went, whether it worked and how long it took; Diane's log
    says when one failed or hung.
 
-An agent that runs background commands (Claude Code) needs no wake command: `listen = true` in `[session]`, and the
-agent runs `diane wait` in the background ([WAKE.md](WAKE.md#listening-instead-of-a-wake-diane-wait)). For an
-interactive Claude Code session the owner can also use as their console:
-[examples/operator-session.sh](../examples/operator-session.sh) and the unit beside it. Its folder holds the agent's
-`CLAUDE.md` (written by the agent from the skill file) and `.claude/settings.json` with the deny rules (secrets,
-Sara's `cameras.ini` and the copies beside it, Diane's code, `git push`, `sudo`; the launcher writes it from
-`diane session deny` when it is missing, never over one that is there). After a compaction or a restart the skill
-has the agent run `diane pending` and start `diane wait` again. The owner attaches once (`tmux -L diane-operator attach`) to answer the
-folder's trust question; the launcher answers no dialog.
+An agent that runs background commands needs no wake command: `diane operator setup --form listen`, and the agent
+runs `diane wait` in the background ([WAKE.md](WAKE.md#listening-instead-of-a-wake-diane-wait)); after a
+compaction or a restart the skill has it run `diane pending` and start `diane wait` again. Give it Claude Code's
+deny rules or the like of them (`diane session deny` prints them: secrets, Sara's `cameras.ini` and the copies
+beside it, Diane's code, `git push`, `sudo`).
 
 If the agent tells people itself, leave `[notify]` without automatic channels (or give each different people), so
 that nobody hears the same thing twice.
