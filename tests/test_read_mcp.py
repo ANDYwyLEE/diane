@@ -126,7 +126,7 @@ def test_status_counts_today(world):
     assert {"camera": "pond", "events": 2, "looks": 1, "real": 0} in s["cameras"]
     assert s["episodes"] == {"real": 1, "false": 1, "open": 1}        # yesterday's is not today's
     assert s["second_looks"] == 1 and s["spend"]["usd"] == 0.25 and s["spend"]["budget_usd"] == 5.0
-    assert s["watched"] is None
+    assert s["watched"] == "all"            # [watch] cameras names none: every camera with event files
 
 
 def test_episodes_filters_and_bounds(world):

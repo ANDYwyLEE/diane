@@ -36,7 +36,7 @@ README](../README.md#settings)); started by an app, it sees the environment the 
 
 | tool | arguments | gives |
 |---|---|---|
-| `diane_status` | | today: whether the watcher (`diane run`) and the session run, events by status, first looks and real ones per camera, episodes, second looks, money against the day's budget, the cameras watched (`null`: every camera that writes event files) |
+| `diane_status` | | today: whether the watcher (`diane run`) and the session run, events by status, first looks and real ones per camera, episodes, second looks, money against the day's budget, `watched`: the camera ids the settings name, or `"all"`: every camera that writes event files (`cameras` lists those with events today) |
 | `diane_episodes` | `day` (YYYY-MM-DD, today, yesterday; default today) or `since` (WHEN), `camera`, `min_severity` (0-3), `family` (real, false), `limit` (default 20, at most 200) | what happened, one episode per happening, oldest first: id, camera, family, status (open, closed), `start`, `last`, seconds, events, looks, severity, label, the first looks' labels, report, verified, files |
 | `diane_episode` | `id` | one episode with all its fields, its first looks (at most 30: the first and the last) with the operator's second looks, and its picture as an image (the sheet of stills across it; else the keepsake picture; else a look's own) |
 | `diane_looks` | `camera`, `since` (WHEN), `real_only`, `limit` (default 20, at most 100) | the newest first looks, oldest first: real, what, label, count, severity, confidence, reason, the second look, picture paths |

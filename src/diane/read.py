@@ -451,7 +451,7 @@ def status() -> dict:
         t0, _, day = day_window(None)
         out = {"ok": True, "day": day, "data": str(config.DATA),
                "running": {"watcher": lock_held("run.lock"), "session": lock_held("session.lock")},
-               "watched": list(s.cameras) or None}
+               "watched": list(s.cameras) or "all"}        # the ids [watch] cameras names, or every camera with event files
         with Reader() as rd:
             if rd.db is None:
                 return {**out, "events": {}, "cameras": [], "episodes": {"real": 0, "false": 0, "open": 0}, "second_looks": 0,
