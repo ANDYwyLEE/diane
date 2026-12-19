@@ -63,7 +63,7 @@ A command that is not there is no agent: Diane does then what it does without on
 ## What a wake holds
 
 One JSON object. Every wake has `v` (1: fields are only ever added), `kind`, `id` (this wake's, e.g.
-`w1797648727-12`), `update_of`, `ts`, `at`, `text` (the same as one line, as the hosted session would get it),
+`w1797648727-12`), `update_of`, `ts`, `at`, `utc_offset`, `text` (the same as one line, as the hosted session would get it),
 `skill` (the path of the skill file, when the checkout has it), `needs_answer` and `answer`.
 
 | field | in | what |
@@ -74,6 +74,7 @@ One JSON object. Every wake has `v` (1: fields are only ever added), `kind`, `id
 | `camera`, `place` | looks, episodes | Sara's camera id; the owner's line on where it is (`description` in Sara), else its name. Never an address |
 | `ts` | all | ISO 8601 with the UTC offset: `2026-12-19T03:15:02+01:00` (the event's start, the episode's start, or now) |
 | `at`, `until` | all; looks, episodes | `{"t": seconds since 1970, "time": "2026-12-19 03:15:02.4"}`, as Diane's `--json` and Sara give moments |
+| `utc_offset` | all | the offset of the local `time` from UTC now, e.g. `"+01:00"` (also in each `--json` reply) |
 | `what` | looks, episodes | a short class and count: `person×1`, `vehicle`, `animal, person` |
 | `severity` | looks, episodes | 0 nothing real, 1 routine, 2 of interest, 3 urgent: the first look's, the episode's, or what stands |
 | `confidence`, `verdict` | `second_look` | the first look's confidence; its `real`, `what`, `count`, `label`, `reason` |

@@ -129,6 +129,15 @@ def test_status_counts_today(world):
     assert s["watched"] == "all"            # [watch] cameras names none: every camera with event files
 
 
+def test_each_reply_carries_the_utc_offset_of_its_local_times(world):
+    """The moments' `time` is local text without an offset: each reply (and so each tool) says the offset now."""
+    from diane import read
+    z = time.strftime("%z")
+    for r in every_question(world) + [read.episode(999), read.looks(since="soon")]:
+        assert r["utc_offset"] == f"{z[:3]}:{z[3:]}", r
+    assert call("diane_status")["structuredContent"]["utc_offset"] == read.utc_offset()
+
+
 def test_episodes_filters_and_bounds(world):
     from diane import read
     r = read.episodes()

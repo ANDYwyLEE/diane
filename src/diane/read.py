@@ -8,11 +8,13 @@ folder or a file, takes a lock, or calls a model or Sara. It works while `diane 
 WAL database neither waits for the writer nor holds it up) and in a data folder that has no ledger yet.
 
 The replies follow Sara's: {"ok": true, ...} or {"ok": false, "error": CODE, "message": a sentence, "hint": ...};
-a camera is `camera` (Sara's id), a moment is {"t": seconds since 1970, "time": local text}. Picture paths are
+a camera is `camera` (Sara's id), a moment is {"t": seconds since 1970, "time": local text}, and `utc_offset`
+("+01:00") is the offset of that local time from UTC now. Picture paths are
 absolute; one written in the ledger before the data folder moved (`diane migrate`, 2026-12-19) is given where the
 file is now."""
 from __future__ import annotations
 
+import functools
 import json
 import math
 import os
@@ -48,6 +50,20 @@ def stamp(t: float) -> str:
     """2026-12-12 02:13:20.4: a moment on this computer's clock, to the tenth of a second (rounded down)."""
     whole = math.floor(float(t) * 10) / 10
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(whole)) + f".{int(round(whole * 10)) % 10}"
+
+
+def utc_offset() -> str:
+    """The offset of this computer's local time from UTC now: "+01:00", "-05:30"."""
+    off = time.localtime().tm_gmtoff
+    return f"{'-' if off < 0 else '+'}{abs(off) // 3600:02d}:{abs(off) % 3600 // 60:02d}"
+
+
+def answer(question):
+    """A reply of the question with the clock's `utc_offset` beside its moments."""
+    @functools.wraps(question)
+    def asked(*args, **kwargs) -> dict:
+        return {**question(*args, **kwargs), "utc_offset": utc_offset()}
+    return asked
 
 
 def moment(t) -> dict | None:
@@ -293,6 +309,7 @@ def _seconds(rd: Reader, ids: list[int]) -> dict[int, dict]:
     return out
 
 
+@answer
 def looks(camera: str | None = None, since=None, real_only: bool = False, limit=None) -> dict:
     """The newest first looks (`diane last`), oldest first, each with the operator's second look if it took one."""
     try:
@@ -352,6 +369,7 @@ def _episode(r: dict, full: bool = False) -> dict:
 FAMILIES = ("real", "false")
 
 
+@answer
 def episodes(day=None, since=None, camera: str | None = None, min_severity=None, family: str | None = None,
              limit=None) -> dict:
     """What happened, one episode a happening: those that began on `day` (default today) or since `since`, the
@@ -395,6 +413,7 @@ def episodes(day=None, since=None, camera: str | None = None, min_severity=None,
         return f.reply
 
 
+@answer
 def episode(episode_id) -> dict:
     """One episode: its fields, its first looks (with the second looks) and the picture that shows it."""
     try:
@@ -443,6 +462,7 @@ def episode(episode_id) -> dict:
 
 # ---------------------------------------------------------------------- status
 
+@answer
 def status() -> dict:
     """Today: is Diane running, events by status, looks and real ones per camera, episodes, second looks, money,
     which cameras she watches."""
@@ -488,6 +508,7 @@ def status() -> dict:
 
 # ---------------------------------------------------------------------- policy and rules
 
+@answer
 def policy(camera: str | None = None) -> dict:
     """A camera's policy and the owner's notes about it (and about every camera); without a camera, each camera
     in short."""
@@ -518,6 +539,7 @@ def policy(camera: str | None = None) -> dict:
             "owner_notes_all_cameras": listed("*")}
 
 
+@answer
 def rules() -> dict:
     """How a second look and a message are weighed: the operator's instructions, the message rule, the site's
     words, and the session's way to answer (what `diane rules` prints)."""

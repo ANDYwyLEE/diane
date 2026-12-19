@@ -49,6 +49,7 @@ seconds since 1970 (a reply's `t`).
 Replies are written as Sara's: `{"ok": true, ...}`, or `{"ok": false, "error": CODE, "message": ..., "hint": ...}`
 (codes `bad_parameter`, `not_found`, `no_ledger`, `ledger_unreadable`), a tool result with `isError` then. A camera
 is `camera`, Sara's id; a moment is `{"t": seconds since 1970, "time": "2026-12-12 02:13:20.4"}` (local time).
+Each reply has `utc_offset`, e.g. `"+01:00"`: the offset of that local time from UTC now.
 A list says how many there were in `found` and what it left out in `notes`. Picture paths are absolute and point
 where the file is now (a path the ledger wrote before the data folder moved is found in the new one); a file that
 was pruned is named in `files_gone` or `pictures_gone`. A picture larger than 1,000,000 bytes is not sent as an

@@ -61,6 +61,11 @@ def moment(t: float | None) -> dict | None:
     return m(t)
 
 
+def utc_offset() -> str:
+    from .read import utc_offset as u  # "+01:00": the offset of this computer's local time now, as the replies give it
+    return u()
+
+
 def what_text(what, count=None) -> str | None:
     """A short class and count: "person×1", "vehicle", "animal, person"."""
     names = [w for w in ([what] if isinstance(what, str) else list(what or [])) if w]
@@ -170,7 +175,7 @@ def why(rule: str, also: list[str] | None = None, **facts) -> dict:
 
 def _base(kind: str, camera: str | None, info: dict | None, t: float | None) -> dict:
     return {"v": VERSION, "kind": kind, "id": None, "update_of": None, "camera": camera or None,
-            "place": place_of(info) if camera else None, "ts": iso(t), "at": moment(t)}
+            "place": place_of(info) if camera else None, "ts": iso(t), "at": moment(t), "utc_offset": utc_offset()}
 
 
 def look_item(row, det, info: dict | None, why_: dict, suppressed: dict | None, answer_s: float,

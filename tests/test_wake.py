@@ -133,6 +133,7 @@ def test_a_second_look_wakes_the_agent_with_one_json_object(tmp_path):
     (w,) = heard(tmp_path)
     assert w["kind"] == "second_look" and w["v"] == 1 and w["look_id"] == v1 and w["episode_id"] == ep
     assert w["camera"] == "gate" and w["place"] == "the drive by the gate" and w["update_of"] is None
+    assert w["utc_offset"] == w["ts"][-6:] and re.fullmatch(r"[+-]\d\d:\d\d", w["utc_offset"])
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d", w["ts"])
     assert abs(w["at"]["t"] - row["t_from"]) < 0.01 and w["at"]["time"].count(":") == 2
     assert w["what"] == "person×1" and w["severity"] == 2 and w["confidence"] == 0.8
