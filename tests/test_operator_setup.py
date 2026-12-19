@@ -154,6 +154,10 @@ def test_what_cannot_be_done_here_is_said_and_nothing_written(op, monkeypatch):
         op.setup("hosted")
     monkeypatch.setattr(op, "WINDOWS", True)
     monkeypatch.setattr(op, "claude_state", lambda c: ("/usr/bin/claude", True))
+    with pytest.raises(op.SetupError, match="not inside WSL"):
+        op.setup("console")
+    monkeypatch.setattr(op, "WINDOWS", False)
+    monkeypatch.setattr(op.sys, "platform", "darwin")
     with pytest.raises(op.SetupError, match="--form hosted"):
         op.setup("console")
     assert (config.DATA / "diane.toml").read_text(encoding="utf-8") == before

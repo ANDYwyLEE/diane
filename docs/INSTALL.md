@@ -227,6 +227,8 @@ It chooses this system's form, and says which:
 - **hosted** on macOS and Windows (and on Linux with `--form hosted`): Claude Code in print mode, fed one line at
   a time by Diane; its log is `diane session screen`. On Linux it runs as a service; on macOS and Windows it starts
   in the background, again after each login with `diane session start` (no launchd or Task Scheduler file yet).
+  On Windows this is the form: Diane and Claude Code run natively beside Sara, not inside WSL (Sara's paths, its
+  files and its command would all have to cross that boundary), so there is no tmux to hold a console.
 
 It writes `[session]` in `DATA/diane.toml` (a copy of the file first), Claude Code's deny rules in the session's
 folder (added, never taken away), a short `CLAUDE.md` there when there is none, the service, restarts the watcher

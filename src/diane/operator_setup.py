@@ -4,9 +4,10 @@ The install guide says one line on every system; the differences between systems
 not in prose an agent has to read right.
 
 - console: an interactive Claude Code session in tmux (examples/operator-session.sh) that the owner can attach to,
-  with Remote Control if asked; it listens with `diane wait`. Linux with tmux (also inside WSL).
+  with Remote Control if asked; it listens with `diane wait`. Linux with tmux.
 - hosted: Claude Code in print mode, fed one line at a time by `diane session run` (src/diane/session.py). Linux,
-  macOS and Windows; Remote Control is not possible in it.
+  macOS and Windows; Remote Control is not possible in it. It is Windows' form: Diane runs natively beside Sara
+  there, not inside WSL (Sara's paths, files and command would all have to cross that boundary).
 - listen: another agent that runs `diane wait` in the background itself; nothing is started here.
 - wake: another agent woken by a command (`[session] wake`, docs/WAKE.md); nothing is started here.
 
@@ -343,8 +344,11 @@ def setup(form: str | None = None, model: str | None = None, effort: str | None 
         if not (config.HOME / "examples" / "operator-session.sh").exists():
             raise SetupError("examples/operator-session.sh is not in Diane's checkout: install Diane from a checkout "
                              "(docs/INSTALL.md, `pip install -e .`), or use --form hosted")
-        if WINDOWS or sys.platform == "darwin":
-            raise SetupError("the console form runs on Linux (or inside WSL) for now; here use --form hosted")
+        if WINDOWS:
+            raise SetupError("on Windows the operator is the hosted session (--form hosted): Diane runs natively "
+                             "beside Sara, not inside WSL, and tmux is not there")
+        if sys.platform == "darwin":
+            raise SetupError("the console form runs on Linux for now; here use --form hosted")
         if not shutil.which("tmux"):
             raise SetupError("tmux is missing: install it (apt install tmux, dnf install tmux), or use --form hosted")
         if not systemd_here():
