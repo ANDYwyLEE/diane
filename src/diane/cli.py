@@ -811,9 +811,12 @@ def cmd_session(a) -> None:
               f"folder {se.folder}; its log: diane session screen")
     elif a.action == "screen":
         print(se.screen())
-    elif a.action == "send":
+    elif a.action == "send":                # to the operator as it is set: the hosted session, or an agent that
+        from diane import wake              # listens with diane wait or is woken (a note item)
+        s = config.current()
+        to = wake.Wake(s) if s.session_wake or s.session_listen else se
         line = " ".join(a.text)
-        print("sent" if se.submit(line if line.startswith("[") else "[Diane] " + line, limit=None) else "not running")
+        print("sent" if to.submit(line if line.startswith("[") else "[Diane] " + line, limit=None) else "not running")
 
 
 AGO = re.compile(r"-\d+(?:\.\d+)?[a-z]*")       # a time ago: -30m, -2h, -3d

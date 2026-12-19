@@ -593,3 +593,22 @@ def test_the_tmux_wake_command_types_nothing_when_it_cannot_reach_a_pane(tmp_pat
     spec.loader.exec_module(m)
     assert m.box_text("──\n❯ \n──\n  ⏵⏵ auto mode on") == ""
     assert m.box_text("──\n❯ Please also check the pon\n──") == "Please also check the pon"
+
+
+def test_session_send_reaches_an_operator_that_listens_whole(tmp_path):
+    """The developer's channel (`diane session send`) in the listening form: a note item with the whole line, handed
+    by diane wait; nobody listening: "not running", as with a hosted session that does not run."""
+    from diane import config, wake
+    config.DATA.mkdir(parents=True, exist_ok=True)
+    (config.DATA / "diane.toml").write_text("[session]\nlisten = true\n", encoding="utf-8")
+    config.reload()
+    long = "[Developer] " + "word " * 400
+    assert diane_cmd("session", "send", long).stdout.strip() == "not running"
+    (config.DATA / wake.WAIT_BEAT).touch()                  # a diane wait ended a moment ago: its agent listens
+    assert diane_cmd("session", "send", long).stdout.strip() == "sent"
+    out = diane_cmd("wait", "--json", "--timeout", "5").stdout.splitlines()[0]
+    item = json.loads(out)
+    assert item["kind"] == "note" and item["text"] == long.strip() and len(item["text"]) > 1500
+    (config.DATA / wake.WAIT_BEAT).unlink()
+    (config.DATA / "diane.toml").unlink()
+    config.reload()

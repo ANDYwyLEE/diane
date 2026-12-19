@@ -397,16 +397,17 @@ class Wake:
         return False
 
     # -- items in
-    def submit(self, line: str, item=None) -> bool:
+    def submit(self, line: str, item=None, limit: int | None = 1500) -> bool:
         """Hand the agent one item (made now from `item`, a dict or a function that makes it; a bare line becomes a
-        note). False when the command is not there: the caller does it the one-shot way."""
+        note). False when the command is not there: the caller does it the one-shot way. limit: where `text` is cut
+        (None: whole, `diane session send`)."""
         if not self.alive():
             return False
         obj = item() if callable(item) else item
         if obj is None:
             obj = {**_base("note", None, None, time.time()), "needs_answer": False, "answer": []}
         obj["id"] = f"w{int(time.time())}-{next(_seq)}"
-        obj["text"] = session.one_line(line)
+        obj["text"] = session.one_line(line, limit)
         obj["skill"] = skill()
         self.remember(obj)
         self.keep_item(obj)
