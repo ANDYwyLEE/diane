@@ -141,8 +141,9 @@ def write_settings(values: dict, dry: bool = False) -> tuple[bool, Path | None, 
 CONSOLE_NOTES = """# Diane's operator
 
 You are Diane's operator. Read and follow the skill file: {skill}
-At each start, after a compaction or a restart: `{diane} rules` once, `{diane} pending`, then `{diane} wait` in the
-background.
+As the console (an interactive session that listens): at each start, after a compaction or a restart, run
+`{diane} rules` once, `{diane} pending`, then `{diane} wait` in the background. As the hosted session (Diane hands
+you each item as a line): do what the first line says; no `diane wait` there.
 
 Your own notes go below: the owner's words (with the date and time), decisions, what is open.
 """
