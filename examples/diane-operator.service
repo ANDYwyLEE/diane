@@ -12,7 +12,8 @@ StartLimitBurst=5
 
 [Service]
 Type=simple
-ExecStart=%h/diane/examples/operator-session.sh %h/.local/share/diane/operator opus high
+# the folder, then the model (empty: Claude Code's default) and the effort
+ExecStart=%h/diane/examples/operator-session.sh %h/.local/share/diane/operator "" high
 Restart=always
 RestartSec=30
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin

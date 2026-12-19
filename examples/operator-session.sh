@@ -6,6 +6,8 @@
 #
 #   operator-session.sh FOLDER [MODEL] [EFFORT]        (in the foreground: it ends when Claude Code ends)
 #
+# MODEL is a model name Claude Code takes (empty: its default); EFFORT defaults to high (empty: none given).
+#
 # FOLDER is the operator's folder: its CLAUDE.md (the owner's agent writes it from skills/diane-operator/SKILL.md;
 # this script never writes into it), and .claude/settings.json, which carries the deny rules (secrets, Diane's code,
 # git push, sudo; `diane session` writes the same rules for its hosted session). Answers no dialog: the first time, the
@@ -14,7 +16,7 @@
 # off by default), DIANE_BOOT (the first words of a fresh conversation).
 set -u
 folder=$(cd "${1:?usage: operator-session.sh FOLDER [MODEL] [EFFORT]}" && pwd) || exit 2
-model=${2:-opus}
+model=${2-}
 effort=${3-high}
 sock=${DIANE_TMUX:-diane-operator}
 state="$folder/.operator"
@@ -33,7 +35,8 @@ export DISABLE_AUTOUPDATER=1
 claude=$(command -v claude || echo "$HOME/.local/bin/claude")
 export PATH="$PATH:$(dirname "$claude")"
 
-flags="--model $model --permission-mode auto --strict-mcp-config"
+flags="--permission-mode auto --strict-mcp-config"
+[ -n "$model" ] && flags="$flags --model $model"
 [ -n "$effort" ] && flags="$flags --effort $effort"
 [ "${DIANE_REMOTE_CONTROL:-0}" = 1 ] && flags="$flags --remote-control"
 
