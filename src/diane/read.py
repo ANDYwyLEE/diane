@@ -175,7 +175,7 @@ NO_LEDGER = ("Diane has recorded nothing yet: there is no ledger in her data fol
 def lock_held(name: str) -> bool:
     """Is DATA/name (run.lock: `diane run`; session.lock: the session's host) held by a running Diane? Never
     creates the file. On Linux it reads /proc/locks (no lock taken); elsewhere it tries a shared lock and gives it
-    back at once (a `diane run` starting in that instant would find it held)."""
+    back at once (a `diane run` starting in that instant waits for it: config.hold asks for half a second)."""
     p = config.DATA / name
     try:
         st = p.stat()

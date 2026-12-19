@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
 import shutil
 import sys
 import tomllib
@@ -61,24 +62,32 @@ def session_default() -> Path:
     return OLD_SESSION if OLD_SESSION.is_dir() and not new.exists() else new
 
 
+HOLD_TRIES, HOLD_PAUSE_S = 6, 0.1      # how long a lock is asked for: see hold()
+
+
 def hold(name: str, folder: Path | None = None):
     """A lock file in the data folder, held for as long as the caller runs (`diane run`: run.lock, the session's
-    host: session.lock): the open file, or None while another process holds it. `diane migrate` asks for both."""
+    host: session.lock): the open file, or None while another process holds it. `diane migrate` asks for both.
+    Asked for half a second before it gives up: a reader that asks whether Diane runs (`diane status --json`,
+    `diane mcp`) holds the lock for an instant on macOS and Windows, and that is not a running Diane."""
     folder = DATA if folder is None else folder
     folder.mkdir(parents=True, exist_ok=True)
     f = open(folder / name, "a+")
-    try:
-        if os.name == "nt":
-            import msvcrt
-            f.seek(0)
-            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        f.close()
-        return None
-    return f
+    for left in range(HOLD_TRIES - 1, -1, -1):
+        try:
+            if os.name == "nt":
+                import msvcrt
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return f
+        except OSError:
+            if left:
+                time.sleep(HOLD_PAUSE_S)
+    f.close()
+    return None
 
 log = logging.getLogger("diane")
 

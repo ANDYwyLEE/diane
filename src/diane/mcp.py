@@ -122,6 +122,8 @@ def jpeg(path):
         return None, f"The picture could not be read: {e.strerror or e}."
     if len(data) > IMAGE_BYTES:
         return None, f"The picture is larger than an image block here ({IMAGE_BYTES} bytes): it is not sent."
+    if data[:2] != b"\xff\xd8":
+        return None, "The picture is not a JPEG: it is not sent."
     return {"type": "image", "data": base64.b64encode(data).decode("ascii"), "mimeType": "image/jpeg"}, None
 
 

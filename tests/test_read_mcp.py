@@ -462,3 +462,28 @@ def test_the_server_as_a_process_over_pipes(world, data, own_home):
     assert tree(data) == before
     p = subprocess.run([sys.executable, "-m", "diane", "mcp", "--help"], capture_output=True, env=env, timeout=60)
     assert p.returncode == 0 and b"claude mcp add diane" in p.stdout
+
+
+def test_a_lock_held_for_an_instant_does_not_stop_diane_from_starting(tmp_path, monkeypatch):
+    """A reader that asks whether Diane runs holds the lock for an instant on macOS and Windows: `diane run`
+    asks for half a second before it says another Diane runs, and a lock that stays held is still refused."""
+    import threading
+    from diane import config
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    first = config.hold("run.lock")
+    assert first is not None
+    threading.Timer(0.15, first.close).start()               # given back while the second asks
+    second = config.hold("run.lock")
+    assert second is not None
+    t0 = time.monotonic()
+    assert config.hold("run.lock") is None                   # held for good: refused, after the half second
+    assert 0.3 < time.monotonic() - t0 < 3
+    second.close()
+
+
+def test_a_file_named_jpg_that_is_no_jpeg_is_not_sent(tmp_path):
+    from diane import mcp
+    p = tmp_path / "x.jpg"
+    p.write_bytes(b"not a picture")
+    block, note = mcp.jpeg(str(p))
+    assert block is None and "not a JPEG" in note
