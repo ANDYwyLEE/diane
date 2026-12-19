@@ -509,7 +509,11 @@ class Diane:
                     self.told_look(r, now)
             except Exception as e:
                 log.exception("verify %s: %s", r["look"], e)
-                self.ledger.update("asks", r["id"], told=now)      # said once; not tried every second
+                again = asks.get(self.ledger, r["id"])
+                if again is not None and again["done"] is None:     # not answered: asked again in a minute (an
+                    asks.set_due(self.ledger, r["id"], now + asks.RETRY_S)   # hour old: the first look stands)
+                else:
+                    self.ledger.update("asks", r["id"], told=now)  # said once; not tried every second
 
     def fallback_look(self, r, now: float) -> None:
         """A look left past its time (or nobody took it): held by the fallback first, then the operator's model, or the

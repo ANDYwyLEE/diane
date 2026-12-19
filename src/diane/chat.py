@@ -766,7 +766,8 @@ class Listener:
         except BaseException:
             if aid is not None:
                 asks.release(self.ledger, aid, token)
-            raise
+                asks.set_due(self.ledger, aid, time.time() + asks.RETRY_S)   # the sweep asks again in a minute,
+            raise                                                            # not every 2 s
         if q.heard:
             out.text = f"🎤 «{notify.cut(q.heard, 300)}»\n{out.text}"
         if aid is not None and not asks.sending(self.ledger, aid, token):

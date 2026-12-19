@@ -336,3 +336,41 @@ def test_a_groups_message_not_meant_for_diane_is_overheard_by_the_session(tmp_pa
     assert lines == ["[Telegram - a member of the group @events, mention=n] Je nettoie les caméras demain"]
     assert not (tmp_path / "data" / "typing").exists()                     # no "typing..." for what was overheard
     assert session.may_answer("events")                                    # but it may answer it, by context
+
+
+def test_a_fallback_that_fails_is_asked_again_a_minute_later_and_answered_once(tmp_path):
+    """The operator's model fails (a network error): the look is not dropped; asked again after RETRY_S, once."""
+    from types import SimpleNamespace
+    from diane import asks, config
+    from diane.ledger import Ledger
+    from diane.watch import Diane
+    led = Ledger(tmp_path / "l.sqlite3")
+    t = time.time()
+    v = led.insert("verdicts", event_id=1, camera="lounge", model="m", real=1, what="person", severity=2,
+                   t_from=t, t_to=t + 5, created=t)
+    d = Diane.__new__(Diane)
+    d.ledger, d.s = led, config.Settings()
+    after, tries = [], []
+    d.after_second_look = lambda row, iid: after.append((row["id"], iid))
+    d.info = lambda cam: {}
+    d.tell_session_of = lambda row, iid, waited: None
+
+    def verify(row, info, ask):
+        tries.append(time.time())
+        if len(tries) == 1:
+            raise OSError("the model did not answer")
+        aid, token, by = ask
+        return asks.answer_look(led, aid, token, by, dict(camera="lounge", verdict_id=row["id"], confirmed=1,
+                                                          severity=2, label="x", created=time.time()), {"what": "x"})
+    d.operator = SimpleNamespace(verify=verify)
+    a = asks.open_(led, "look", asks.key_look(v), look=v)[0]
+    asks.set_due(led, a, t, woke=t - 300)
+    d.session_answers(now=t + 1)
+    r = asks.get(led, a)
+    assert len(tries) == 1 and r["done"] is None and r["told"] is None and r["holder"] is None
+    assert r["due"] == pytest.approx(t + 1 + asks.RETRY_S)
+    d.session_answers(now=t + 2)
+    assert len(tries) == 1                                                # not every second
+    d.session_answers(now=t + 2 + asks.RETRY_S)
+    d.session_answers(now=t + 3 + asks.RETRY_S)
+    assert len(tries) == 2 and len(after) == 1 and asks.get(led, a)["answered_by"] == "the operator's model"

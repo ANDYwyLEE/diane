@@ -42,7 +42,9 @@ CREATE INDEX IF NOT EXISTS asks_open ON asks(done, due);
 
 OPERATOR_HOLD_S = 120.0     # an answer of the operator under way holds the row this long
 FALLBACK_HOLD_S = 600.0     # the fallback's model may need that long (a chat answer with clips)
-SEND_HOLD_S = 60.0          # from the mark before a chat answer goes out
+SEND_HOLD_S = 300.0         # from the mark before a chat answer goes out (a clip or several stills take a while;
+                            # past it the row is closed as unknown, never answered again)
+RETRY_S = 60.0              # a fallback that failed (the model did not answer) is tried again after this long
 TAKE_MAX_MIN = 15.0         # `diane take` gives at most this many minutes at a time
 STREAK = 3                  # this many items in a row left to the fallback: one line for the developer
 STALE_S = 3600.0            # an open row older than this when the watcher meets it (Diane was down): closed unanswered

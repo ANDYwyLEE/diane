@@ -679,6 +679,8 @@ def _ancestors(pid: int, n: int) -> list[int]:
 
 
 def _alive(pid: int) -> bool:
+    if os.name == "nt":             # os.kill(pid, 0) is CTRL_C_EVENT there: never sent (no /proc ancestors anyway)
+        return True
     try:
         os.kill(pid, 0)
         return True

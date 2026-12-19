@@ -556,3 +556,29 @@ def test_the_operator_and_the_chat_model_race_for_one_message_many_rounds(stub, 
     assert sorted(by_operator) == sorted(f"answer {a}" for a, b in zip(aids, by) if b == "the operator")
     assert all(b in ("the operator", "the chat model") for b in by)
     print("winners:", {b: by.count(b) for b in set(by)})
+
+
+def test_a_chat_fallback_that_fails_is_asked_again_a_minute_later_not_every_sweep(stub, env):
+    from diane import asks
+    promised(env)
+    lis, led, n = listener(stub, FakeModel(plan(reply="All quiet.")))
+    lis.session = FakeOperator()
+    aid = handed(lis, "anything at the gate?")
+    real = lis.asker.answer
+    calls = []
+
+    def flaky(q, hist):
+        calls.append(1)
+        if len(calls) == 1:
+            raise OSError("the model did not answer")
+        return real(q, hist)
+    lis.asker.answer = flaky
+    with pytest.raises(OSError):
+        lis.sweep(now=time.time() + 1)
+    r = asks.get(led, aid)
+    assert r["done"] is None and r["holder"] is None and r["due"] > time.time() + asks.RETRY_S - 5
+    lis.sweep(now=time.time() + 2)
+    assert len(calls) == 1 and "sendMessage" not in stub.methods()
+    lis.sweep(now=time.time() + asks.RETRY_S + 1)
+    sent = [c for c in stub.calls if c["method"] == "sendMessage"]
+    assert len(calls) == 2 and len(sent) == 1 and asks.get(led, aid)["answered_by"] == "the chat model"
