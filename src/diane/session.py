@@ -171,9 +171,10 @@ class Session:
         return int(n) if n is not None else None
 
     # -- one line in
-    def submit(self, line: str) -> bool:
+    def submit(self, line: str, item=None) -> bool:
         """Hand the session one line (its inbox; the host passes it on within a moment). False when it does not
-        run: the caller does it the one-shot way."""
+        run: the caller does it the one-shot way. item: what an outside agent would get instead (src/diane/wake.py);
+        the session reads the line alone."""
         if not self.alive():
             return False
         self.drop(one_line(line))
@@ -216,7 +217,7 @@ class Session:
         diane = config.HOME
         rules = ["Read(~/.config/diane/**)", "Read(~/.claude/.credentials.json)", "Read(~/.config/anthropic/**)",
                  "Bash(git push:*)", "Bash(sudo:*)"]
-        for p in ("src", "tests", "docs", "deploy", "examples", "tools", "pyproject.toml", "README.md"):
+        for p in ("src", "tests", "docs", "deploy", "examples", "tools", "skills", "pyproject.toml", "README.md"):
             rules.append(f"Edit({rule_path(diane / p)}{'' if '.' in p else '/**'})")  # and Write
         return rules
 

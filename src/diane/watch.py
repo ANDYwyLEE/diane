@@ -12,7 +12,7 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-from . import chat, config, llm, media, notify, report, sara, saracfg, session, translate, words
+from . import chat, config, llm, media, notify, report, sara, saracfg, session, translate, wake, words
 from .episodes import Episodes, plain_label
 from .detector import Vision, anything_found, default_vocab, split_by_region, summary, track_summary, track_zoom
 from .ledger import Ledger
@@ -71,7 +71,8 @@ class Diane:
         self.vision = Vision()
         self.episodes = Episodes(self.ledger)
         self.storm_reviewed: set[int] = set()
-        self.operator = None if dry else Operator(llm.Model(self.s.operator), self.s, self.ledger, self.policy)
+        self.operator = None if dry or no_model(self.s.operator) else \
+            Operator(llm.Model(self.s.operator), self.s, self.ledger, self.policy)
         self.notifier = notify.Notifier({"quiet_hours": self.s.quiet_hours, **self.s.notify}, config.DATA,
                                         self.s.language, writer=None if dry else self.morning_words)
         self.pruned_day = ""
@@ -79,7 +80,12 @@ class Diane:
         self.pending: dict[str, list[dict]] = defaultdict(list)   # camera -> events waiting to be looked at
         self.told: dict[str, list[tuple[float, set, int]]] = defaultdict(list)  # camera -> (when, kinds, severity) sent
         self.recall_told()
-        self.session = session.Session(self.s) if self.s.session and not dry else None   # src/diane/session.py
+        # The operator as an agent: Diane's hosted session (src/diane/session.py), or an outside agent woken by a
+        # command (src/diane/wake.py); the same items and answers either way
+        self.session = None if dry else wake.Wake(self.s) if self.s.session_wake else \
+            session.Session(self.s) if self.s.session else None
+        self.wake_why: dict[int, dict] = {}     # look -> why it goes to the outside agent (the wake's `why`)
+        self.started = time.time()
         self.pending_lock = threading.Lock()
         self.ready: queue.Queue[str] = queue.Queue()               # cameras with something waiting
         self.verify_q: queue.Queue[int] = queue.Queue()
@@ -236,9 +242,14 @@ class Diane:
                            "verdict": vid}, region=g["region"])
             except sara.SaraError as e:
                 log.warning("note %s: %s", cam, e)
-        why = self.wants_verify(v, vis, g["region"]) if self.operator and (rose or not ep["verified"]) else None
+        asks = self.operator is not None or self.session_takes("second_looks")
+        why = self.wants_verify(v, vis, g["region"]) if asks and (rose or not ep["verified"]) else None
         if why and (v.severity >= 3 or (self.ledger.verifies_last_hour(cam) < self.s.verify_per_camera_per_hour
                                         and self.ledger.verifies_last_hour() < self.s.verify_per_hour)):
+            if getattr(self.session, "wants_episodes", False):
+                if len(self.wake_why) > 500:            # looks that never went (over the budget): forgotten
+                    self.wake_why.pop(next(iter(self.wake_why)))
+                self.wake_why[vid] = self.why_of(why, v, new_ep, rose, pc, g["t_from"])
             self.verify_q.put(vid)
             ep["verified"] = 1
             self.ledger.update("episodes", ep["id"], verified=1)
@@ -364,8 +375,12 @@ class Diane:
                 continue
             try:
                 row = self.ledger.q("SELECT * FROM verdicts WHERE id=?", (vid,))[0]
-                if self.session_takes("second_looks") and self.session.submit(session.camera_line(row)):
+                if self.session_takes("second_looks") and self.session.submit(
+                        session.camera_line(row), lambda: self.look_wake(row)):
                     waiting[vid] = time.time()
+                    continue
+                if self.operator is None:
+                    self.first_look_stands(row, "no operator agent answers and no operator model is set")
                     continue
                 self.after_second_look(row, self.operator.verify(row, self.info(row["camera"])))
             except Exception as e:
@@ -386,6 +401,12 @@ class Diane:
                 elif now - sent > (self.s.session_answer_s if int(row["severity"] or 0) < 3 else
                                    min(self.s.session_answer_s, URGENT_ANSWER_S)):
                     del waiting[vid]
+                    if getattr(self, "operator", None) is None:
+                        log.warning("the operator agent left look %s for %.0f s: the first look stands", vid, now - sent)
+                        self.first_look_stands(row, f"the operator agent did not decide in {now - sent:.0f} s and no "
+                                                    f"operator model is set")
+                        self.tell_session_of(row, None, now - sent)
+                        continue
                     log.warning("the session left look %s for %.0f s: asked the one-shot way", vid, now - sent)
                     iid = self.operator.verify(row, self.info(row["camera"]))
                     self.after_second_look(row, iid)
@@ -394,26 +415,120 @@ class Diane:
                 waiting.pop(vid, None)
                 log.exception("verify %s: %s", vid, e)
 
-    def tell_session_of(self, row, iid: int, waited: float) -> None:
-        """A second look decided the one-shot way in the session's place: the session hears what was decided in its
-        name, so that it can say otherwise (to the owner, in a correction) and keeps the episode's thread."""
+    def tell_session_of(self, row, iid: int | None, waited: float) -> None:
+        """A second look decided the one-shot way in the session's place (iid; None: no operator model, the first
+        look stands): the session hears what was decided in its name, so that it can say otherwise (to the owner,
+        in a correction) and keeps the episode's thread."""
         if self.session is None:
+            return
+        t = time.strftime("%H:%M:%S", time.localtime(row["t_from"]))
+        prev = self.session.previous(row["episode_id"]) if getattr(self.session, "wants_episodes", False) else None
+        if iid is None:
+            self.session.submit(
+                f"[Diane] look {row['id']} ({row['camera']} {t}) had no decision after {waited:.0f} s and there is no "
+                f"operator model: the first look stands, s{row['severity']}, "
+                f"«{session.one_line(row['label'] or '', 120)}». If you see it otherwise, say so to the owner and "
+                f"note it (case {row['id']}).",
+                lambda: wake.decided_item(row, None, waited, "no operator model is set: the first look stands",
+                                          prev and prev["id"]))
             return
         inc = self.ledger.q("SELECT confirmed, severity, label, notify_now FROM incidents WHERE id=?", (iid,))
         if not inc:
             return
         i = inc[0]
-        t = time.strftime("%H:%M:%S", time.localtime(row["t_from"]))
         self.session.submit(
             f"[Diane] look {row['id']} ({row['camera']} {t}) went the one-shot way after {waited:.0f} s "
             f"without your decision: {'confirmed' if i['confirmed'] else 'rejected'}, s{i['severity']}, "
             f"«{session.one_line(i['label'] or '', 120)}»{', told at once' if i['notify_now'] else ''}. "
-            f"If you see it otherwise, say so to the owner and note it (case {row['id']}).")
+            f"If you see it otherwise, say so to the owner and note it (case {row['id']}).",
+            lambda: wake.decided_item(row, i, waited, "the operator's model decided in its place",
+                                      prev and prev["id"]))
+
+    # -- the outside agent's wakes (src/diane/wake.py)
+    def why_of(self, why: str, v, new_ep: bool, rose: bool, pc: dict, t: float) -> dict:
+        """Why a first look goes to the agent: the rule of wants_verify, and what else held."""
+        rule = {"severity 3": "severity", "sure enough": "confident", "local evidence": "local_evidence"}.get(why, why)
+        if v.escalate and v.severity < self.s.verify_min_severity:
+            rule = "escalate"
+        also = ["first_after_quiet" if new_ep else "rose" if rose else None,
+                "night" if self.notifier.quiet_at(t) else None, "watch_region" if pc.get("watch") else None,
+                "escalate" if v.escalate else None]
+        return wake.why(rule, [a for a in also if a], severity=v.severity, confidence=v.confidence,
+                        threshold=self.s.verify_min_confidence, quiet=self.s.quiet_hours)
+
+    def suppressed(self, cam: str) -> dict:
+        """What pacing held back at a camera since its last wake (else since Diane started): events only counted
+        inside an episode, and events over the camera's rate (max_per_10min)."""
+        since = self.session.since(cam) if hasattr(self.session, "since") else None
+        since = since or self.started
+        r = self.ledger.q("SELECT SUM(status='episode'), SUM(status='dropped' AND reason LIKE 'more than % looked at "
+                          "in ten minutes') FROM events WHERE camera=? AND received>?", (cam, since))[0]
+        counted, over = int(r[0] or 0), int(r[1] or 0)
+        return {"count": counted + over, "since": wake.moment(since), "counted_in_episode": counted,
+                "over_rate": over}
+
+    def look_wake(self, row) -> dict:
+        """The wake of a second look (what the outside agent gets in place of session.camera_line)."""
+        det = self.ledger.q("SELECT full, best, clip FROM detections WHERE verdict_id=?", (row["id"],))
+        why = self.wake_why.pop(int(row["id"]), None) or wake.why("rules")
+        answer_s = self.s.session_answer_s if int(row["severity"] or 0) < 3 else \
+            min(self.s.session_answer_s, URGENT_ANSWER_S)
+        if_not = ("the operator's model takes the second look" if self.operator is not None else
+                  "no operator model is set: the first look stands and is recorded as unverified")
+        prev = self.session.previous(row["episode_id"])
+        return wake.look_item(row, dict(det[0]) if det else None, self.info(row["camera"]), why,
+                              self.suppressed(row["camera"]), answer_s, if_not, prev and prev["id"])
+
+    def wake_episode(self, ep: dict, label: str, rep: str, msg: str, sev: int, urgent: bool, kept: dict,
+                     sheet: str | None) -> None:
+        """An episode that is over, told to the outside agent: the first word on it when it weighs enough, a later
+        one only when something changed since the last."""
+        w = self.session
+        if not getattr(w, "wants_episodes", False) or not self.session_takes("episodes"):
+            return
+        what = self.what_of(ep["id"])
+        prev = w.previous(ep["id"])
+        lasted = ep["t_last"] - ep["t_start"]
+        also = ["urgent" if urgent else None, "dwell" if lasted >= 60 else None,
+                "night" if self.notifier.quiet_at(ep["t_start"]) else None]
+        facts = dict(severity=sev, least=self.s.session_wake_min_severity, minutes=lasted / 60,
+                     quiet=self.s.quiet_hours)
+        if prev is None:
+            if sev < self.s.session_wake_min_severity and not urgent:
+                return
+            kind, why = "episode", wake.why("episode_end", [a for a in also if a], **facts)
+        else:
+            change = w.changed(ep["id"], sev, what, urgent)
+            if not change:
+                log.info("episode %s: nothing changed since the agent's last word on it", ep["id"])
+                return
+            kind, why = "episode_update", wake.why("changed", ["episode_end", *[a for a in also if a]],
+                                                   change=change, **facts)
+        if not sheet and not kept.get("sheet"):
+            out = pictures_dir(ep["camera"], ep["t_start"]) / f"ep{ep['id']}-sheet.jpg"
+            try:
+                sara.look_sheet(ep["camera"], ep["t_start"] - 2, ep["t_last"] + 2, out, tiles=9)
+                sheet = str(out)
+            except sara.SaraError as e:
+                log.info("episode %s: no sheet for the agent (%s)", ep["id"], e.code)
+        t0, t1 = (time.strftime("%H:%M", time.localtime(x)) for x in (ep["t_start"], ep["t_last"]))
+        line = f"[Episode {ep['id']} {ep['camera']} {t0}-{t1}] {label}, s{sev}{', urgent' if urgent else ''}"
+        self.session.submit(line, lambda: wake.episode_item(
+            kind, ep, self.info(ep["camera"]), label, rep, msg, sev, urgent, what, kept, sheet, why,
+            self.suppressed(ep["camera"]), prev and prev["id"]))
+
+    def first_look_stands(self, row, why: str) -> None:
+        """No second look can be had (no agent answered, no operator model): the first look's judgement under the
+        rules stands, recorded as unverified; the episode is told from it when it is over."""
+        self.ledger.update("verdicts", row["id"], unverified=why)
+        log.info("look %s: %s: the first look stands (s%s)", row["id"], why, row["severity"])
 
     def after_second_look(self, row, iid: int) -> None:
         inc = self.ledger.q("SELECT * FROM incidents WHERE id=?", (iid,))[0]
         log.info("verified %s: %s s%d confirmed=%s notify=%s", row["camera"], inc["label"], inc["severity"],
                  bool(inc["confirmed"]), bool(inc["notify_now"]))
+        if getattr(getattr(self, "session", None), "wants_episodes", False):
+            self.session.decided(row["episode_id"], int(inc["severity"]) if inc["confirmed"] else 0)
         report.incident(self.ledger, inc)
         self.mend_episode(row["episode_id"])
         if inc["confirmed"] and inc["severity"] >= 1:
@@ -662,6 +777,10 @@ class Diane:
             log.exception("media ep%s: %s", ep["id"], e)
         report.episode(ep, label, rep, sev, urgent, kept)
         try:
+            self.wake_episode(ep, label, rep, msg, sev, urgent, kept, sheet)
+        except Exception as e:
+            log.exception("wake ep%s: %s", ep["id"], e)
+        try:
             report.gallery(self.ledger, time.strftime("%Y-%m-%d", time.localtime(ep["t_start"])))
         except Exception as e:
             log.exception("gallery: %s", e)
@@ -768,7 +887,7 @@ class Diane:
                     threading.Thread(target=self.closer, name="episodes", daemon=True)]
         if self.s.chat:
             try:
-                model = None if self.dry else llm.Model(self.s.chat_role)
+                model = None if self.dry or no_model(self.s.chat_role) else llm.Model(self.s.chat_role)
                 asker = chat.Asker(self.ledger, model, self.vision, translator=None if self.dry else self.observer)
                 listener = chat.Listener(self.notifier, asker, self.vision, self.stop,
                                          session=self.session if self.session_takes("chat") else None)
@@ -779,7 +898,9 @@ class Diane:
             t.start()
         log.info("Diane runs: %s, budget $%.2f a day, spent today $%.4f; vision %s; channels %s",
                  "dry (no models)" if self.dry else
-                 f"{self.observer.provider}:{self.observer.name} + {self.operator.model.provider}:{self.operator.model.name}",
+                 f"{self.observer.provider}:{self.observer.name} + " +
+                 (f"{self.operator.model.provider}:{self.operator.model.name}" if self.operator else "no operator model")
+                 + (f"; the operator agent is woken by {self.s.session_wake!r}" if self.s.session_wake else ""),
                  self.s.budget_usd_per_day, self.ledger.spent_today(), "on" if self.vision.enabled else "off",
                  [c.name for c in self.notifier.channels] or "none (DATA/alerts.jsonl only)")
         try:
@@ -790,6 +911,11 @@ class Diane:
         sara.end_followers()
         self.vision.close()
         log.info("Diane stopped")
+
+
+def no_model(cfg: dict | None) -> bool:
+    """A role set to provider "none": no model (the operator's place is then the agent's alone)."""
+    return str((cfg or {}).get("provider") or "").lower() == "none"
 
 
 def crop(src: Path, region, dst: Path, max_width: int = 768) -> None:

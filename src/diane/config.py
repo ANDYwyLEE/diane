@@ -215,6 +215,11 @@ class Settings:
     session_compact_at: int = 200_000       # context tokens past which /compact is sent (at most every 45 min)
     session_developer: str = ""             # who reads the session's outbox on this machine (Diane's developer:
                                             # `diane dev` keeps a file there); empty: a GitHub issue is the way
+    # The operator as an outside agent (src/diane/wake.py, docs/WAKE.md): what would go to the session goes, one JSON
+    # object per item, to this command instead; the agent answers with the same commands
+    session_wake: str | list[str] = ""      # the wake command; empty: no outside agent (the hosted session, if on)
+    session_wake_timeout_s: float = 30.0    # a wake still running after this long is ended (and logged)
+    session_wake_min_severity: int = 2      # an episode is told to the agent from this severity (or when urgent)
 
     @property
     def language_name(self) -> str:
@@ -271,6 +276,8 @@ class Settings:
                     log.warning("settings: [%s] %s is not a setting (left out)", section, key)
                     continue
                 setattr(s, name, value)
+        if s.session_wake and "routes" not in (raw.get("session") or {}):
+            s.session_routes = [*s.session_routes, "episodes"]     # an outside agent hears of episodes too
         if chat_raw is not None:                    # over the operator's, whichever came first in the file
             s.chat_model = _over(s.operator, chat_raw)
         for name in ("sara_command", "sara_ini", "vision_python", "site_model", "chat_owners_file",
@@ -390,7 +397,8 @@ SECTIONS = {
     "session": {"enabled": "session", "folder": "session_folder", "command": "session_command",
                 "model": "session_model", "effort": "session_effort", "routes": "session_routes",
                 "answer_seconds": "session_answer_s", "compact_at": "session_compact_at",
-                "developer": "session_developer"},
+                "developer": "session_developer", "wake": "session_wake",
+                "wake_timeout": "session_wake_timeout_s", "wake_min_severity": "session_wake_min_severity"},
 }
 
 _current: list[Settings] = []

@@ -1,0 +1,412 @@
+"""The operator as an outside agent (diane/wake.py): one JSON object per item on a command's standard input, the
+answers through `diane decide`, the fallbacks, the thread of an episode, and the example wake command. Invented
+data in tmp_path; no model, no Sara, no message."""
+import json
+import os
+import queue
+import re
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+AGENT = """
+import json, os, subprocess, sys, time
+obj = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+with open(sys.argv[1], "a", encoding="utf-8") as f:
+    f.write(json.dumps(obj, ensure_ascii=False) + "\\n")
+if os.environ.get("AGENT_SLEEP"):
+    time.sleep(float(os.environ["AGENT_SLEEP"]))
+if os.environ.get("AGENT_FAIL"):
+    sys.stderr.write("first line\\nthe bus is down\\n")
+    sys.exit(3)
+if os.environ.get("AGENT_DECIDES") and obj["kind"] == "second_look":
+    subprocess.run([sys.executable, "-m", "diane", "decide", str(obj["look_id"]), "--rejected", "--severity", "1",
+                    "--label", "a cat", "--report", "A cat crossed the drive."], check=True,
+                   stdout=subprocess.DEVNULL)
+"""
+
+
+@pytest.fixture(autouse=True)
+def data(tmp_path, monkeypatch):
+    monkeypatch.setenv("DIANE_DATA", str(tmp_path / "data"))
+    monkeypatch.setenv("PYTHONPATH", str(ROOT / "src") + os.pathsep + os.environ.get("PYTHONPATH", ""))
+    import importlib
+    from diane import config
+    importlib.reload(config)
+    monkeypatch.setattr(config, "DATA", tmp_path / "data")
+    (tmp_path / "data").mkdir()
+    return tmp_path
+
+
+def jpeg(path: Path, size=(1920, 1080)) -> str:
+    from PIL import Image
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", size, (40, 90, 40)).save(path, "JPEG")
+    return str(path)
+
+
+def settings(tmp_path, **kw):
+    from diane import config
+    agent = tmp_path / "agent.py"
+    agent.write_text(AGENT, encoding="utf-8")
+    s = config.Settings()
+    s.session_wake = [sys.executable, str(agent), str(tmp_path / "heard.jsonl")]
+    s.session_routes = ["second_looks", "chat", "episodes"]
+    for k, v in kw.items():
+        setattr(s, k, v)
+    config._current[:] = [s]
+    return s
+
+
+def heard(tmp_path) -> list[dict]:
+    try:
+        return [json.loads(ln) for ln in (tmp_path / "heard.jsonl").read_text(encoding="utf-8").splitlines()]
+    except FileNotFoundError:
+        return []
+
+
+def world(tmp_path, s, operator=None):
+    """A watcher without its threads: the ledger, one episode with two first looks and their pictures."""
+    from diane import config, wake
+    from diane.ledger import Ledger
+    from diane.watch import Diane
+    led = Ledger(config.DATA / "ledger.sqlite3")
+    t = time.time() - 120
+    pics = config.DATA / "pictures" / time.strftime("%Y-%m-%d") / "gate"
+    ep = led.insert("episodes", camera="gate", family="real", status="open", t_start=t, t_last=t + 50, events=6,
+                    looks=2, severity=2, max_count=1, created=t)
+    looks = []
+    for k in range(2):
+        e = led.insert("events", camera="gate", kind="motion", t_from=t + k, t_to=t + k + 5, status="triaged",
+                       raw="{}", received=t + k)
+        v = led.insert("verdicts", event_id=e, camera="gate", model="m", real=1, what="person", count=1,
+                       label="a person at the gate", reason="a figure walks in", severity=2, confidence=0.8,
+                       escalate=0, t_from=t + k, t_to=t + k + 5, created=t + k, episode_id=ep,
+                       sheet=jpeg(pics / f"e{e}-sheet.jpg", (1200, 900)), zoom=jpeg(pics / f"e{e}-zoom.jpg", (768, 432)))
+        led.insert("detections", verdict_id=v, event_id=e, full=jpeg(pics / f"e{e}-full.jpg"),
+                   clip=str(jpeg(pics / f"e{e}-clip.mp4", (16, 16))), created=t + k)
+        looks.append(v)
+    for k in range(4):                                  # counted inside the episode: held back by pacing
+        led.insert("events", camera="gate", kind="motion", t_from=t + 10 + k, t_to=t + 11 + k, status="episode",
+                   raw="{}", received=time.time() - 30)
+    led.insert("events", camera="gate", kind="motion", t_from=t, t_to=t + 1, status="dropped", raw="{}",
+               reason="more than 6 looked at in ten minutes", received=time.time() - 20)
+    d = Diane.__new__(Diane)
+    d.s, d.ledger, d.operator = s, led, operator
+    d.session = wake.Wake(s)
+    d.wake_why, d.started = {}, time.time() - 3600
+    d.info = lambda cam: {"camera": cam, "name": "Gate", "description": "the drive by the gate", "running": True}
+    d.notifier = SimpleNamespace(quiet_at=lambda t: True)
+    d.stop, d.verify_q = threading.Event(), queue.Queue()
+    return d, led, ep, looks
+
+
+def verify(d, vids):
+    """The verifier thread for these looks, until they went (to the agent or elsewhere)."""
+    for v in vids:
+        d.verify_q.put(v)
+    th = threading.Thread(target=d.verifier, daemon=True)
+    th.start()
+    t0 = time.time()
+    while not d.verify_q.empty() and time.time() - t0 < 10:
+        time.sleep(0.02)
+    time.sleep(0.2)
+    d.stop.set()
+    th.join(5)
+    assert d.session.flush(20)
+
+
+def test_a_second_look_wakes_the_agent_with_one_json_object(tmp_path):
+    from diane import session, wake
+    s = settings(tmp_path)
+    d, led, ep, (v1, v2) = world(tmp_path, s)
+    row = led.q("SELECT * FROM verdicts WHERE id=?", (v1,))[0]
+    d.wake_why[v1] = wake.why("confident", ["first_after_quiet", "night"], severity=2, confidence=0.8, threshold=0.6,
+                              quiet="23:00-07:00")
+    verify(d, [v1])
+    (w,) = heard(tmp_path)
+    assert w["kind"] == "second_look" and w["v"] == 1 and w["look_id"] == v1 and w["episode_id"] == ep
+    assert w["camera"] == "gate" and w["place"] == "the drive by the gate" and w["update_of"] is None
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d", w["ts"])
+    assert abs(w["at"]["t"] - row["t_from"]) < 0.01 and w["at"]["time"].count(":") == 2
+    assert w["what"] == "person×1" and w["severity"] == 2 and w["confidence"] == 0.8
+    assert w["verdict"] == {"real": True, "what": "person", "count": 1, "label": "a person at the gate",
+                            "reason": "a figure walks in"}
+    assert w["why"]["rule"] == "confident" and "0.80" in w["why"]["text"]
+    assert [a["rule"] for a in w["why"]["also"]] == ["first_after_quiet", "night"]
+    assert w["picture"].endswith("-full.jpg") and Path(w["picture"]).is_absolute()
+    from PIL import Image
+    with Image.open(w["picture_small"]) as im:
+        assert max(im.size) == 960 and im.format == "JPEG"
+    assert Path(w["picture_small"]).parent == Path(w["picture"]).parent        # pruned with it (the day's folder)
+    assert w["sheet"] == row["sheet"] and w["zoom"] == row["zoom"] and w["clip"].endswith("-clip.mp4")
+    assert w["suppressed"]["count"] == 5 and w["suppressed"]["counted_in_episode"] == 4 and \
+        w["suppressed"]["over_rate"] == 1
+    assert w["needs_answer"] is True and len(w["answer"]) == 1
+    assert f" decide {v1} --confirmed|--rejected --severity 0-3" in w["answer"][0]
+    assert w["answer_within_s"] == 240 and "first look stands" in w["if_no_answer"]
+    assert any(m.endswith(f" case {v1}") for m in w["more"]) and any(f"episode {ep} --json" in m for m in w["more"])
+    assert w["text"] == session.camera_line(row)                                # the hosted session's line
+    assert w["skill"] and Path(w["skill"]).is_file()
+    assert "://" not in json.dumps(w) and ".config" not in json.dumps(w)
+    rec = [json.loads(x) for x in (tmp_path / "data" / "wakes.jsonl").read_text().splitlines()]
+    assert len(rec) == 1 and rec[0]["ok"] and rec[0]["id"] == w["id"] and "verdict" not in rec[0]   # no content
+
+
+def test_one_run_per_item_in_order(tmp_path):
+    s = settings(tmp_path)
+    d, led, ep, (v1, v2) = world(tmp_path, s)
+    verify(d, [v1, v2])
+    got = heard(tmp_path)
+    assert [w["look_id"] for w in got] == [v1, v2] and len({w["id"] for w in got}) == 2
+    assert got[1]["update_of"] == got[0]["id"]              # a later word on the same episode names the earlier
+    assert got[1]["suppressed"]["count"] == 0               # counted since the last wake for the camera
+
+
+def test_the_answer_comes_back_through_diane_decide(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_DECIDES", "1")
+    s = settings(tmp_path)
+    d, led, ep, (v1, _) = world(tmp_path, s)
+    after = []
+    d.after_second_look = lambda row, iid: after.append((row["id"], iid))
+    waiting = {}
+    row = led.q("SELECT * FROM verdicts WHERE id=?", (v1,))[0]
+    sent = time.time()
+    assert d.session.submit("line", lambda: d.look_wake(row))
+    waiting[v1] = sent - 2
+    assert d.session.flush(30)
+    d.session_answers(waiting)
+    inc = led.second_look(v1)
+    assert inc is not None and inc["label"] == "a cat" and not inc["confirmed"]
+    assert after == [(v1, inc["id"])] and not waiting
+
+
+def test_without_an_answer_the_one_shot_model_decides_and_the_agent_hears_it(tmp_path):
+    s = settings(tmp_path)
+    d, led, ep, (v1, _) = world(tmp_path, s)
+    row = led.q("SELECT * FROM verdicts WHERE id=?", (v1,))[0]
+    made = []
+
+    def one_shot(row, info):                                # the operator's model, in the agent's place
+        made.append(led.insert("incidents", camera="gate", verdict_id=v1, confirmed=1, severity=2, label="a visitor",
+                               notify_now=0, created=time.time()))
+        return made[-1]
+    d.operator = SimpleNamespace(verify=one_shot)
+    after = []
+    d.after_second_look = lambda row, i: after.append(i)
+    d.session.submit("x", lambda: d.look_wake(row))
+    now = time.time()
+    d.session_answers({v1: now - s.session_answer_s - 5}, now=now)
+    assert d.session.flush()
+    first, told = heard(tmp_path)
+    assert after == made and told["kind"] == "decided_without_you" and told["update_of"] == first["id"]
+    assert told["outcome"] == {"by": "the operator's model", "confirmed": True, "severity": 2, "label": "a visitor",
+                               "notify_now": False}
+    assert told["needs_answer"] is False and told["why"]["rule"] == "no_answer"
+
+
+def test_without_an_answer_and_without_an_operator_model_the_first_look_stands(tmp_path):
+    s = settings(tmp_path)
+    d, led, ep, (v1, _) = world(tmp_path, s)
+    row = led.q("SELECT * FROM verdicts WHERE id=?", (v1,))[0]
+    d.after_second_look = lambda row, i: pytest.fail("no second look was taken")
+    now = time.time()
+    d.session.submit("x", lambda: d.look_wake(row))
+    d.session_answers({v1: now - s.session_answer_s - 5}, now=now)
+    assert d.session.flush()
+    v = led.q("SELECT unverified FROM verdicts WHERE id=?", (v1,))[0]
+    assert "did not decide" in v[0] and "no operator model" in v[0] and led.second_look(v1) is None
+    told = heard(tmp_path)[-1]
+    assert told["kind"] == "decided_without_you" and told["outcome"]["by"] == "the first look"
+    assert told["outcome"]["severity"] == 2
+    # and when no agent can be woken at all: at once, the same
+    d.session.s.session_wake = [str(tmp_path / "gone")]
+    d.stop.clear()
+    verify(d, [row["id"] + 1])
+    assert "no operator agent" in led.q("SELECT unverified FROM verdicts WHERE id=?", (row["id"] + 1,))[0][0]
+
+
+def ep_row(led, ep):
+    from collections import Counter
+    e = dict(led.q("SELECT * FROM episodes WHERE id=?", (ep,))[0])
+    e["seen"], e["labels"] = set(), Counter()
+    return e
+
+
+def test_an_episode_is_told_once_and_again_only_when_something_changed(tmp_path):
+    s = settings(tmp_path)
+    d, led, ep, (v1, _) = world(tmp_path, s)
+    e = ep_row(led, ep)
+    kept = {"look": v1, "picture": jpeg(tmp_path / "data" / "media" / "x" / f"ep{ep}" / "picture.jpg"),
+            "sheet": jpeg(tmp_path / "data" / "media" / "x" / f"ep{ep}" / "sheet.jpg", (1600, 900))}
+    d.wake_episode(e, "someone walked up the drive", "A person walked up and left.", "Someone came up the drive.",
+                   1, False, kept, None)
+    d.session.flush()
+    assert heard(tmp_path) == []                            # severity 1: under wake_min_severity, not urgent
+    d.wake_episode(e, "someone walked up the drive", "A person walked up and left.", "Someone came up the drive.",
+                   2, False, kept, None)
+    d.wake_episode(e, "someone walked up the drive", "", "", 2, False, kept, None)     # nothing new: no wake
+    d.wake_episode(e, "two people at the gate", "", "", 3, True, kept, None)
+    d.session.flush()
+    first, update = heard(tmp_path)
+    assert first["kind"] == "episode" and first["episode_id"] == ep and first["update_of"] is None
+    assert first["what"] == "person×1" and first["severity"] == 2 and first["urgent"] is False
+    assert first["label"] == "someone walked up the drive" and first["message"] == "Someone came up the drive."
+    assert first["why"]["rule"] == "episode_end" and "dwell" not in [a["rule"] for a in first["why"]["also"]]
+    assert first["picture"] == kept["picture"] and first["sheet"] == kept["sheet"]
+    assert first["picture_small"].endswith("picture-small.jpg") and first["needs_answer"] is False
+    assert first["seconds"] == 50.0 and first["until"]["t"] > first["at"]["t"] and "_what" not in first
+    assert update["kind"] == "episode_update" and update["update_of"] == first["id"]
+    assert update["why"]["rule"] == "changed" and "severity 2 → 3" in update["why"]["text"]
+    assert "now urgent" in update["why"]["text"]
+
+
+def test_an_episode_whose_second_look_was_told_is_not_told_again_unchanged(tmp_path):
+    s = settings(tmp_path)
+    d, led, ep, (v1, _) = world(tmp_path, s)
+    row = led.q("SELECT * FROM verdicts WHERE id=?", (v1,))[0]
+    d.session.submit("x", lambda: d.look_wake(row))
+    d.session.decided(ep, 3)                                # its second look said 3
+    d.wake_episode(ep_row(led, ep), "a person", "", "", 3, False, {}, str(row["sheet"]))
+    d.wake_episode(ep_row(led, ep), "a person", "", "", 2, False, {}, str(row["sheet"]))
+    d.session.flush()
+    got = heard(tmp_path)
+    assert [w["kind"] for w in got] == ["second_look", "episode_update"]
+    assert got[1]["update_of"] == got[0]["id"] and "severity 3 → 2" in got[1]["why"]["text"]
+    from diane import wake                                  # a restart forgets no thread
+    again = wake.Wake(s)
+    assert again.previous(ep)["id"] == got[1]["id"] and again.since("gate")
+
+
+def test_a_wake_that_hangs_is_ended_and_one_that_fails_is_logged(tmp_path, monkeypatch, caplog):
+    s = settings(tmp_path, session_wake_timeout_s=1)
+    from diane import wake
+    w = wake.Wake(s)
+    monkeypatch.setenv("AGENT_SLEEP", "30")
+    t0 = time.time()
+    assert w.submit("[Diane] one")
+    assert w.flush(20) and time.time() - t0 < 10
+    monkeypatch.delenv("AGENT_SLEEP")
+    monkeypatch.setenv("AGENT_FAIL", "1")
+    assert w.submit("[Diane] two")
+    assert w.flush(20)
+    monkeypatch.delenv("AGENT_FAIL")
+    assert w.submit("[Diane] three") and w.flush(20)                    # the next one runs as ever
+    rec = [json.loads(x) for x in (tmp_path / "data" / "wakes.jsonl").read_text().splitlines()]
+    assert rec[0]["ok"] is False and rec[0]["error"].startswith("timeout")
+    assert rec[1]["ok"] is False and rec[1]["exit"] == 3 and rec[1]["error"] == "the bus is down"
+    assert rec[2]["ok"] is True
+    assert [h["text"] for h in heard(tmp_path)] == ["[Diane] one", "[Diane] two", "[Diane] three"]
+    assert heard(tmp_path)[0]["kind"] == "note"
+    assert "still running after 1 s" in caplog.text and "the bus is down" in caplog.text
+
+
+def test_a_wake_command_that_is_not_there_is_not_alive(tmp_path):
+    from diane import wake
+    s = settings(tmp_path, session_wake=[str(tmp_path / "nowhere" / "wake")])
+    w = wake.Wake(s)
+    assert not w.alive() and not w.submit("[Diane] x")
+    s.session_wake = f"{sys.executable} -c pass"            # a string: split as a shell would, without one
+    assert w.alive() and w.argv()[1:] == ["-c", "pass"]
+
+
+def test_off_by_default_the_settings_and_the_hosted_session_are_as_before(tmp_path):
+    from diane import config, session
+    s0 = config.Settings()
+    assert s0.session_wake == "" and s0.session_routes == ["second_looks", "chat"]
+    f = tmp_path / "d.toml"
+    f.write_text("[session]\nenabled = true\nanswer_seconds = 100\n", encoding="utf-8")
+    s = config.Settings.load(f)
+    assert s.session_routes == ["second_looks", "chat"] and not s.session_wake
+    f.write_text('[session]\nwake = ["my-wake", "--x"]\nwake_timeout = 5\n', encoding="utf-8")
+    s = config.Settings.load(f)
+    assert s.session_wake == ["my-wake", "--x"] and s.session_wake_timeout_s == 5
+    assert s.session_routes == ["second_looks", "chat", "episodes"]
+    f.write_text('[session]\nwake = "my-wake"\nroutes = ["second_looks"]\n', encoding="utf-8")
+    assert config.Settings.load(f).session_routes == ["second_looks"]
+    # the hosted session gets the very line it got, and is never asked to make a wake's item
+    s = config.Settings()
+    s.session_folder = str(tmp_path / "session")
+    se = session.Session(s)
+    se.alive = lambda: True
+    se.submit("[Camera gate 10:00:00 · look 5] a second look", lambda: pytest.fail("no item for the session"))
+    (f,) = (se.run_dir / session.INBOX).glob("*.line")
+    assert f.read_text(encoding="utf-8") == "[Camera gate 10:00:00 · look 5] a second look"
+    assert not getattr(se, "wants_episodes", False)
+
+
+def test_the_hosted_session_hears_the_one_shot_word_as_before(tmp_path):
+    from diane import config
+    s = config.Settings()
+    d, led, ep, (v1, _) = world(tmp_path, s)
+    lines = []
+    d.session = SimpleNamespace(submit=lambda line, item=None: lines.append(line) or True)
+    row = led.q("SELECT * FROM verdicts WHERE id=?", (v1,))[0]
+    iid = led.insert("incidents", camera="gate", verdict_id=v1, confirmed=0, severity=0, label="a cat", notify_now=0,
+                     created=time.time())
+    d.tell_session_of(row, iid, 241)
+    t = time.strftime("%H:%M:%S", time.localtime(row["t_from"]))
+    assert lines == [f"[Diane] look {v1} (gate {t}) went the one-shot way after 241 s without your decision: "
+                     f"rejected, s0, «a cat». If you see it otherwise, say so to the owner and note it (case {v1})."]
+    d.wake_episode(ep_row(led, ep), "a person", "", "", 3, True, {}, None)
+    assert len(lines) == 1                                   # no episode lines for the hosted session
+
+
+def test_the_small_picture(tmp_path):
+    from PIL import Image
+    from diane import wake
+    big = jpeg(tmp_path / "a" / "e1-full.jpg", (1920, 1080))
+    out = wake.small(big)
+    with Image.open(out) as im:
+        assert im.size == (960, 540) and im.format == "JPEG"
+    assert wake.small(big) == out                            # made once
+    tall = jpeg(tmp_path / "a" / "tall.jpg", (1000, 3000))
+    with Image.open(wake.small(tall)) as im:
+        assert im.size[1] == 960
+    little = jpeg(tmp_path / "a" / "little.jpg", (640, 360))
+    assert wake.small(little) == little                      # small enough: the original
+    png = tmp_path / "a" / "p.png"
+    Image.new("RGB", (300, 200)).save(png)
+    assert wake.small(png).endswith("p-small.jpg")
+    assert wake.small(tmp_path / "gone.jpg") is None
+
+
+def test_a_chat_message_and_what_a_wake_never_holds(tmp_path):
+    from diane import wake
+    settings(tmp_path)
+    m = wake.message_item("owner", "", False, "Is the gate closed?", [], False, "owner")
+    assert m["kind"] == "message" and m["where"] == "private" and m["needs_answer"]
+    assert m["answer"][0].endswith(' say --to owner "..."')
+    g = wake.message_item("a member of the group", "events", False, "lunch at noon", [], False, "events")
+    assert not g["needs_answer"]                             # overheard: answered only when meant for Diane
+    assert wake.place_of({"description": "rtsp://user:pw@10.0.0.9/stream", "name": "Gate"}) == "Gate"
+    assert wake.quote("/a b/diane") == '"/a b/diane"' and wake.quote("/a/diane") == "/a/diane"
+
+
+def test_the_example_wake_command(tmp_path):
+    ex = ROOT / "examples" / "wake.py"
+    obj = {"v": 1, "kind": "second_look", "id": "w1-1", "camera": "gate", "severity": 2, "why": {"rule": "night"},
+           "what": "person×1"}
+    data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+    inbox = tmp_path / "inbox.jsonl"
+    for _ in range(2):
+        assert subprocess.run([sys.executable, str(ex), "--append", str(inbox)], input=data).returncode == 0
+    assert [json.loads(x) for x in inbox.read_text(encoding="utf-8").splitlines()] == [obj, obj]
+    out = tmp_path / "out.txt"
+    code = ("import sys, json; a = sys.argv[1:]; "
+            "open(a[0], 'w', encoding='utf-8').write('|'.join(a[1:4]) + '|' + json.load(open(a[4], encoding='utf-8'))['id'])")
+    r = subprocess.run([sys.executable, str(ex), "--only", "second_look", "--run", sys.executable, "-c", code,
+                        str(out), "{kind}", "cam {camera}: {what}", "{why.rule}{nothing}", "{file}"], input=data)
+    assert r.returncode == 0 and out.read_text(encoding="utf-8") == "second_look|cam gate: person×1|night|w1-1"
+    out.unlink()
+    assert subprocess.run([sys.executable, str(ex), "--only", "episode", "--run", sys.executable, "-c", code,
+                           str(out)], input=data).returncode == 0 and not out.exists()
+    assert subprocess.run([sys.executable, str(ex), "--min-severity", "3", "--append", str(inbox)],
+                          input=data).returncode == 0 and len(inbox.read_text().splitlines()) == 2
+    assert subprocess.run([sys.executable, str(ex)], input=data, capture_output=True).returncode == 2

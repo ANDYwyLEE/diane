@@ -750,7 +750,12 @@ class Listener:
         text += "".join(f" ({session.one_line(f, 300)})" for f in q.files)
         kind = "voice" if q.heard else f"Image {len(q.pictures)}" if q.pictures else ""
         line = session.telegram_line(who, text, where, mention=bool(where) and meant, kind=kind, files=q.pictures)
-        if not self.session.submit(line):
+        to = where or ("owner" if q.owner else (person or {}).get("handle"))
+
+        def item():                         # what an outside agent gets in place of the line (src/diane/wake.py)
+            from . import wake
+            return wake.message_item(who, where, bool(where) and meant, text, q.pictures, bool(q.heard), to)
+        if not self.session.submit(line, item):
             return False
         if not meant:                       # overheard: no "typing...", but she may answer what is meant for her by
             if where:                       # context (the owner's word 12-18 16:26), within the question window

@@ -290,7 +290,7 @@ def test_a_groups_message_not_meant_for_diane_is_overheard_by_the_session(tmp_pa
     (tmp_path / "data").mkdir(exist_ok=True)
     lines = []
     lst = chat.Listener.__new__(chat.Listener)
-    lst.session = SimpleNamespace(submit=lambda line: lines.append(line) or True)
+    lst.session = SimpleNamespace(submit=lambda line, item=None: lines.append(line) or True)
     lst.owners, lst.me = set(), {"id": 1, "username": "dianebot"}
     lst.channels = [SimpleNamespace(name="events", chat="-100")]
     lst.attachments = lambda m, q: None

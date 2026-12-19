@@ -1,0 +1,510 @@
+"""The operator as an outside agent, woken by a command (`[session] wake`, docs/WAKE.md).
+
+Diane's operator is an agent: her own hosted session (src/diane/session.py, one line at a time into a Claude Code
+process), or an agent the owner already has, woken by a command of the site's. Both take the same things (the
+second looks, a word when one was decided in their place, the chat's messages) and answer the same way: with
+Diane's commands (`diane decide`, `diane say`, `diane label`, `diane note`), which keep the guardrails. Diane decides
+whether something matters and how urgent it is; the agent decides how to say it and to whom.
+
+The wake transport hands each item to the command as one JSON object on its standard input, one run per item, one
+run at a time, in order, apart from the watcher (a run that hangs is ended after `wake_timeout` seconds and logged;
+one that fails is logged; neither stops anything). It also tells the agent of episodes (route "episodes"): an
+episode's report when it is over and weighs `wake_min_severity` or more, and later words on an episode already told
+only when something changed. What each run did is kept, without its content, in DATA/wakes.jsonl.
+
+What goes into a wake is chosen here: ids, Sara's camera id and the owner's description of it, times, Diane's
+judgement and its reason, absolute paths of pictures and clips, and the command lines that answer. Never a camera's
+address, a token, a chat id, or anything from ~/.config/diane.
+"""
+from __future__ import annotations
+
+import itertools
+import json
+import logging
+import os
+import queue
+import re
+import shlex
+import signal
+import subprocess
+import tempfile
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+
+from . import commands, config, session
+
+log = logging.getLogger("diane.wake")
+
+VERSION = 1                 # the JSON's shape; a field is only ever added
+WAKES = "wakes.jsonl"       # DATA: one line per run (no content), read again at the start for update_of
+RECALL_S = 2 * 86400        # what is read again of it
+SMALL_PX = 960              # picture_small: at most this many pixels on its long side
+KINDS = ("second_look", "decided_without_you", "episode", "episode_update", "message", "note")
+_NO_WINDOW = 0x08000000     # Windows: CREATE_NO_WINDOW
+_NEW_GROUP = 0x00000200     # Windows: CREATE_NEW_PROCESS_GROUP
+_seq = itertools.count(1)
+
+
+# ---------------------------------------------------------------------- the pieces of a wake
+
+def iso(t: float | None) -> str | None:
+    """ISO 8601 with the numeric UTC offset of this computer's clock: 2026-12-19T03:15:02+01:00."""
+    if t is None:
+        return None
+    return datetime.fromtimestamp(float(t)).astimezone().isoformat(timespec="seconds")
+
+
+def moment(t: float | None) -> dict | None:
+    from .read import moment as m      # Sara's {"t", "time"}, as the --json replies give it
+    return m(t)
+
+
+def what_text(what, count=None) -> str | None:
+    """A short class and count: "person×1", "vehicle", "animal, person"."""
+    names = [w for w in ([what] if isinstance(what, str) else list(what or [])) if w]
+    if not names:
+        return None
+    names = sorted(dict.fromkeys(names))
+    if len(names) == 1 and count:
+        return f"{names[0]}×{int(count)}"
+    return ", ".join(names)
+
+
+def place_of(info: dict | None) -> str | None:
+    """The owner's line on where a camera is (Sara's `description`), else its name; never its address."""
+    info = info or {}
+    for k in ("description", "name"):
+        v = info.get(k)
+        if isinstance(v, str) and v.strip() and "://" not in v:
+            return session.one_line(v, 200)
+    return None
+
+
+def small(path) -> str | None:
+    """picture_small: a JPEG of at most SMALL_PX on its long side, beside the original (pruned with it, the same
+    day's folder): <name>-small.jpg, made once. The original itself when it is that small already."""
+    if not path or not Path(path).is_file():
+        return None
+    p = Path(path)
+    out = p.with_name(p.stem + "-small.jpg")
+    try:
+        if out.is_file() and out.stat().st_mtime >= p.stat().st_mtime:
+            return str(out)
+        from PIL import Image
+        with Image.open(p) as im:
+            if max(im.size) <= SMALL_PX and im.format == "JPEG":
+                return str(p)
+            im = im.convert("RGB")
+            im.thumbnail((SMALL_PX, SMALL_PX))
+            tmp = out.with_name(f".{out.name}.{os.getpid()}.tmp")
+            im.save(tmp, "JPEG", quality=85)
+            os.replace(tmp, out)
+        return str(out)
+    except Exception as e:                  # a picture Pillow cannot read: the wake goes without it
+        log.warning("wake: small picture of %s: %s", p.name, e)
+        return None
+
+
+def existing(path) -> str | None:
+    return str(Path(path).resolve()) if path and Path(path).is_file() else None
+
+
+def quote(arg: str) -> str:
+    """One argument as a POSIX shell, Git Bash and cmd all read it: bare when safe, else in double quotes."""
+    s = str(arg)
+    if s and re.fullmatch(r"[\w@%+=:,./\\-]+", s):
+        return s
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def diane() -> str:
+    """The diane command, as an agent's shell runs it (absolute)."""
+    c = session.command()
+    return c if " -m " in c else quote(c)
+
+
+def sara() -> str:
+    return quote(Path(os.path.expanduser(config.current().sara_command)).as_posix())
+
+
+def skill() -> str | None:
+    p = config.HOME / "skills" / "diane-operator" / "SKILL.md"
+    return str(p) if p.is_file() else None
+
+
+WHY = {
+    "severity": "The first look gave severity 3: urgent by the site's severity guide.",
+    "confident": "The first look gave severity {severity} at confidence {confidence:.2f}, at or above the "
+                 "threshold of {threshold:.2f}.",
+    "local_evidence": "The first look was unsure, but the local object models found a thing in the event's region.",
+    "escalate": "The first look asked for a second look although its severity is low.",
+    "rose": "The severity rose within an episode already under way.",
+    "first_after_quiet": "The first look at this camera after a quiet time: a new episode.",
+    "night": "In the quiet hours ({quiet}).",
+    "watch_region": "Inside a watched region of this camera.",
+    "episode_end": "The episode is over and weighs severity {severity}, the least that is told is {least}.",
+    "urgent": "Diane judged that it cannot wait.",
+    "dwell": "It went on for {minutes:.0f} minutes.",
+    "changed": "Something changed since the last word on this episode: {change}.",
+    "no_answer": "No second look came in time: {how}.",
+    "chat": "A message in Diane's chat.",
+}
+
+
+def why(rule: str, also: list[str] | None = None, **facts) -> dict:
+    """The reason of a wake: a short stable word, a plain sentence, and the other reasons that held."""
+    def say(r):
+        try:
+            return WHY.get(r, r).format(**facts)
+        except (KeyError, ValueError, IndexError):
+            return WHY.get(r, r).split("{")[0].strip()
+    return {"rule": rule, "text": say(rule),
+            "also": [{"rule": r, "text": say(r)} for r in dict.fromkeys(also or []) if r != rule]}
+
+
+def _base(kind: str, camera: str | None, info: dict | None, t: float | None) -> dict:
+    return {"v": VERSION, "kind": kind, "id": None, "update_of": None, "camera": camera or None,
+            "place": place_of(info) if camera else None, "ts": iso(t), "at": moment(t)}
+
+
+def look_item(row, det, info: dict | None, why_: dict, suppressed: dict | None, answer_s: float,
+              if_no_answer: str, update_of: str | None = None) -> dict:
+    """A second look asked of the agent: the first look's verdict and pictures, and `diane decide`."""
+    n = int(row["id"])
+    det = det or {}
+    full = existing(det.get("full")) if det else None
+    best = (json.loads(det["best"]).get("path") if det.get("best") else None) if det else None
+    picture = full or existing(best) or existing(row["zoom"]) or existing(row["sheet"])
+    eid = row["episode_id"] if "episode_id" in row.keys() else None
+    item = _base("second_look", row["camera"], info, row["t_from"])
+    item.update({
+        "update_of": update_of, "episode_id": int(eid) if eid else None, "look_id": n,
+        "until": moment(row["t_to"]),
+        "what": what_text(row["what"], row["count"]), "severity": int(row["severity"] or 0),
+        "confidence": float(row["confidence"]) if row["confidence"] is not None else None,
+        "verdict": {"real": bool(row["real"]), "what": row["what"], "count": row["count"], "label": row["label"],
+                    "reason": row["reason"]},
+        "why": why_,
+        "picture": picture, "picture_small": small(picture), "zoom": existing(row["zoom"]),
+        "sheet": existing(row["sheet"]), "clip": existing(det.get("clip")) if det else None,
+        "suppressed": suppressed,
+        "needs_answer": True,
+        "answer": [commands.DECIDE_SYNTAX.replace("diane decide N", f"{diane()} decide {n}")],
+        "answer_within_s": int(answer_s),
+        "if_no_answer": if_no_answer,
+        "more": [f"{diane()} case {n}", *([f"{diane()} episode {int(eid)} --json"] if eid else []),
+                 f"{sara()} look {quote(row['camera'])}"],
+    })
+    return item
+
+
+def decided_item(row, inc, waited: float, how: str, update_of: str | None = None) -> dict:
+    """A second look decided in the agent's place (the one-shot model), or left to the first look: so that it can
+    say otherwise and keeps the episode's thread."""
+    n = int(row["id"])
+    eid = row["episode_id"] if "episode_id" in row.keys() else None
+    item = _base("decided_without_you", row["camera"], None, row["t_from"])
+    if inc is not None:
+        outcome = {"by": "the operator's model", "confirmed": bool(inc["confirmed"]), "severity": int(inc["severity"]),
+                   "label": inc["label"], "notify_now": bool(inc["notify_now"])}
+    else:
+        outcome = {"by": "the first look", "confirmed": None, "severity": int(row["severity"] or 0),
+                   "label": row["label"], "notify_now": False}
+    item.update({
+        "update_of": update_of, "episode_id": int(eid) if eid else None, "look_id": n,
+        "what": what_text(row["what"], row["count"]), "severity": outcome["severity"],
+        "why": why("no_answer", how=how), "waited_s": int(waited), "outcome": outcome,
+        "needs_answer": False, "answer": [],
+        "if_you_disagree": [commands.SAY_SYNTAX.replace("diane say", f"{diane()} say"),
+                            commands.LABEL_SYNTAX.replace("diane label N", f"{diane()} label {n}")],
+        "more": [f"{diane()} case {n}", *([f"{diane()} episode {int(eid)} --json"] if eid else [])],
+    })
+    return item
+
+
+def episode_item(kind: str, ep: dict, info: dict | None, label: str, report: str, message: str, severity: int,
+                 urgent: bool, what: list[str], kept: dict, sheet: str | None, why_: dict,
+                 suppressed: dict | None, update_of: str | None = None) -> dict:
+    """An episode that is over, as Diane recorded it: its line, its report, the words Diane would say (`message`,
+    "" when she has none), its picture, the sheet across it, the clip."""
+    picture = existing(kept.get("picture"))
+    item = _base(kind, ep["camera"], info, ep["t_start"])
+    item.update({
+        "update_of": update_of, "episode_id": int(ep["id"]), "look_id": kept.get("look"),
+        "until": moment(ep["t_last"]), "seconds": round(float(ep["t_last"] - ep["t_start"]), 1),
+        "events": ep.get("events"), "looks": ep.get("looks"),
+        "what": what_text(what, ep.get("max_count")), "severity": int(severity), "urgent": bool(urgent),
+        "label": label, "report": report or "", "message": message or "",
+        "why": why_,
+        "picture": picture, "picture_small": small(picture),
+        "sheet": existing(kept.get("sheet")) or existing(sheet),
+        "clip": existing(kept.get("timelapse")) or existing(kept.get("clip")),
+        "suppressed": suppressed,
+        "needs_answer": False, "answer": [],
+        "teach": [commands.LABEL_SYNTAX.replace("diane label", f"{diane()} label"),
+                  commands.NOTE_SYNTAX.replace("diane note", f"{diane()} note")],
+        "more": [f"{diane()} episode {int(ep['id'])} --json", f"{sara()} look {quote(ep['camera'])}"],
+        "_what": list(what or []),         # for the thread of the episode (remember()); not sent
+    })
+    return item
+
+
+def message_item(who: str, where: str, mention: bool, text: str, files: list[str] | None, voice: bool,
+                 to: str | None) -> dict:
+    """A message in Diane's chat (route "chat"), answered with `diane say`."""
+    item = _base("message", None, None, time.time())
+    item.update({"from": who, "where": where or "private", "mention": bool(mention), "voice": bool(voice),
+                 "text": text, "files": [str(Path(f)) for f in files or []], "why": why("chat"),
+                 "needs_answer": bool(to) and (mention or not where),
+                 "answer": [f'{diane()} say --to {quote(to)} "..."'] if to else []})
+    return item
+
+
+# ---------------------------------------------------------------------- the transport
+
+class Wake:
+    """The outside agent, seen from the watcher: like session.Session, it takes items (submit) and may be alive;
+    it is never busy and has no context to compact."""
+    wants_episodes = True
+
+    def __init__(self, s: config.Settings | None = None, popen=subprocess.Popen):
+        self.s = s or config.current()
+        self.popen = popen
+        self.q: queue.Queue[dict] = queue.Queue()
+        self.lock = threading.Lock()
+        self.thread: threading.Thread | None = None
+        self.episodes: dict[int, dict] = {}     # episode -> the last wake about it: id, severity, what, urgent
+        self.cameras: dict[str, float] = {}     # camera -> when its last wake went
+        self.recall()
+
+    # -- the command
+    def argv(self) -> list[str] | str:
+        """The command as Popen takes it without a shell: a list as written (its program found like Claude
+        Code's); a string split as a POSIX shell would, or on Windows handed to Windows whole (its own rules)."""
+        c = self.s.session_wake
+        if isinstance(c, list):
+            parts = [os.path.expanduser(str(x)) for x in c]
+        elif os.name == "nt":
+            return str(c)
+        else:
+            parts = [os.path.expanduser(x) for x in shlex.split(str(c))]
+        if parts:
+            parts[0] = session.find_tool(parts[0]) or parts[0]
+        return parts
+
+    def program(self) -> str | None:
+        c = self.s.session_wake
+        if not c:
+            return None
+        if isinstance(c, list):
+            first = str(c[0]) if c else ""
+        else:
+            try:
+                first = shlex.split(str(c), posix=os.name != "nt")[0].strip('"')
+            except (ValueError, IndexError):
+                return None
+        return session.find_tool(first)
+
+    def alive(self) -> bool:
+        return self.program() is not None
+
+    def busy(self) -> bool:
+        return False
+
+    def maybe_compact(self, now: float | None = None) -> bool:
+        return False
+
+    # -- items in
+    def submit(self, line: str, item=None) -> bool:
+        """Hand the agent one item (made now from `item`, a dict or a function that makes it; a bare line becomes a
+        note). False when the command is not there: the caller does it the one-shot way."""
+        if not self.alive():
+            return False
+        obj = item() if callable(item) else item
+        if obj is None:
+            obj = {**_base("note", None, None, time.time()), "needs_answer": False, "answer": []}
+        obj["id"] = f"w{int(time.time())}-{next(_seq)}"
+        obj["text"] = session.one_line(line)
+        obj["skill"] = skill()
+        self.remember(obj)
+        self.q.put(obj)
+        with self.lock:
+            if self.thread is None or not self.thread.is_alive():
+                self.thread = threading.Thread(target=self.work, name="wake", daemon=True)
+                self.thread.start()
+        return True
+
+    def previous(self, episode_id) -> dict | None:
+        """The last wake about an episode (id, severity, what, urgent), or None."""
+        if not episode_id:
+            return None
+        with self.lock:
+            return self.episodes.get(int(episode_id))
+
+    def changed(self, episode_id, severity: int, what, urgent: bool) -> str | None:
+        """What changed since the last wake about an episode ("severity 2 → 3", "now: person, vehicle", "now
+        urgent"), or None."""
+        prev = self.previous(episode_id)
+        if prev is None:
+            return None
+        out = []
+        if int(severity) != int(prev.get("severity") or 0):
+            out.append(f"severity {prev.get('severity')} → {int(severity)}")
+        now = sorted(set(what or []))
+        if now and now != sorted(prev.get("what") or []):
+            out.append("now " + ", ".join(now))
+        if urgent and not prev.get("urgent"):
+            out.append("now urgent")
+        return "; ".join(out) or None
+
+    def decided(self, episode_id, severity: int) -> None:
+        """A second look was recorded: its severity is what the agent knows of the episode now."""
+        if not episode_id:
+            return
+        with self.lock:
+            if int(episode_id) in self.episodes:
+                self.episodes[int(episode_id)]["severity"] = int(severity)
+
+    def since(self, camera: str) -> float | None:
+        with self.lock:
+            return self.cameras.get(camera)
+
+    def remember(self, obj: dict) -> None:
+        with self.lock:
+            if obj.get("camera"):
+                self.cameras[obj["camera"]] = time.time()
+            eid = obj.get("episode_id")
+            if eid and obj["kind"] in ("second_look", "episode", "episode_update", "decided_without_you"):
+                prev = self.episodes.get(int(eid)) or {}
+                what = obj.get("verdict", {}).get("what") if obj["kind"] == "second_look" else None
+                self.episodes[int(eid)] = {
+                    "id": obj["id"], "severity": int(obj.get("severity") or 0),
+                    "what": sorted(set(prev.get("what") or []) | ({what} if what else set()) |
+                                   set(obj.get("_what") or [])),
+                    "urgent": bool(obj.get("urgent")) or bool(prev.get("urgent"))}
+            obj.pop("_what", None)
+
+    def recall(self) -> None:
+        """The wakes of the last two days, from DATA/wakes.jsonl: a restart forgets no episode's thread."""
+        try:
+            lines = (config.DATA / WAKES).read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return
+        old = time.time() - RECALL_S
+        for ln in lines[-5000:]:
+            try:
+                r = json.loads(ln)
+                if float(r.get("t") or 0) < old:
+                    continue
+                if r.get("camera"):
+                    self.cameras[r["camera"]] = float(r["t"])
+                if r.get("episode_id") and r.get("kind") in ("second_look", "episode", "episode_update",
+                                                             "decided_without_you"):
+                    self.episodes[int(r["episode_id"])] = {"id": r["id"], "severity": int(r.get("severity") or 0),
+                                                           "what": list(r.get("what_classes") or []),
+                                                           "urgent": bool(r.get("urgent"))}
+            except (ValueError, TypeError, KeyError):
+                continue
+
+    # -- the runs
+    def work(self) -> None:
+        while True:
+            try:
+                obj = self.q.get(timeout=60)
+            except queue.Empty:
+                return                          # submit() starts another when something comes
+            try:
+                self.run(obj)
+            except Exception as e:
+                log.exception("wake %s: %s", obj.get("id"), e)
+            finally:
+                self.q.task_done()
+
+    def flush(self, timeout: float = 30.0) -> bool:
+        """Wait until every item handed in has been run (tests, a clean stop)."""
+        t0 = time.time()
+        while self.q.unfinished_tasks and time.time() - t0 < timeout:
+            time.sleep(0.02)
+        return not self.q.unfinished_tasks
+
+    def env(self) -> dict:
+        """This process's environment, without what a Claude Code session leaves in it (a wake that starts an
+        agent's own one-shot command must not take itself for that session's child)."""
+        return {k: v for k, v in os.environ.items() if not session._INHERITED.match(k)}
+
+    def run(self, obj: dict) -> dict:
+        """One run of the wake command with obj on its standard input. Its output is not read (a wake that starts
+        something longer leaves it running when it exits); its error output's last line goes to the log."""
+        data = (json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8")
+        rec = {"t": time.time(), "id": obj["id"], "kind": obj["kind"], "camera": obj.get("camera"),
+               "episode_id": obj.get("episode_id"), "look_id": obj.get("look_id"), "severity": obj.get("severity"),
+               "urgent": obj.get("urgent"), "update_of": obj.get("update_of")}
+        with self.lock:
+            prev = self.episodes.get(int(obj["episode_id"])) if obj.get("episode_id") else None
+        if prev and prev.get("id") == obj["id"]:
+            rec["what_classes"] = prev.get("what")
+        timeout = float(self.s.session_wake_timeout_s)
+        t0 = time.time()
+        with tempfile.TemporaryFile() as err:
+            kw = {"creationflags": _NO_WINDOW | _NEW_GROUP} if os.name == "nt" else {"start_new_session": True}
+            try:
+                p = self.popen(self.argv(), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=err,
+                               env=self.env(), **kw)
+            except OSError as e:
+                rec.update(ok=False, error=f"cannot start: {e}")
+                log.warning("wake %s (%s): cannot start the wake command: %s", obj["id"], obj["kind"], e)
+                return self.keep(rec, t0)
+            try:
+                p.stdin.write(data)
+                p.stdin.close()
+            except OSError:
+                pass                            # it did not read: its exit code says the rest
+            try:
+                p.wait(timeout)
+            except subprocess.TimeoutExpired:
+                self.kill(p)
+                rec.update(ok=False, error=f"timeout after {timeout:.0f} s")
+                log.warning("wake %s (%s): still running after %.0f s: ended", obj["id"], obj["kind"], timeout)
+                return self.keep(rec, t0)
+            rec.update(ok=p.returncode == 0, exit=p.returncode)
+            if p.returncode:
+                err.seek(0)
+                last = [ln for ln in err.read()[-4000:].decode("utf-8", "replace").splitlines() if ln.strip()][-1:]
+                rec["error"] = session.one_line(last[0], 300) if last else f"exit {p.returncode}"
+                log.warning("wake %s (%s): the wake command failed (exit %s): %s", obj["id"], obj["kind"],
+                            p.returncode, rec["error"])
+            else:
+                log.info("wake %s (%s%s) handed over in %.1f s", obj["id"], obj["kind"],
+                         f", look {obj['look_id']}" if obj.get("look_id") else
+                         f", episode {obj['episode_id']}" if obj.get("episode_id") else "", time.time() - t0)
+        return self.keep(rec, t0)
+
+    @staticmethod
+    def kill(p) -> None:
+        """End a wake that hangs, and what it started in its process group."""
+        try:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True, timeout=30)
+            else:
+                os.killpg(p.pid, signal.SIGKILL)
+        except (OSError, subprocess.SubprocessError):
+            try:
+                p.kill()
+            except OSError:
+                pass
+        try:
+            p.wait(10)
+        except subprocess.TimeoutExpired:
+            pass
+
+    def keep(self, rec: dict, t0: float) -> dict:
+        rec["seconds"] = round(time.time() - t0, 2)
+        try:
+            config.DATA.mkdir(parents=True, exist_ok=True)
+            with open(config.DATA / WAKES, "a", encoding="utf-8") as f:
+                f.write(json.dumps({k: v for k, v in rec.items() if v is not None}, ensure_ascii=False) + "\n")
+        except OSError as e:
+            log.warning("wake: %s: %s", WAKES, e)
+        return rec
