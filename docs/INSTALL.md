@@ -19,7 +19,7 @@ and messages can go to any command.
 
 Each camera Diane watches must run in Sara with `--events` (event files) and `--recent` (memory for stills and
 clips). For the cameras to keep them across restarts, add them to the camera's `opts` line in Sara's
-`cameras.ini` (or to `[defaults] opts` for every camera): `opts = --events --recent 30m`. Edit that line alone,
+`cameras.ini` (`sara paths` says where it is; or to `[defaults] opts` for every camera): `opts = --events --recent 30m`. Edit that line alone,
 without printing the file: its `url` lines hold the cameras' passwords. Then start the camera by its id, never
 all of them and never one the owner names as live or untouchable:
 
@@ -31,8 +31,8 @@ all of them and never one the owner names as live or untouchable:
 a trial, the options can go on that line instead: `sara start ID --headless --events --recent 30m`. `sara
 status` shows each camera with its event count; `sara cameras --json` lists them. Diane finds Sara on the
 `PATH` (its `venv/bin/sara`, linked from `~/.local/bin`), else where Sara's install page puts it (`~/sara/sara`, on
-Windows `~/sara/sara.bat`); elsewhere: `[sara] command`. It reads `cameras.ini` in Sara's folder (the one beside
-`./sara`, or that holds the venv); elsewhere: `[sara] ini`. `[sara] recent_minutes` in Diane's settings must not exceed the cameras' `--recent` (in minutes).
+Windows `~/sara/sara.bat`); elsewhere: `[sara] command`. It reads the `cameras.ini` that `sara paths` names (with a
+Sara before 2026-12-19, the one in Sara's folder); elsewhere: `[sara] ini`. `[sara] recent_minutes` in Diane's settings must not exceed the cameras' `--recent` (in minutes).
 
 ## 2. Diane
 
