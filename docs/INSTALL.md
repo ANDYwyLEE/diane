@@ -260,7 +260,9 @@ It chooses this system's form, and says which:
 It writes `[session]` in `DATA/diane.toml` (a copy of the file first), Claude Code's deny rules in the session's
 folder (added, never taken away), a short `CLAUDE.md` there when there is none, the service, restarts the watcher
 and waits until the operator listens (the console) or its host runs (the hosted session). What it cannot do it says, with whose it is: the folder's trust question
-is answered once by the owner (`tmux -L diane-operator attach`; setup answers no dialog), a missing sign-in is
+is answered once by the owner (`tmux -L diane-operator attach`; the question's first line is "No, exit", so the
+arrow down and then Enter for "Yes, I trust this folder"; Enter alone ends Claude Code and the service starts it
+again at the same question half a minute later; setup answers no dialog), a missing sign-in is
 theirs too, and so are Claude Code's first-start questions (the look of the text) on a machine where it was never
 opened in a terminal; `diane session screen` shows what the console asks. Run it again after that: it changes only what is not yet so. `diane operator status` shows the form
 and what runs; the way back is the same command with the other `--form` (the two never run together: setting one

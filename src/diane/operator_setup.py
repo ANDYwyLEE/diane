@@ -390,7 +390,8 @@ def setup(form: str | None = None, model: str | None = None, effort: str | None 
                 out.append(kept)
             if trusted(folder) is False:
                 out.append(f"the owner answers Claude Code's trust question once: tmux -L {TMUX} attach, then "
-                           f"'Yes, I trust this folder' (setup answers no dialog)")
+                           f"'Yes, I trust this folder': the arrow down first, then Enter (Enter alone takes the "
+                           f"first line, 'No, exit', and Claude Code ends; setup answers no dialog)")
             out += service.install(console_service(folder, model if model is not None else s.session_model,
                                                    effort if effort is not None else s.session_effort,
                                                    remote_control), dry)
@@ -457,8 +458,9 @@ def check(form: str, wait_s: float) -> str:
             if QUESTION.search(foot):
                 return (f"waiting for the owner: a question on the console's screen (tmux -L {TMUX} attach). It is "
                         "Claude Code's own, and theirs to answer: at its first start on a machine the look of the "
-                        "text, then whether it trusts the folder, or the sign-in. `diane session screen` shows it; "
-                        "after their answer: `diane operator status`")
+                        "text, then whether it trusts the folder (its first line is 'No, exit': the arrow down, "
+                        "then Enter), or the sign-in. `diane session screen` shows it; after their answer: "
+                        "`diane operator status`")
             if waiting_now():
                 return "checked: the operator listens (diane wait runs)"
         time.sleep(2)

@@ -55,9 +55,15 @@ esac
 
 # The exact conversation when there is one; fresh with the first words when there is none, or when resuming it ends
 # within 30 s (a conversation Claude Code cannot open). A fresh id is kept before it starts.
+# The 30 s count from the start or from the last moment Claude Code was asking a person something ($state/asked, kept
+# by the watch below): an id kept by a start that never got past the trust question names no conversation, and the
+# next start sat at that question for as long as the owner took, then ended, and was taken for a session that had run.
+rm -f "$state/asked"
 if [ -s "$state/session-id" ]; then
     id=$(cat "$state/session-id")
-    run="t=\$(date +%s); '$claude' $flags --resume $id \"\$DIANE_RESUME\"; [ \$((\$(date +%s) - t)) -ge 30 ] && exit 0"
+    run="t=\$(date +%s); '$claude' $flags --resume $id \"\$DIANE_RESUME\"; a=\$(cat '$state/asked' 2>/dev/null)"
+    run="$run; case \"\$a\" in ''|*[!0-9]*) a=0 ;; esac; [ \$a -gt \$t ] && t=\$a"
+    run="$run; [ \$((\$(date +%s) - t)) -ge 30 ] && exit 0"
     run="$run; n=\$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen | tr A-Z a-z); echo \$n > '$state/session-id'"
     run="$run; exec '$claude' $flags --session-id \$n \"\$DIANE_BOOT\""
 else
@@ -80,6 +86,10 @@ while tmux -L "$sock" has-session -t operator 2>/dev/null; do
     sleep 10 &
     wait $!
     screen=$(tmux -L "$sock" capture-pane -p -t operator 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 12)
+    case "$screen" in       # asking a person now (also the first start's "... to navigate · enter to continue")
+        *"rust this folder"*|*"Do you trust the files"*|*"Please run /login"*|*"Select login method"*|*"to navigate"*"nter to continue"*)
+            date +%s > "$state/asked" ;;
+    esac
     case "$screen" in
         *"rust this folder"*|*"Do you trust the files"*|*"Please run /login"*|*"Select login method"*)
             if [ -z "$told" ]; then
