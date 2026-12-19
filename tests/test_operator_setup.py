@@ -1,8 +1,13 @@
-"""`diane operator setup` and `status`: the operator's form set up in one step (settings, folder, unit), then checked.
-No systemctl, tmux or Claude Code runs here: `run` is a fake that records what would have run."""
+"""`diane operator setup`, `diane operator status` and `diane service install`: the operator's form set up in one step
+(settings, folder, service), then checked; the services on systemd and on launchd. No systemctl, launchctl, tmux or
+Claude Code runs here: `run` is a fake service manager that records what would have run."""
 import importlib
 import json
+import os
+import plistlib
+import sys
 import tomllib
+from pathlib import Path
 
 import pytest
 
@@ -18,32 +23,61 @@ def op(tmp_path, monkeypatch):
         '# the site\n[watch]\ncamera_gone_after_s = 300\n\n[session]\n# who answers\nroutes = [\n  "second_looks",\n'
         f'  "chat",\n]\nfolder = "{(tmp_path / "session").as_posix()}"\n', encoding="utf-8")
     monkeypatch.setattr(config, "_current", [])
-    from diane import operator_setup as o, session, wake
+    from diane import operator_setup as o, service, session, wake
     importlib.reload(session)
+    importlib.reload(service)
     importlib.reload(o)
     ran = []
+    there = {"active": set(), "loaded": set(), "login": True}     # the fake manager's state, by service name or label
 
     def run(cmd, timeout=60):
         ran.append(cmd)
-        out = ""
+        out, rc = "", 0
         if cmd[:3] == ["systemctl", "--user", "is-active"]:
-            out = "inactive\n"
-        return type("R", (), {"returncode": 0, "stdout": out, "stderr": ""})()
+            out = "active\n" if cmd[3] in there["active"] else "inactive\n"
+        elif cmd[:2] == ["launchctl", "print"]:
+            if cmd[2].count("/") == 1:
+                rc = 0 if there["login"] else 113
+            else:
+                label = cmd[2].split("/")[-1]
+                rc = 0 if label in there["loaded"] else 113
+                out = "state = running\n" if label in there["active"] else "state = waiting\n"
+        elif cmd[:2] == ["launchctl", "bootstrap"]:
+            there["loaded"].add(Path(cmd[3]).stem)
+            there["active"].add(Path(cmd[3]).stem)
+        elif cmd[:2] == ["launchctl", "bootout"]:
+            there["loaded"].discard(cmd[2].split("/")[-1])
+            there["active"].discard(cmd[2].split("/")[-1])
+        return type("R", (), {"returncode": rc, "stdout": out, "stderr": ""})()
 
     monkeypatch.setattr(o, "run", run)
-    monkeypatch.setattr(o, "systemd_here", lambda: True)
+    monkeypatch.setattr(service, "run", run)
+    monkeypatch.setattr(service, "manager", lambda: "systemd")
+    monkeypatch.setattr(service, "sleep", lambda s: None)
+    monkeypatch.setattr(o, "tmux", lambda: "/usr/bin/tmux")
     monkeypatch.setattr(o, "claude_state", lambda c: ("/usr/bin/claude", True))
     monkeypatch.setattr(o, "WINDOWS", False)
-    monkeypatch.setattr(o.sys, "platform", "linux")
-    monkeypatch.setattr(o.shutil, "which", lambda name, path=None: f"/usr/bin/{name}")
+    monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(wake, "listening", lambda: True)
-    o.ran = ran
+    o.ran, o.there, o.service = ran, there, service
     return o
+
+
+@pytest.fixture
+def mac(op, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(op.service, "manager", lambda: "launchd")
+    monkeypatch.delenv("LANG", raising=False)
+    return op
 
 
 def toml(o):
     from diane import config
     return tomllib.loads((config.DATA / "diane.toml").read_text(encoding="utf-8"))
+
+
+def agent(o, name):
+    return plistlib.loads(o.service.file(name).read_bytes())
 
 
 def test_toml_set_changes_one_table_and_keeps_the_rest():
@@ -75,11 +109,13 @@ def test_the_console_form_is_set_up_in_one_step_and_checked(op, tmp_path):
     assert settings["model"] == "x" and settings["permissions"]["deny"][0] == "Bash(rm -rf:*)"
     assert "Read(~/.config/diane/**)" in settings["permissions"]["deny"]
     assert "skills/diane-operator/SKILL.md" in (folder / "CLAUDE.md").read_text(encoding="utf-8")
-    unit = (op.units_dir() / op.CONSOLE_UNIT).read_text(encoding="utf-8")
-    assert "Conflicts=diane-session.service" in unit and "DIANE_REMOTE_CONTROL=diane" in unit
+    unit = op.service.file("diane-operator").read_text(encoding="utf-8")
+    assert unit.startswith("# Diane's operator") and "Conflicts=diane-session.service" in unit
+    assert "Environment=DIANE_REMOTE_CONTROL=diane" in unit and "Restart=always" in unit
+    assert "StartLimitBurst=5" in unit and "ExecStop=/usr/bin/tmux -L diane-operator kill-server" in unit
     assert f"operator-session.sh {folder} claude-opus-5-5 high" in unit
-    assert ["systemctl", "--user", "enable", op.CONSOLE_UNIT] in op.ran
-    assert ["systemctl", "--user", "restart", op.WATCHER_UNIT] not in op.ran      # no watcher unit in this home
+    assert ["systemctl", "--user", "enable", "diane-operator.service"] in op.ran
+    assert ["systemctl", "--user", "restart", "diane.service"] not in op.ran      # no watcher service in this home
     assert "restart the watcher" in text and "checked: the operator listens" in text
 
 
@@ -93,27 +129,24 @@ def test_a_second_setup_changes_nothing_and_never_takes_a_rule_away(op, tmp_path
     assert (tmp_path / "session" / "CLAUDE.md").read_text(encoding="utf-8") == "her own notes\n"
 
 
-def test_a_unit_that_says_the_same_and_runs_is_left_running(op, monkeypatch):
+def test_a_unit_that_says_the_same_and_runs_is_left_running(op):
     op.setup("console", remote_control="diane", wait_s=1)
-    real = op.run
-
-    def active(cmd, timeout=60):
-        r = real(cmd, timeout)
-        if cmd[:3] == ["systemctl", "--user", "is-active"] and cmd[3] == op.CONSOLE_UNIT:
-            r.stdout = "active\n"
-        return r
-
-    monkeypatch.setattr(op, "run", active)
+    op.there["active"].add("diane-operator.service")
+    hand = op.service.file("diane-operator")                 # the same unit as a person wrote it: comments, order
+    lines = hand.read_text(encoding="utf-8").splitlines()
+    hand.write_text("# copied by hand\n" + "\n".join(ln for ln in lines if not ln.startswith("#")) + "\n", encoding="utf-8")
     op.ran.clear()
-    lines = op.setup("console", remote_control="diane", wait_s=1)
-    assert any("runs as it is" in ln for ln in lines) and any("watcher is left running" in ln for ln in lines)
+    said = op.setup("console", remote_control="diane", wait_s=1)
+    assert any("runs as it is" in ln for ln in said) and any("watcher is left running" in ln for ln in said)
     assert not any(c[:3] == ["systemctl", "--user", "restart"] for c in op.ran)
     assert not any(c[:3] == ["systemctl", "--user", "daemon-reload"] for c in op.ran)
+    assert hand.read_text(encoding="utf-8").startswith("# copied by hand")
 
 
 def test_the_way_back_to_the_hosted_form(op, tmp_path):
     op.setup("console", wait_s=1)
-    (op.units_dir() / op.WATCHER_UNIT).write_text("[Unit]\n", encoding="utf-8")
+    op.there["active"].add("diane-operator.service")
+    op.service.file("diane").write_text("[Unit]\n", encoding="utf-8")
     from diane import session
     session.Session.alive = lambda self: True
     try:
@@ -122,10 +155,13 @@ def test_the_way_back_to_the_hosted_form(op, tmp_path):
         importlib.reload(session)
     s = toml(op)["session"]
     assert s["enabled"] is True and s["listen"] is False
-    assert "Conflicts=diane-operator.service" in (op.units_dir() / op.HOSTED_UNIT).read_text(encoding="utf-8")
-    assert ["systemctl", "--user", "disable", "--now", op.CONSOLE_UNIT] in op.ran
-    assert ["systemctl", "--user", "restart", op.WATCHER_UNIT] in op.ran
-    assert "checked: the hosted session runs" in "\n".join(lines)
+    unit = op.service.file("diane-session").read_text(encoding="utf-8")
+    assert "Conflicts=diane-operator.service" in unit and "KillMode=mixed" in unit and "Restart=on-failure" in unit
+    assert " session run" in unit and "TimeoutStopSec=60" in unit
+    assert ["systemctl", "--user", "disable", "--now", "diane-operator.service"] in op.ran
+    assert ["systemctl", "--user", "restart", "diane.service"] in op.ran
+    text = "\n".join(lines)
+    assert "diane-operator stopped and disabled" in text and "checked: the hosted session runs" in text
 
 
 def test_a_dry_run_writes_and_starts_nothing(op, tmp_path):
@@ -133,7 +169,7 @@ def test_a_dry_run_writes_and_starts_nothing(op, tmp_path):
     before = (config.DATA / "diane.toml").read_text(encoding="utf-8")
     lines = op.setup("console", remote_control="diane", dry=True)
     assert (config.DATA / "diane.toml").read_text(encoding="utf-8") == before
-    assert not (tmp_path / "session").exists() and not (op.units_dir() / op.CONSOLE_UNIT).exists()
+    assert not (tmp_path / "session").exists() and not op.service.file("diane-operator").exists()
     assert not any(c[:3] in (["systemctl", "--user", "enable"], ["systemctl", "--user", "restart"]) for c in op.ran)
     assert lines[-1].startswith("(dry run")
 
@@ -152,13 +188,17 @@ def test_what_cannot_be_done_here_is_said_and_nothing_written(op, monkeypatch):
     monkeypatch.setattr(op, "claude_state", lambda c: (None, None))
     with pytest.raises(op.SetupError, match="not installed"):
         op.setup("hosted")
-    monkeypatch.setattr(op, "WINDOWS", True)
     monkeypatch.setattr(op, "claude_state", lambda c: ("/usr/bin/claude", True))
-    with pytest.raises(op.SetupError, match="not inside WSL"):
+    monkeypatch.setattr(op, "tmux", lambda: None)
+    with pytest.raises(op.SetupError, match="sudo port install tmux"):
         op.setup("console")
-    monkeypatch.setattr(op, "WINDOWS", False)
-    monkeypatch.setattr(op.sys, "platform", "darwin")
-    with pytest.raises(op.SetupError, match="--form hosted"):
+    assert op.default_form() == "hosted"
+    monkeypatch.setattr(op, "tmux", lambda: "/usr/bin/tmux")
+    monkeypatch.setattr(op.service, "manager", lambda: None)
+    with pytest.raises(op.SetupError, match="no service manager"):
+        op.setup("console")
+    monkeypatch.setattr(op, "WINDOWS", True)
+    with pytest.raises(op.SetupError, match="not inside WSL"):
         op.setup("console")
     assert (config.DATA / "diane.toml").read_text(encoding="utf-8") == before
 
@@ -169,7 +209,7 @@ def test_another_agent_that_listens_or_is_woken(op):
     op.setup("wake", wake=["python3", "/x/wake.py", "--append", "/x/in.jsonl"])
     s = toml(op)["session"]
     assert s["wake"] == ["python3", "/x/wake.py", "--append", "/x/in.jsonl"] and s["listen"] is False
-    assert not (op.units_dir() / op.CONSOLE_UNIT).exists()
+    assert not op.service.file("diane-operator").exists()
 
 
 def test_the_console_resumes_the_hosted_conversation(op, tmp_path):
@@ -186,6 +226,117 @@ def test_the_console_resumes_the_hosted_conversation(op, tmp_path):
 
 def test_status_says_the_form_and_what_runs(op):
     op.setup("console", remote_control="diane", wait_s=1)
+    op.there["active"].add("diane-operator.service")
     st = op.status()
     assert st["form"] == "console" and st["listening"] is True and st["remote_control"] == "diane"
-    assert set(st["units"]) == {op.CONSOLE_UNIT, op.HOSTED_UNIT, op.WATCHER_UNIT}
+    assert st["manager"] == "systemd"
+    assert st["services"] == {"diane-operator": True, "diane-session": False, "diane": False}
+
+
+# -- the watcher's service
+def test_the_watcher_as_a_systemd_unit(op, monkeypatch):
+    from diane import config
+    home = Path.home()
+    monkeypatch.setattr(config, "HOME", home / "diane")
+    monkeypatch.setattr(op, "diane_cmd", lambda: [str(home / "diane" / "venv" / "bin" / "diane")])
+    lines = op.install_watcher()
+    unit = op.service.file("diane").read_text(encoding="utf-8")
+    by_hand = ("[Unit]\nDescription=Diane: the monitoring assistant on Sara\nAfter=network-online.target\n\n[Service]\n"
+               "Type=simple\nWorkingDirectory=%h/diane\nEnvironment=PYTHONUNBUFFERED=1\n"
+               "ExecStart=%h/diane/venv/bin/diane run\nRestart=on-failure\nRestartSec=30\n\n[Install]\n"
+               "WantedBy=default.target\n")                 # the file the guide had people copy: it says the same
+    assert op.service._meaning(unit) == op.service._meaning(by_hand)
+    assert any("enabled and (re)started" in ln for ln in lines)
+    assert op.service.remove("diane") and not op.service.file("diane").exists()
+    assert ["systemctl", "--user", "disable", "--now", "diane.service"] in op.ran
+
+
+def test_no_service_manager_is_said(op, monkeypatch):
+    monkeypatch.setattr(op.service, "manager", lambda: None)
+    with pytest.raises(op.SetupError, match="no service manager"):
+        op.install_watcher()
+
+
+# -- macOS: launchd agents in the owner's login session
+def test_on_a_mac_the_console_is_a_launchd_agent(mac, tmp_path):
+    lines = mac.setup("console", remote_control="diane", wait_s=1)
+    path = mac.service.file("diane-operator")
+    assert path == Path.home() / "Library" / "LaunchAgents" / "diane.operator.plist"
+    a = agent(mac, "diane-operator")
+    assert a["Label"] == "diane.operator" and a["KeepAlive"] is True and a["RunAtLoad"] is True
+    assert a["ProgramArguments"][0].endswith("examples/operator-session.sh")
+    assert a["ProgramArguments"][1:] == [str(tmp_path / "session"), "claude-opus-5-5", "high"]
+    env = a["EnvironmentVariables"]
+    assert env["DIANE_REMOTE_CONTROL"] == "diane" and env["LANG"] == "en_US.UTF-8"
+    assert "/opt/local/bin" in env["PATH"].split(":") and "/opt/homebrew/bin" in env["PATH"].split(":")
+    assert a["StandardOutPath"] == str(Path.home() / "Library" / "Logs" / "diane" / "diane-operator.log")
+    assert (Path.home() / "Library" / "Logs" / "diane").is_dir()
+    assert "<!--\nDiane's operator" in path.read_text(encoding="utf-8")
+    assert [c[1] for c in mac.ran if c[0] == "launchctl" and c[1] in ("enable", "bootstrap")] == ["enable", "bootstrap"]
+    assert any("loaded and started" in ln for ln in lines) and "checked: the operator listens" in lines[-1]
+    st = mac.status()
+    assert st["form"] == "console" and st["remote_control"] == "diane" and st["manager"] == "launchd"
+    assert st["services"]["diane-operator"] is True
+
+
+def test_on_a_mac_a_second_setup_leaves_the_agent_running(mac):
+    mac.setup("console", wait_s=1)
+    mac.ran.clear()
+    lines = mac.setup("console", wait_s=1)
+    assert any("runs as it is" in ln for ln in lines)
+    assert not any(c[:2] in (["launchctl", "bootout"], ["launchctl", "bootstrap"]) for c in mac.ran)
+    mac.ran.clear()
+    mac.setup("console", remote_control="diane", wait_s=1)             # what it says changes: loaded again
+    assert [c[1] for c in mac.ran if c[0] == "launchctl" and c[1] in ("bootout", "bootstrap")] == ["bootout", "bootstrap"]
+
+
+def test_on_a_mac_the_other_form_s_agent_is_taken_away(mac):
+    mac.setup("console", wait_s=1)
+    from diane import session
+    session.Session.alive = lambda self: True
+    try:
+        lines = mac.setup("hosted", wait_s=1)
+    finally:
+        importlib.reload(session)
+    assert not mac.service.file("diane-operator").exists(), "an agent file that is there starts at every login"
+    assert ["launchctl", "bootout", f"gui/{os.getuid()}/diane.operator"] in mac.ran
+    a = agent(mac, "diane-session")
+    assert a["KeepAlive"] == {"SuccessfulExit": False} and a["ExitTimeOut"] == 60 and a["ThrottleInterval"] == 60
+    assert a["ProgramArguments"][-2:] == ["session", "run"]
+    assert any("diane-operator stopped, its file removed" in ln for ln in lines)
+
+
+def test_on_a_mac_nobody_logged_in_is_said_and_nothing_is_loaded(mac):
+    mac.there["login"] = False
+    lines = mac.setup("console", wait_s=1)
+    assert mac.service.file("diane-operator").exists()
+    assert not any(c[:2] == ["launchctl", "bootstrap"] for c in mac.ran)
+    assert "starts when the owner logs in at this Mac" in "\n".join(lines) and "not started yet" in lines[-1]
+
+
+def test_the_watcher_as_a_launchd_agent(mac):
+    lines = mac.install_watcher()
+    a = agent(mac, "diane")
+    assert a["Label"] == "diane.watcher" and a["ProgramArguments"][-1] == "run"
+    assert a["KeepAlive"] == {"SuccessfulExit": False} and a["EnvironmentVariables"]["PYTHONUNBUFFERED"] == "1"
+    assert "/opt/local/bin" in a["EnvironmentVariables"]["PATH"]
+    assert any("loaded and started" in ln for ln in lines)
+    mac.ran.clear()
+    mac.setup("listen", wait_s=1)                                       # [session] changes: the watcher starts again
+    assert ["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/diane.watcher"] in mac.ran
+    assert mac.service.remove("diane") and not mac.service.file("diane").exists()
+
+
+def test_launchd_refusing_is_said_with_its_words(mac, monkeypatch):
+    real = mac.service.run
+
+    def refuse(cmd, timeout=60):
+        r = real(cmd, timeout)
+        if cmd[:2] == ["launchctl", "bootstrap"]:
+            mac.there["loaded"].clear()
+            r.returncode, r.stderr = 5, "Bootstrap failed: 5: Input/output error"
+        return r
+
+    monkeypatch.setattr(mac.service, "run", refuse)
+    with pytest.raises(mac.SetupError, match="Input/output error"):
+        mac.setup("console", wait_s=1)

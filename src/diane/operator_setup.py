@@ -4,7 +4,7 @@ The install guide says one line on every system; the differences between systems
 not in prose an agent has to read right.
 
 - console: an interactive Claude Code session in tmux (examples/operator-session.sh) that the owner can attach to,
-  with Remote Control if asked; it listens with `diane wait`. Linux with tmux.
+  with Remote Control if asked; it listens with `diane wait`. Linux and macOS with tmux.
 - hosted: Claude Code in print mode, fed one line at a time by `diane session run` (src/diane/session.py). Linux,
   macOS and Windows; Remote Control is not possible in it. It is Windows' form: Diane runs natively beside Sara
   there, not inside WSL (Sara's paths, files and command would all have to cross that boundary).
@@ -12,9 +12,9 @@ not in prose an agent has to read right.
 - wake: another agent woken by a command (`[session] wake`, docs/WAKE.md); nothing is started here.
 
 What setup writes: `[session]` in diane.toml (a copy first), the folder's deny rules (added, never taken away), a
-short CLAUDE.md where there is none, and on Linux the systemd user unit of the form (the other form's unit is
-stopped and disabled; `Conflicts=` keeps them apart). Then it restarts the watcher and waits until the operator
-listens. A trust question or a sign-in is the owner's: setup says so and waits for nobody.
+short CLAUDE.md where there is none, and the form's service (service.py: a systemd user unit on Linux, a launchd
+agent on macOS; the other form's is stopped and put out of use). Then it restarts the watcher and waits until the
+operator listens. A trust question or a sign-in is the owner's: setup says so and waits for nobody.
 """
 from __future__ import annotations
 
@@ -28,11 +28,10 @@ import time
 import tomllib
 from pathlib import Path
 
-from . import config, session
+from . import config, service, session
 
 FORMS = ("console", "hosted", "listen", "wake")
 WINDOWS = os.name == "nt"
-CONSOLE_UNIT, HOSTED_UNIT, WATCHER_UNIT = "diane-operator.service", "diane-session.service", "diane.service"
 TMUX = "diane-operator"
 WAIT_S = 90                 # how long setup waits for the operator to listen (Claude Code starts in some seconds)
 
@@ -42,12 +41,17 @@ class SetupError(RuntimeError):
 
 
 def run(cmd: list[str], timeout: float = 60) -> subprocess.CompletedProcess:
-    """One command (systemctl, tmux, claude); tests replace it."""
+    """One command (tmux, claude); tests replace it."""
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
 
 
+def tmux() -> str | None:
+    """tmux on the PATH, or where MacPorts and Homebrew put it (a service's and an ssh session's PATH are short)."""
+    return session.find_tool("tmux")
+
+
 def default_form() -> str:
-    if WINDOWS or sys.platform == "darwin" or not shutil.which("tmux"):
+    if WINDOWS or not tmux() or service.manager() is None:
         return "hosted"
     return "console"
 
@@ -215,112 +219,67 @@ def trusted(folder: Path) -> bool | None:
     return any(projects.get(str(p), {}).get("hasTrustDialogAccepted") for p in (f, *f.parents))
 
 
-# -- services (Linux: systemd user units)
-def units_dir() -> Path:
-    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd" / "user"
-
-
-def diane_exe() -> str:
+# -- the services
+def diane_cmd() -> list[str]:
     exe = Path(sys.executable).parent / ("diane.exe" if WINDOWS else "diane")
-    return str(exe) if exe.exists() else f"{sys.executable} -m diane"
+    return [str(exe)] if exe.exists() else [sys.executable, "-m", "diane"]
 
 
-def _arg(v) -> str:
-    """One argument of a unit's line: the home folder as %h, quoted when empty or with a space."""
-    v = str(v)
-    home = str(Path.home())
-    if v == home or v.startswith(home + "/"):
-        v = "%h" + v[len(home):]
-    return v if v and " " not in v else '"' + v.replace('"', '\\"') + '"'
+def watcher_service() -> service.Service:
+    env = {"PYTHONUNBUFFERED": "1"}
+    if sys.platform == "darwin":                # launchd's own PATH has neither sara nor ffmpeg nor claude
+        env["PATH"] = service.path_env()
+    return service.Service(
+        service.WATCHER, "Diane: the monitoring assistant on Sara", [*diane_cmd(), "run"], cwd=config.HOME, env=env,
+        comment="Diane's watcher (diane run), written by `diane service install`; run it again rather than edit\n"
+                "this file.")
 
 
-def console_unit(folder: Path, model: str, effort: str, remote_control: str) -> str:
-    launcher = config.HOME / "examples" / "operator-session.sh"
-    rc = f"Environment=DIANE_REMOTE_CONTROL={remote_control}\n" if remote_control else ""
-    return (f"# Diane's operator: an interactive Claude Code session in tmux (examples/operator-session.sh), written\n"
-            f"# by `diane operator setup`; run it again rather than edit this file. Attach: tmux -L {TMUX} attach\n"
-            f"# The way back: diane operator setup --form hosted (Conflicts= never lets both run on one folder).\n"
-            f"# Restarts are bounded: at most 5 starts in 10 minutes, then it stays down until somebody looks (the\n"
-            f"# fallback answers meanwhile, and three unanswered items in a row are said in Diane's log).\n"
-            f"[Unit]\nDescription=Diane's operator (an interactive Claude Code session in tmux)\n"
-            f"After=network-online.target\nConflicts={HOSTED_UNIT}\nStartLimitIntervalSec=600\nStartLimitBurst=5\n\n"
-            f"[Service]\nType=simple\n"
-            f"ExecStart={_arg(launcher)} {_arg(folder)} {_arg(model or '')} {_arg(effort or '')}\n"
-            f"Restart=always\nRestartSec=30\n"
-            f"Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin\n{rc}"
-            f"# the tmux server is the session itself: stopping the unit ends it\n"
-            f"ExecStop={shutil.which('tmux') or '/usr/bin/tmux'} -L {TMUX} kill-server\n\n[Install]\nWantedBy=default.target\n")
+def console_service(folder: Path, model: str, effort: str, remote_control: str) -> service.Service:
+    env = {"PATH": service.path_env()}
+    if sys.platform == "darwin" and not os.environ.get("LANG", "").lower().endswith(("utf-8", "utf8")):
+        env["LANG"] = "en_US.UTF-8"             # launchd gives none: the session's commands print in UTF-8
+    if remote_control:
+        env["DIANE_REMOTE_CONTROL"] = remote_control
+    return service.Service(
+        service.CONSOLE, "Diane's operator (an interactive Claude Code session in tmux)",
+        [config.HOME / "examples" / "operator-session.sh", folder, model or "", effort or ""], env=env,
+        always=True, restart_s=30, burst=(5, 600), conflicts=service.HOSTED,
+        stop=[tmux() or "/usr/bin/tmux", "-L", TMUX, "kill-server"],      # the tmux server is the session itself
+        comment=f"Diane's operator: an interactive Claude Code session in tmux (examples/operator-session.sh), written\n"
+                f"by `diane operator setup`; run it again rather than edit this file. Attach: tmux -L {TMUX} attach\n"
+                f"The way back: diane operator setup --form hosted (the two never run on one folder).\n"
+                f"On Linux restarts are bounded: at most 5 starts in 10 minutes, then it stays down until somebody\n"
+                f"looks (the fallback answers meanwhile, and three unanswered items in a row are said in Diane's log).")
 
 
-def hosted_unit() -> str:
-    return (f"# Diane's session: Claude Code in print mode, fed by `diane session run`, written by `diane operator\n"
-            f"# setup`; run it again rather than edit this file. Its log: diane session screen\n"
-            f"# The host owns Claude Code's process, apart from diane.service: a restart of the watcher does not end\n"
-            f"# the session. It ends by itself only when Claude Code does (a fresh one starts a minute later).\n"
-            f"# The way back: diane operator setup --form console\n"
-            f"[Unit]\nDescription=Diane's session: one lasting Claude Code session (diane session run)\n"
-            f"After=network-online.target\nConflicts={CONSOLE_UNIT}\n\n"
-            f"[Service]\nType=simple\nWorkingDirectory={_arg(config.HOME)}\n"
-            f"Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin\n"
-            f"ExecStart={_arg(diane_exe())} session run\nRestart=on-failure\nRestartSec=60\nKillMode=mixed\n"
-            f"TimeoutStopSec=60\n\n[Install]\nWantedBy=default.target\n")
-
-
-def systemd_here() -> bool:
-    return sys.platform.startswith("linux") and shutil.which("systemctl") is not None and \
-        run(["systemctl", "--user", "is-system-running"]).returncode in (0, 1)
-
-
-def unit_active(name: str) -> bool:
-    return run(["systemctl", "--user", "is-active", name]).stdout.strip() == "active"
-
-
-def _meaning(text: str) -> list[str]:
-    """A unit's lines without comments, blank lines and order: what systemd acts on."""
-    return sorted(ln.strip() for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#"))
-
-
-def install_unit(name: str, text: str, other: str, dry: bool) -> list[str]:
-    """The form's unit written, the other form's stopped and disabled, this one enabled and started; a unit that
-    already says the same and runs is left running."""
-    said = []
-    path = units_dir() / name
-    same = path.exists() and _meaning(path.read_text(encoding="utf-8")) == _meaning(text)
-    running = unit_active(name)
-    other_on = (units_dir() / other).exists() and unit_active(other)
-    if dry:
-        return said + ([] if same else [f"{path} would be written"]) + \
-            ([f"would stop and disable {other}"] if other_on else []) + \
-            ([f"{name} runs as it is"] if same and running else [f"would enable and (re)start {name}"])
-    if not same:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
-        said.append(f"{path} written")
-        run(["systemctl", "--user", "daemon-reload"])
-    if (units_dir() / other).exists():
-        run(["systemctl", "--user", "disable", "--now", other])
-        if other_on:
-            said.append(f"{other} stopped and disabled")
-    r = run(["systemctl", "--user", "enable", name])
-    if same and running:
-        return said + [f"{name} runs as it is (left running)"]
-    r2 = run(["systemctl", "--user", "restart", name])
-    if r.returncode or r2.returncode:
-        raise SetupError(f"systemctl could not start {name}: {(r.stderr or r2.stderr).strip()[:300]}")
-    said.append(f"{name} enabled and (re)started")
-    linger = run(["loginctl", "show-user", os.environ.get("USER", ""), "-p", "Linger", "--value"]).stdout.strip()
-    if linger == "no":
-        said.append("note: without a login it starts after a reboot only with `loginctl enable-linger` (the owner's)")
-    return said
+def hosted_service() -> service.Service:
+    return service.Service(
+        service.HOSTED, "Diane's session: one lasting Claude Code session (diane session run)",
+        [*diane_cmd(), "session", "run"], cwd=config.HOME, env={"PATH": service.path_env()}, restart_s=60,
+        conflicts=service.CONSOLE, mixed=True, stop_s=60,
+        comment="Diane's session: Claude Code in print mode, fed by `diane session run`, written by `diane operator\n"
+                "setup`; run it again rather than edit this file. Its log: diane session screen\n"
+                "The host owns Claude Code's process, apart from the watcher: a restart of the watcher does not end\n"
+                "the session. It ends by itself only when Claude Code does (a fresh one starts a minute later).\n"
+                "The way back: diane operator setup --form console")
 
 
 def restart_watcher(dry: bool) -> str:
-    if systemd_here() and (units_dir() / WATCHER_UNIT).exists():
+    if service.exists(service.WATCHER):
         if dry:
-            return f"would restart {WATCHER_UNIT}"
-        run(["systemctl", "--user", "restart", WATCHER_UNIT])
-        return f"{WATCHER_UNIT} restarted: it reads the new [session]"
+            return f"would restart {service.WATCHER}"
+        service.restart(service.WATCHER)
+        return f"{service.WATCHER} restarted: it reads the new [session]"
     return "restart the watcher (stop `diane run` and start it again): it reads [session] only at its start"
+
+
+def install_watcher(dry: bool = False) -> list[str]:
+    """`diane service install`: the watcher as a service that starts by itself."""
+    if service.manager() is None:
+        raise SetupError("no service manager answers here (systemd's user manager on Linux, launchd on macOS): "
+                         "run `diane run` in a terminal, or in the background as docs/INSTALL.md says")
+    return service.install(watcher_service(), dry) + (["(dry run: nothing written, started or stopped)"] if dry else [])
 
 
 # -- the whole step
@@ -347,12 +306,12 @@ def setup(form: str | None = None, model: str | None = None, effort: str | None 
         if WINDOWS:
             raise SetupError("on Windows the operator is the hosted session (--form hosted): Diane runs natively "
                              "beside Sara, not inside WSL, and tmux is not there")
-        if sys.platform == "darwin":
-            raise SetupError("the console form runs on Linux for now; here use --form hosted")
-        if not shutil.which("tmux"):
-            raise SetupError("tmux is missing: install it (apt install tmux, dnf install tmux), or use --form hosted")
-        if not systemd_here():
-            raise SetupError("no systemd user session here to keep the console running: use --form hosted")
+        if not tmux():
+            raise SetupError("tmux is missing: install it (Linux: apt install tmux or dnf install tmux; macOS: "
+                             "sudo port install tmux or brew install tmux), or use --form hosted")
+        if service.manager() is None:
+            raise SetupError("no service manager answers here to keep the console running (systemd's user manager "
+                             "on Linux, launchd on macOS): use --form hosted")
     if form == "wake" and not wake:
         raise SetupError("--wake COMMAND...: the command that hands a wake to the agent (docs/WAKE.md)")
     if remote_control and form != "console":
@@ -368,26 +327,29 @@ def setup(form: str | None = None, model: str | None = None, effort: str | None 
     out.append(f"diane.toml [session]: {said}" + (f" (the file before: {copy})" if copy else ""))
     if form in ("console", "hosted"):
         out += prepare_folder(folder, form, dry)
-    if form == "console":
-        kept = keep_conversation(folder, dry)
-        if kept:
-            out.append(kept)
-        if trusted(folder) is False:
-            out.append(f"the owner answers Claude Code's trust question once: tmux -L {TMUX} attach, then "
-                       f"'Yes, I trust this folder' (setup answers no dialog)")
-        out += install_unit(CONSOLE_UNIT, console_unit(folder, model if model is not None else s.session_model,
-                                                       effort if effort is not None else s.session_effort,
-                                                       remote_control), HOSTED_UNIT, dry)
-    elif form == "hosted":
-        if systemd_here():
-            out += install_unit(HOSTED_UNIT, hosted_unit(), CONSOLE_UNIT, dry)
-        elif not dry:
-            out.append(session.Session().start())
-            out.append("it does not start by itself after a login on this system yet: `diane session start` then")
-    if restart and changed:
-        out.append(restart_watcher(dry))
-    elif restart:
-        out.append("the watcher is left running: its [session] is as it was")
+    try:
+        if form == "console":
+            kept = keep_conversation(folder, dry)
+            if kept:
+                out.append(kept)
+            if trusted(folder) is False:
+                out.append(f"the owner answers Claude Code's trust question once: tmux -L {TMUX} attach, then "
+                           f"'Yes, I trust this folder' (setup answers no dialog)")
+            out += service.install(console_service(folder, model if model is not None else s.session_model,
+                                                   effort if effort is not None else s.session_effort,
+                                                   remote_control), dry)
+        elif form == "hosted":
+            if service.manager():
+                out += service.install(hosted_service(), dry)
+            elif not dry:
+                out.append(session.Session().start())
+                out.append("it does not start by itself after a login on this system yet: `diane session start` then")
+        if restart and changed:
+            out.append(restart_watcher(dry))
+        elif restart:
+            out.append("the watcher is left running: its [session] is as it was")
+    except service.ServiceError as e:
+        raise SetupError(str(e)) from None
     if dry:
         return out + ["(dry run: nothing written, started or stopped)"]
     if form != "wake":
@@ -400,6 +362,8 @@ def check(form: str, wait_s: float) -> str:
     from . import wake as wake_mod
     if form == "listen":
         return "now start `diane wait` in the background in the agent (the skill file says how)"
+    if form == "console" and sys.platform == "darwin" and not service.loaded(service.CONSOLE):
+        return "not started yet: it starts when the owner logs in at this Mac; then `diane operator status`"
     t0 = time.time()
     while time.time() - t0 < wait_s:
         if form == "console" and wake_mod.listening():
@@ -407,7 +371,7 @@ def check(form: str, wait_s: float) -> str:
         if form == "hosted" and session.Session().alive():
             return "checked: the hosted session runs"
         if form == "console":
-            screen = run(["tmux", "-L", TMUX, "capture-pane", "-p", "-t", "operator"]).stdout
+            screen = run([tmux() or "tmux", "-L", TMUX, "capture-pane", "-p", "-t", "operator"]).stdout
             foot = "\n".join([ln for ln in screen.splitlines() if ln.strip()][-12:])      # the launcher's words
             if re.search(r"rust this folder|Do you trust the files|Please run /login|Select login method", foot):
                 return f"waiting for the owner: a question on the console's screen (tmux -L {TMUX} attach)"
@@ -423,25 +387,24 @@ def status() -> dict:
     from .ledger import Ledger
     s = config.reload()
     folder = Path(os.path.expanduser(s.session_folder))
+    console = service.file(service.CONSOLE).exists()
     if s.session_wake:
         form = "wake"
     elif s.session_listen:
-        form = "console" if (units_dir() / CONSOLE_UNIT).exists() else "listen"
+        form = "console" if console else "listen"
     elif s.session:
         form = "hosted"
     else:
         form = "none"
-    sd = systemd_here()
-    units = {u: unit_active(u) for u in (CONSOLE_UNIT, HOSTED_UNIT, WATCHER_UNIT)} if sd else {}
-    rc = None
-    if (units_dir() / CONSOLE_UNIT).exists():
-        m = re.search(r"DIANE_REMOTE_CONTROL=(\S+)", (units_dir() / CONSOLE_UNIT).read_text(encoding="utf-8"))
-        rc = m.group(1) if m else None
+    names = (service.CONSOLE, service.HOSTED, service.WATCHER)
+    services = {n: service.active(n) for n in names} if service.manager() else {}
     try:
         open_n = len(asks.pending(Ledger(), time.time())["open"])
     except Exception:           # no ledger yet
         open_n = None
-    return {"ok": True, "form": form, "folder": str(folder), "units": units,
+    return {"ok": True, "form": form, "folder": str(folder), "manager": service.manager(), "services": services,
             "listening": wake_mod.listening() if form in ("console", "listen") else None,
             "hosted_runs": session.Session().alive() if form == "hosted" else None,
-            "trusted": trusted(folder) if form == "console" else None, "remote_control": rc, "open": open_n}
+            "trusted": trusted(folder) if form == "console" else None,
+            "remote_control": service.says(service.CONSOLE, "DIANE_REMOTE_CONTROL") if console else None,
+            "open": open_n}

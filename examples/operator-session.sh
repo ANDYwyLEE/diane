@@ -28,9 +28,12 @@ if [ ! -s "$folder/.claude/settings.json" ]; then
         || { echo "operator-session: no deny rules for $folder (diane session deny failed): not started" >&2; exit 2; }
 fi
 
-# One process per conversation: a second launcher (a second unit, a hand start) stops here.
-exec 9>"$state/lock"
-flock -n 9 || { echo "operator-session: another launcher holds $state/lock" >&2; exit 1; }
+# One process per conversation: a second launcher (a second service, a hand start) stops here. Where there is no
+# flock (macOS), the tmux server is the lock: a second session of the same name is refused.
+if command -v flock >/dev/null 2>&1; then
+    exec 9>"$state/lock"
+    flock -n 9 || { echo "operator-session: another launcher holds $state/lock" >&2; exit 1; }
+fi
 tmux -L "$sock" has-session -t operator 2>/dev/null && { echo "operator-session: tmux $sock already runs" >&2; exit 1; }
 
 # The owner's subscription and nothing of a Claude Code session that may have started this script.
@@ -55,10 +58,10 @@ esac
 if [ -s "$state/session-id" ]; then
     id=$(cat "$state/session-id")
     run="t=\$(date +%s); '$claude' $flags --resume $id \"\$DIANE_RESUME\"; [ \$((\$(date +%s) - t)) -ge 30 ] && exit 0"
-    run="$run; n=\$(cat /proc/sys/kernel/random/uuid); echo \$n > '$state/session-id'"
+    run="$run; n=\$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen | tr A-Z a-z); echo \$n > '$state/session-id'"
     run="$run; exec '$claude' $flags --session-id \$n \"\$DIANE_BOOT\""
 else
-    id=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen)
+    id=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen | tr A-Z a-z)
     echo "$id" > "$state/session-id"
     run="exec '$claude' $flags --session-id $id \"\$DIANE_BOOT\""
 fi
@@ -69,9 +72,13 @@ echo "operator-session: started in tmux -L $sock (conversation $(cat "$state/ses
 # A dialog waits for a person (trust, sign-in): one plain word to the developer, once; nothing is answered here.
 # Only the dialogs' own words, at the foot of the screen: the conversation above shows any words (Claude Code's
 # note after an idle compaction says "before the prompt cache expired"; a reply may name /login).
+# Asked to end (launchd sends TERM and nothing more; systemd's unit ends the tmux server itself first): the tmux
+# server is the session, so it ends with this script.
+trap 'tmux -L "$sock" kill-server 2>/dev/null; echo "operator-session: ended on request" >&2; exit 0' TERM INT
 told=""
 while tmux -L "$sock" has-session -t operator 2>/dev/null; do
-    sleep 10
+    sleep 10 &
+    wait $!
     screen=$(tmux -L "$sock" capture-pane -p -t operator 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 12)
     case "$screen" in
         *"rust this folder"*|*"Do you trust the files"*|*"Please run /login"*|*"Select login method"*)
