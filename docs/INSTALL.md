@@ -262,6 +262,15 @@ with Diane's commands. Nothing of the hosted session is needed ([WAKE.md](WAKE.m
 5. Restart Diane. `DATA/wakes.jsonl` shows each wake that went, whether it worked and how long it took; Diane's log
    says when one failed or hung.
 
+An agent that runs background commands (Claude Code) needs no wake command: `listen = true` in `[session]`, and the
+agent runs `diane wait` in the background ([WAKE.md](WAKE.md#listening-instead-of-a-wake-diane-wait)). For an
+interactive Claude Code session the owner can also use as his console:
+[examples/operator-session.sh](../examples/operator-session.sh) and the unit beside it. Its folder holds the agent's
+`CLAUDE.md` (written by the agent from the skill file) and `.claude/settings.json` with the deny rules (secrets,
+Diane's code, `git push`, `sudo`) and a SessionStart hook that runs `diane pending` and reminds it to start
+`diane wait` again after a compaction. The owner attaches once (`tmux -L diane-operator attach`) to answer the
+folder's trust question; the launcher answers no dialog.
+
 If the agent tells people itself, leave `[notify]` without automatic channels (or give each different people), so
 that nobody hears the same thing twice.
 

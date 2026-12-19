@@ -97,5 +97,7 @@ machine.
 The tools above wait to be asked. For your agent to hear of what matters as it happens, and to take the second
 looks and decide what people are told, Diane can wake it with a command of yours: one JSON object per item on its
 standard input, answered with Diane's commands (`diane decide`, `diane say`, `diane label`, `diane note`).
-[WAKE.md](WAKE.md) has the setting, every field of the JSON, how answers come back and what happens without one;
+An agent that runs background commands can instead listen with `diane wait`, which ends when an item is there
+(`[session] listen = true`). [WAKE.md](WAKE.md) has the settings, every field of the JSON, how answers come back,
+the promise of one answer per look and message (`diane take`, `diane pending`) and what happens without one;
 [skills/diane-operator/SKILL.md](../skills/diane-operator/SKILL.md) is the skill file to give the agent.

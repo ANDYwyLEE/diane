@@ -220,6 +220,9 @@ digest_at = "07:30"               # what was held in the quiet hours goes as one
 # wake = ["python3", "/path/to/diane/examples/wake.py", "--append", "/path/to/inbox.jsonl"]
 # wake_timeout = 30               # seconds; a wake still running then is ended (and logged)
 # wake_min_severity = 2           # an episode is told to the agent from this severity, or when it is urgent
+# listen = false                  # true: the agent listens with `diane wait` (a background command; no wake
+#                                 # command needed; one, if set, runs only while nobody listens)
+# chat_answer_seconds = 300       # a chat message handed to the agent and not answered by then: the chat model
 #                                 # (routes, unset with a wake: ["second_looks", "chat", "episodes"])
 #
 # An operator with no model of its own, the agent alone: provider = "none" in [models.operator] above (and nothing

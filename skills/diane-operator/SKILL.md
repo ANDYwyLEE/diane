@@ -15,6 +15,26 @@ rails (channels, quiet hours, who may hear what); you work only through them.
 
 `diane` below is the command named in each wake's `answer` and `more` lines (an absolute path); use it as given.
 
+## How you are woken
+
+- By a wake: one JSON object handed to you by the site's command.
+- Or by listening yourself, when the site has `[session] listen = true`: run `diane wait` **as a background
+  command**. It ends when an item is there and prints `[Diane] <kind> <file>`: read the file (the same JSON as a
+  wake), handle it, then start `diane wait` in the background again. If it printed "nothing in N s", just start it
+  again. Only one runs at a time (a second says so).
+- At each start, after a compaction or a restart: `diane rules` once, `diane pending`, then `diane wait`.
+
+## One answer per item
+
+People get exactly one answer per second look and per chat message. Whoever answers first holds it; a second or
+late answer is refused (exit code 3) with a line saying what was already decided or said, by whom and when. Then do
+not answer again: correct it only in the open way (`diane label N wrong ...` for a look, `diane say --correct ASK
+"..."` for a message). `diane say --free "..."` is your own word and never refused.
+
+- Need more than a minute or two? `diane take ASK` (a message) or `diane take --look N` first: the fallback waits
+  some minutes more (`--minutes M`, 15 at most) and the chat shows "typing...".
+- `diane pending` says what is open, and what was answered without you since you last asked.
+
 ## What reaches you
 
 Each wake is one JSON object. The fields that matter most:
@@ -94,8 +114,9 @@ Write the owner's words, not your own guesses. Notes are read by every model, so
 ## Messages (`message`)
 
 A message in Diane's own chat. `from` and `where` say who and where. Answer what is meant for you
-(`mention: true`, a private chat, or plain from context) with the line in `answer`; keep the rest in mind and say
-nothing. A group hears from you only within 15 minutes of a question there, or when the owner asked for that
+(`mention: true`, a private chat, or plain from context) with the line in `answer`
+(`diane say --answer ASK "..."`, ASK being the wake's `ask`) within `[session] chat_answer_seconds` (300 s by
+default; past that the chat model answers in your place); keep the rest in mind and say nothing. A group hears from you only within 15 minutes of a question there, or when the owner asked for that
 message in his private chat (`--owner-asked`, within 30 minutes of his word).
 
 ## Rules that always hold

@@ -27,7 +27,16 @@ The operator's place is an agent's, reached in one of two ways that carry the sa
   distilled from these pages.
 
 Either way the guard rails stay in Diane's commands, and a second look left undecided goes the one-shot way
-(or, with `provider = "none"` for the operator, the first look stands).
+(or, with `provider = "none"` for the operator, the first look stands). Each look and message gets one answer,
+whoever gives it: the promise is kept in Diane's ledger, and a late or second answer is refused
+([WAKE.md](WAKE.md#one-answer-per-look-and-per-message)).
+
+The outside agent can also be an ordinary interactive Claude Code session that the owner opens as his console:
+[examples/operator-session.sh](../examples/operator-session.sh) starts one in a tmux server of its own (with a
+systemd unit beside it), and the session listens with `diane wait` (`[session] listen = true`,
+[WAKE.md](WAKE.md#listening-instead-of-a-wake-diane-wait)). What it gives up against the hosted session:
+`diane session status` and `screen` (the transcript in `~/.claude/projects/` takes the place of the log), Diane's
+own compaction (Claude Code compacts by itself), and the inbox: an item nobody takes is answered by the fallback.
 
 ## Why one lasting session
 
