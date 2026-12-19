@@ -484,6 +484,14 @@ elif mode == "crash":
     sys.exit("Error: something broke")
 elif mode == "login":
     sys.exit("Invalid API key. Please run /login")
+if mode in ("gave-up", "gave-up-once"):   # Claude Code's own tries to fit the schema ran out
+    n = os.environ["FAKE_SEEN"] + ".calls"
+    calls = int(open(n).read()) + 1 if os.path.exists(n) else 1
+    open(n, "w").write(str(calls))
+    if mode == "gave-up" or calls == 1:
+        print(json.dumps({"type": "result", "subtype": "error_max_structured_output_retries", "is_error": True,
+                          "usage": {"input_tokens": 3, "output_tokens": 900}, "modelUsage": {"claude-haiku-5-5": {}}}))
+        sys.exit(0)
 if mode == "limit":
     print(json.dumps({"type": "result", "subtype": "success", "is_error": True,
                       "result": "Claude usage limit reached. Your limit will reset at 3pm"}))
@@ -581,3 +589,25 @@ def test_claude_code_without_an_answer_falls_back_only_when_refused(fake_claude,
         m.ask("s", [llm.text("q")], Bird)
     assert not e.value.unavailable and stand.asked == 0
     assert ("signal 15" in str(e.value)) == (mode == "killed")
+
+
+def test_claude_code_that_could_not_fit_its_answer_is_asked_once_more(fake_claude, monkeypatch, tmp_path, caplog):
+    """6 of 2,777 first looks from 12-17 to 12-19 ended in Claude Code's `error_max_structured_output_retries`, and
+    each was a look lost. That one failure is asked again, once; a second one fails as before, and the fallback is
+    not for it (the subscription did not refuse)."""
+    import logging
+    calls = lambda: int((tmp_path / "seen.json.calls").read_text())
+    m = llm.Model({"provider": "claude-code", "model": "claude-haiku-5-5", "command": str(fake_claude)})
+    stand = Stand()
+    m.fallback = stand
+    monkeypatch.setenv("FAKE_MODE", "gave-up-once")
+    with caplog.at_level(logging.INFO, logger="diane"):
+        assert m.ask("s", [llm.text("q")], Bird).parsed == Bird(answer="a heron", count=1)
+    assert calls() == 2 and stand.asked == 0
+    assert len([r for r in caplog.records if "asked once more" in r.getMessage()]) == 1
+    (tmp_path / "seen.json.calls").unlink()
+    monkeypatch.setenv("FAKE_MODE", "gave-up")
+    with pytest.raises(llm.AskError) as e:
+        m.ask("s", [llm.text("q")], Bird)
+    assert calls() == 2 and stand.asked == 0 and not e.value.unavailable
+    assert llm.GAVE_UP in str(e.value) and e.value.usage.output_tokens == 900

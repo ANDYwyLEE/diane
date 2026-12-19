@@ -103,6 +103,11 @@ class Reply:
     model: str               # the model that answered (a server-side fallback may answer for Claude)
 
 
+# Claude Code's result when its own tries to fit the answer to the schema ran out. Seen in 6 of 2,777 first looks
+# (2026-12-17 to 12-19), each of them a look lost; the same question asked again is answered.
+GAVE_UP = "error_max_structured_output_retries"
+
+
 class AskError(RuntimeError):
     unavailable = False      # claude-code: the subscription refused (a limit, the sign-in): the fallback may answer
 
@@ -314,14 +319,19 @@ class Model:
                 self._say(f"the subscription is {used:.0%} full (stop at {self.quota_stop:.0%}): "
                           f"{self.fallback.provider}:{self.fallback.name} answers for {self.name}")
                 return self.fallback.ask(system, content, schema)
-            try:
-                parsed, usage, model = self._ask_claude_code(system, content, schema)
-            except AskError as e:
-                if self.fallback and e.unavailable:
-                    self._say(f"the subscription refused ({str(e)[:120]}): {self.fallback.provider}:"
-                              f"{self.fallback.name} answers for {self.name}")
-                    return self.fallback.ask(system, content, schema)
-                raise
+            for again in (True, False):
+                try:
+                    parsed, usage, model = self._ask_claude_code(system, content, schema)
+                    break
+                except AskError as e:
+                    if self.fallback and e.unavailable:
+                        self._say(f"the subscription refused ({str(e)[:120]}): {self.fallback.provider}:"
+                                  f"{self.fallback.name} answers for {self.name}")
+                        return self.fallback.ask(system, content, schema)
+                    if not (again and GAVE_UP in str(e)):
+                        raise
+                    log.info("%s: Claude Code could not fit its answer to the form (%s): asked once more",
+                             self.name, GAVE_UP)
             # the subscription: no money per question (its list price is kept in QUOTA["list_usd"])
             return Reply(parsed, usage, 0.0, int((time.monotonic() - t) * 1000), model)
         if self.provider == "anthropic":
