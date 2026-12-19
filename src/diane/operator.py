@@ -233,26 +233,33 @@ class Operator:
             pics["now"] = None
         return text, pics
 
-    def verify(self, verdict_row, cam_info: dict) -> int:
+    def verify(self, verdict_row, cam_info: dict, ask: tuple | None = None) -> int | None:
         text, pics = self.case(verdict_row, cam_info)
         content: list = [{"type": "text", "text": text}]
         for name, p in pics.items():
             if p:
                 content += [{"type": "text", "text": self.PICTURES[name] + ":"}, _image(Path(p))]
         out, cost = self._ask("verify", VERIFY_SYSTEM + MESSAGE_RULE, content, Verification)
-        return self.record(verdict_row, out, pics, cost)
+        return self.record(verdict_row, out, pics, cost, ask)
 
-    def record(self, verdict_row, out: "Verification", pics: dict, cost: float = 0.0) -> int:
-        """A second look's answer in the ledger (an incident), whoever gave it."""
+    def record(self, verdict_row, out: "Verification", pics: dict, cost: float = 0.0,
+               ask: tuple | None = None) -> int | None:
+        """A second look's answer in the ledger (an incident), whoever gave it. ask: (row, hold, by) of its ask
+        (src/diane/asks.py): written with it in one step, or not at all (None) when the hold was lost."""
         v = verdict_row
         out.severity = max(0, min(3, int(out.severity)))
         best = pics.get(out.best_picture) or v["zoom"] or v["sheet"]
-        return self.ledger.insert(
-            "incidents", camera=v["camera"], verdict_id=v["id"], t_from=v["t_from"], t_last=v["t_to"],
-            confirmed=int(out.confirmed), severity=out.severity, label=out.label, ongoing=int(out.ongoing),
-            notify_now=int(out.notify_now), report=out.report, message=out.message.strip(),
-            pictures=json.dumps({"best": best, **pics}),
-            cost=cost, created=time.time())
+        values = dict(camera=v["camera"], verdict_id=v["id"], t_from=v["t_from"], t_last=v["t_to"],
+                      confirmed=int(out.confirmed), severity=out.severity, label=out.label, ongoing=int(out.ongoing),
+                      notify_now=int(out.notify_now), report=out.report, message=out.message.strip(),
+                      pictures=json.dumps({"best": best, **pics}), cost=cost, created=time.time())
+        if ask is None:
+            return self.ledger.insert("incidents", **values)
+        from . import asks
+        aid, token, by = ask
+        return asks.answer_look(self.ledger, aid, token, by, values, {
+            "what": f"{'confirmed' if out.confirmed else 'rejected'}, s{out.severity}, «{out.label}»"
+                    f"{', told at once' if out.notify_now and out.confirmed else ''}"})
 
     def _episode_so_far(self, v) -> list[str]:
         """The other looks of the event's episode, with the second looks given to them: the same happening, so that

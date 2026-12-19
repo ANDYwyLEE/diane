@@ -7,7 +7,7 @@ import sqlite3
 import threading
 import time
 
-from . import config
+from . import asks, config
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
@@ -82,7 +82,7 @@ class Ledger:
                                   isolation_level=None, timeout=30)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.executescript(SCHEMA)
+        self.db.executescript(SCHEMA + asks.SCHEMA)
         for table, col in (("verdicts", "unverified"), ("detections", "tracks"), ("verdicts", "episode_id"),
                            ("detections", "best"), ("detections", "clip"), ("episodes", "media"),
                            ("incidents", "message"), ("episodes", "message")):                    # added later

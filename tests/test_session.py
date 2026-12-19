@@ -210,7 +210,7 @@ def test_the_context_says_when_to_compact(tmp_path):
 
 def test_second_looks_go_to_the_session_and_fall_back_when_it_does_not_decide(tmp_path, monkeypatch):
     from types import SimpleNamespace
-    from diane import config
+    from diane import asks, config
     from diane.ledger import Ledger
     from diane.watch import Diane
     led = Ledger(tmp_path / "l.sqlite3")
@@ -224,23 +224,37 @@ def test_second_looks_go_to_the_session_and_fall_back_when_it_does_not_decide(tm
     after, asked = [], []
     d.after_second_look = lambda row, iid: after.append((row["id"], iid))
     d.info = lambda cam: {}
-    d.operator = SimpleNamespace(verify=lambda row, info: asked.append(row["id"]) or 99)
+
+    def verify(row, info, ask):                                           # the operator's model
+        asked.append(row["id"])
+        aid, token, by = ask
+        return asks.answer_look(led, aid, token, by, dict(camera="lounge", verdict_id=row["id"], confirmed=1,
+                                                          severity=2, label="x", created=time.time()), {"what": "x"})
+    d.operator = SimpleNamespace(verify=verify)
     told = []
     d.tell_session_of = lambda row, iid, waited: told.append((row["id"], iid))
-    waiting = {v1: t, v2: t}
-    i1 = led.insert("incidents", camera="lounge", verdict_id=v1, confirmed=0, severity=0, label="un chat",
-                    created=t + 30)                                       # the session's `diane decide`
-    d.session_answers(waiting, now=t + 31)
-    assert after == [(v1, i1)] and waiting == {v2: t} and not asked
-    d.session_answers(waiting, now=t + 91)                               # severity 3: 90 s at most
-    assert asked == [v2] and after[-1] == (v2, 99) and not waiting
-    assert told == [(v2, 99)]                                             # it hears what went in its name
-    led.update("verdicts", v2, severity=2)
-    waiting = {v2: t}
-    d.session_answers(waiting, now=t + 91)
-    assert waiting == {v2: t}                                             # severity 2 may take its time
-    d.session_answers(waiting, now=t + d.s.session_answer_s + 1)
-    assert asked == [v2, v2] and not waiting
+    a1, a2 = (asks.open_(led, "look", asks.key_look(v), look=v)[0] for v in (v1, v2))
+    for a, v in ((a1, v1), (a2, v2)):
+        asks.set_due(led, a, t + d.answer_s(led.q("SELECT * FROM verdicts WHERE id=?", (v,))[0]), woke=t)
+    token = asks.claim(led, a1, "operator")                               # the session's `diane decide`
+    i1 = asks.answer_look(led, a1, token, "the operator", dict(camera="lounge", verdict_id=v1, confirmed=0,
+                                                              severity=0, label="un chat", created=t + 30), {})
+    d.session_answers(now=t + 31)
+    assert after == [(v1, i1)] and not asked
+    d.session_answers(now=t + 91)                                         # severity 3: 90 s at most
+    i2 = led.second_look(v2)["id"]
+    assert asked == [v2] and after[-1] == (v2, i2)
+    assert told == [(v2, i2)]                                             # it hears what went in its name
+    d.session_answers(now=t + 200)
+    assert asked == [v2] and len(after) == 2                              # once each, however often it looks
+    v3 = led.insert("verdicts", event_id=3, camera="lounge", model="m", real=1, what="person", severity=2,
+                    t_from=t, t_to=t + 5, created=t)
+    a3 = asks.open_(led, "look", asks.key_look(v3), look=v3)[0]
+    asks.set_due(led, a3, t + d.answer_s(led.q("SELECT * FROM verdicts WHERE id=?", (v3,))[0]), woke=t)
+    d.session_answers(now=t + 91)
+    assert asked == [v2]                                                  # severity 2 may take its time
+    d.session_answers(now=t + d.s.session_answer_s + 1)
+    assert asked == [v2, v3]
 
 
 def test_record_keeps_a_second_look_whoever_gave_it(tmp_path):

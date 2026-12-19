@@ -170,22 +170,43 @@ def test_one_run_per_item_in_order(tmp_path):
     assert got[1]["suppressed"]["count"] == 0               # counted since the last wake for the camera
 
 
+def handed(d, led, row, t):
+    """The look's ask as the verifier makes it, handed to the agent at t."""
+    from diane import asks
+    aid = asks.open_(led, "look", asks.key_look(row["id"]), look=row["id"])[0]
+    asks.set_due(led, aid, t + d.answer_s(row), woke=t)
+    return aid
+
+
+def one_shot_model(led, made, **inc):
+    """The operator's model, in the agent's place: its incident written with the ask, as Operator.record does."""
+    from diane import asks
+
+    def verify(row, info, ask):
+        aid, token, by = ask
+        made.append(asks.answer_look(led, aid, token, by, dict(camera=row["camera"], verdict_id=row["id"],
+                                                               created=time.time(), **inc),
+                                            {"what": f"«{inc.get('label')}»"}))
+        return made[-1]
+    return SimpleNamespace(verify=verify)
+
+
 def test_the_answer_comes_back_through_diane_decide(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_DECIDES", "1")
     s = settings(tmp_path)
     d, led, ep, (v1, _) = world(tmp_path, s)
     after = []
     d.after_second_look = lambda row, iid: after.append((row["id"], iid))
-    waiting = {}
     row = led.q("SELECT * FROM verdicts WHERE id=?", (v1,))[0]
-    sent = time.time()
+    handed(d, led, row, time.time())
     assert d.session.submit("line", lambda: d.look_wake(row))
-    waiting[v1] = sent - 2
     assert d.session.flush(30)
-    d.session_answers(waiting)
+    d.session_answers()
     inc = led.second_look(v1)
     assert inc is not None and inc["label"] == "a cat" and not inc["confirmed"]
-    assert after == [(v1, inc["id"])] and not waiting
+    assert after == [(v1, inc["id"])]
+    d.session_answers()
+    assert after == [(v1, inc["id"])]                       # announced once
 
 
 def test_without_an_answer_the_one_shot_model_decides_and_the_agent_hears_it(tmp_path):
@@ -193,23 +214,27 @@ def test_without_an_answer_the_one_shot_model_decides_and_the_agent_hears_it(tmp
     d, led, ep, (v1, _) = world(tmp_path, s)
     row = led.q("SELECT * FROM verdicts WHERE id=?", (v1,))[0]
     made = []
-
-    def one_shot(row, info):                                # the operator's model, in the agent's place
-        made.append(led.insert("incidents", camera="gate", verdict_id=v1, confirmed=1, severity=2, label="a visitor",
-                               notify_now=0, created=time.time()))
-        return made[-1]
-    d.operator = SimpleNamespace(verify=one_shot)
+    d.operator = one_shot_model(led, made, confirmed=1, severity=2, label="a visitor", notify_now=0)
     after = []
     d.after_second_look = lambda row, i: after.append(i)
-    d.session.submit("x", lambda: d.look_wake(row))
     now = time.time()
-    d.session_answers({v1: now - s.session_answer_s - 5}, now=now)
+    handed(d, led, row, now - s.session_answer_s - 5)
+    d.session.submit("x", lambda: d.look_wake(row))
+    d.session_answers(now=now)
     assert d.session.flush()
     first, told = heard(tmp_path)
     assert after == made and told["kind"] == "decided_without_you" and told["update_of"] == first["id"]
     assert told["outcome"] == {"by": "the operator's model", "confirmed": True, "severity": 2, "label": "a visitor",
                                "notify_now": False}
     assert told["needs_answer"] is False and told["why"]["rule"] == "no_answer"
+    late = subprocess.run([sys.executable, "-m", "diane", "decide", str(v1), "--confirmed", "--severity", "3",
+                           "--label", "a thief", "--report", "r"], capture_output=True, text=True)
+    assert late.returncode == 3 and late.stderr.startswith(f"refused: look {v1} was already answered by the "
+                                                           f"operator's model at ")
+    assert "«a visitor»" in late.stderr and "Nobody was told again" in late.stderr
+    assert led.q("SELECT COUNT(*) FROM incidents WHERE verdict_id=?", (v1,))[0][0] == 1
+    d.session_answers()
+    assert after == made                                    # nothing announced again
 
 
 def test_an_urgent_look_waits_urgent_answer_seconds_and_the_wake_says_so(tmp_path):
@@ -223,11 +248,10 @@ def test_an_urgent_look_waits_urgent_answer_seconds_and_the_wake_says_so(tmp_pat
     assert row["severity"] == 3 and d.look_wake(row)["answer_within_s"] == 90            # the default, as before
     s.session_urgent_answer_s = 150
     assert d.look_wake(row)["answer_within_s"] == 150
-    d.operator = SimpleNamespace(verify=lambda row, info: pytest.fail("asked too early"))
+    d.operator = SimpleNamespace(verify=lambda row, info, ask: pytest.fail("asked too early"))
     now = time.time()
-    waiting = {v1: now - 120}
-    d.session_answers(waiting, now=now)
-    assert v1 in waiting                                                                  # still waits at 120 s
+    handed(d, led, row, now - 120)
+    d.session_answers(now=now)                                                            # still waits at 120 s
     s.session_urgent_answer_s = 300                                                       # never past answer_seconds
     assert d.look_wake(row)["answer_within_s"] == 240
     toml = config.DATA / "diane.toml"
@@ -241,8 +265,9 @@ def test_without_an_answer_and_without_an_operator_model_the_first_look_stands(t
     row = led.q("SELECT * FROM verdicts WHERE id=?", (v1,))[0]
     d.after_second_look = lambda row, i: pytest.fail("no second look was taken")
     now = time.time()
+    handed(d, led, row, now - s.session_answer_s - 5)
     d.session.submit("x", lambda: d.look_wake(row))
-    d.session_answers({v1: now - s.session_answer_s - 5}, now=now)
+    d.session_answers(now=now)
     assert d.session.flush()
     v = led.q("SELECT unverified FROM verdicts WHERE id=?", (v1,))[0]
     assert "did not decide" in v[0] and "no operator model" in v[0] and led.second_look(v1) is None

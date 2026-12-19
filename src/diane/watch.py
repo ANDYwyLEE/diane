@@ -12,7 +12,7 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-from . import chat, config, llm, media, notify, report, sara, saracfg, session, translate, wake, words
+from . import asks, chat, config, llm, media, notify, report, sara, saracfg, session, translate, wake, words
 from .episodes import Episodes, plain_label
 from .detector import Vision, anything_found, default_vocab, split_by_region, summary, track_summary, track_zoom
 from .ledger import Ledger
@@ -462,11 +462,12 @@ class Diane:
         return self.session is not None and route in self.s.session_routes
 
     def verifier(self) -> None:
-        """Second looks: by Diane's session when it runs (its answer comes through `diane decide`; past
-        session_answer_s without one, the one-shot question), else by the one-shot question."""
-        waiting: dict[int, float] = {}          # look -> when it went to the session
+        """Second looks. Each is a row of the ledger's asks (src/diane/asks.py) before anybody is woken: handed to
+        the operator agent when one takes it (its answer comes through `diane decide`); past its time without one,
+        or at once when nobody takes it, the fallback: the one-shot question, or the first look stands. Whoever
+        answers holds the row first, so a look gets one answer and one announcement."""
         while not self.stop.is_set():
-            self.session_answers(waiting)
+            self.session_answers()
             try:
                 vid = self.verify_q.get(timeout=1)
             except queue.Empty:
@@ -476,14 +477,15 @@ class Diane:
                 continue
             try:
                 row = self.ledger.q("SELECT * FROM verdicts WHERE id=?", (vid,))[0]
+                now = time.time()
+                aid, _ = asks.open_(self.ledger, "look", asks.key_look(vid), look=vid)
+                asks.set_due(self.ledger, aid, now + self.answer_s(row))
                 if self.session_takes("second_looks") and self.session.submit(
                         session.camera_line(row), lambda: self.look_wake(row)):
-                    waiting[vid] = time.time()
-                    continue
-                if self.operator is None:
-                    self.first_look_stands(row, "no operator agent answers and no operator model is set")
-                    continue
-                self.after_second_look(row, self.operator.verify(row, self.info(row["camera"])))
+                    asks.set_due(self.ledger, aid, now + self.answer_s(row), woke=now)
+                else:
+                    asks.set_due(self.ledger, aid, now)     # nobody takes it: the fallback at once
+                self.session_answers()
             except Exception as e:
                 log.exception("verify %s: %s", vid, e)
 
@@ -494,33 +496,64 @@ class Diane:
             return self.s.session_answer_s
         return min(self.s.session_answer_s, self.s.session_urgent_answer_s)
 
-    def session_answers(self, waiting: dict[int, float], now: float | None = None) -> None:
-        """The second looks the session has decided since they went to it; those it left too long: the one-shot
-        way."""
+    def session_answers(self, now: float | None = None) -> None:
+        """The second looks asked (rows of asks with a time): those answered are announced, once; those past their
+        time without an answer go to the fallback."""
         now = time.time() if now is None else now
-        for vid, sent in list(waiting.items()):
+        for r in self.ledger.q("SELECT * FROM asks WHERE kind='look' AND due IS NOT NULL AND told IS NULL ORDER BY id"):
             try:
-                row = self.ledger.q("SELECT * FROM verdicts WHERE id=?", (vid,))[0]
-                inc = self.ledger.second_look(vid)
-                if inc is not None and inc["created"] >= sent - 1:
-                    del waiting[vid]
-                    log.info("the session decided look %s in %.0f s", vid, now - sent)
-                    self.after_second_look(row, inc["id"])
-                elif now - sent > self.answer_s(row):
-                    del waiting[vid]
-                    if getattr(self, "operator", None) is None:
-                        log.warning("the operator agent left look %s for %.0f s: the first look stands", vid, now - sent)
-                        self.first_look_stands(row, f"the operator agent did not decide in {now - sent:.0f} s and no "
-                                                    f"operator model is set")
-                        self.tell_session_of(row, None, now - sent)
-                        continue
-                    log.warning("the session left look %s for %.0f s: asked the one-shot way", vid, now - sent)
-                    iid = self.operator.verify(row, self.info(row["camera"]))
-                    self.after_second_look(row, iid)
-                    self.tell_session_of(row, iid, now - sent)
+                if r["done"] is None and now >= r["due"]:
+                    self.fallback_look(r, now)
+                    r = asks.get(self.ledger, r["id"])
+                if r["done"] is not None:
+                    self.told_look(r, now)
             except Exception as e:
-                waiting.pop(vid, None)
-                log.exception("verify %s: %s", vid, e)
+                log.exception("verify %s: %s", r["look"], e)
+
+    def fallback_look(self, r, now: float) -> None:
+        """A look left past its time (or nobody took it): held by the fallback first, then the operator's model, or the
+        first look stands. Not held (the operator holds it, or an answer is under way): left to that holder."""
+        token = asks.claim(self.ledger, r["id"], "fallback", now=now)
+        if token is None:
+            return
+        row = self.ledger.q("SELECT * FROM verdicts WHERE id=?", (r["look"],))[0]
+        waited = now - r["woke"] if r["woke"] else 0
+        if now - r["created"] > asks.STALE_S:            # Diane was down: an hour-old look is not announced now
+            self.first_look_stands(row, "no second look: Diane was not running at its time")
+            asks.finish(self.ledger, r["id"], token, "nobody", {"what": "too old when Diane came back"})
+            return
+        if getattr(self, "operator", None) is None:
+            why = (f"the operator agent did not decide in {waited:.0f} s and no operator model is set" if r["woke"]
+                   else "no operator agent answers and no operator model is set")
+            self.first_look_stands(row, why)
+            asks.finish(self.ledger, r["id"], token, "the first look",
+                        {"what": f"the first look stands, s{row['severity']}, «{row['label'] or ''}»"})
+            return
+        try:
+            iid = self.operator.verify(row, self.info(row["camera"]), ask=(r["id"], token, "the operator's model"))
+        except BaseException:
+            asks.release(self.ledger, r["id"], token)
+            raise
+        if iid is None:
+            log.info("look %s was answered by another while the operator's model looked", r["look"])
+
+    def told_look(self, r, now: float) -> None:
+        """An answered look, announced once (the row marked told first: a restart never announces it again)."""
+        with self.ledger.lock:
+            if self.ledger.db.execute("UPDATE asks SET told=? WHERE id=? AND told IS NULL", (now, r["id"])).rowcount != 1:
+                return
+        row = self.ledger.q("SELECT * FROM verdicts WHERE id=?", (r["look"],))[0]
+        iid = json.loads(r["outcome"] or "{}").get("incident")
+        by_operator = asks.role(r["holder"]) in ("operator", "take")
+        waited = (r["done"] - r["woke"]) if r["woke"] else 0
+        if by_operator:
+            log.info("the operator decided look %s in %.0f s", r["look"], waited)
+        elif r["woke"]:
+            log.warning("the operator left look %s for %.0f s: %s", r["look"], waited, r["answered_by"])
+        if iid:
+            self.after_second_look(row, iid)
+        if r["woke"] and not by_operator and r["answered_by"] != "nobody":
+            self.tell_session_of(row, iid, waited)
 
     def tell_session_of(self, row, iid: int | None, waited: float) -> None:
         """A second look decided the one-shot way in the session's place (iid; None: no operator model, the first

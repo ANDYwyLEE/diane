@@ -444,7 +444,15 @@ def cmd_decide(a) -> None:
         pics[name] = str(d / stem) if (d / stem).exists() else None
     out = Verification(confirmed=a.real, severity=a.severity, label=a.label, ongoing=a.ongoing,
                        notify_now=a.notify_now, report=a.report, message=a.message or "", best_picture=a.best)
-    iid = op.record(v, out, pics)
+    from diane import asks
+    aid, _ = asks.open_(op.ledger, "look", asks.key_look(a.look), look=a.look)
+    token = asks.claim(op.ledger, aid, "operator")       # one answer per look: whoever holds it first
+    iid = op.record(v, out, pics, ask=(aid, token, "the operator")) if token else None
+    if iid is None:
+        print(asks.refuse(op.ledger, aid, {"command": "decide", "confirmed": a.real, "severity": out.severity,
+                                           "label": a.label, "report": a.report, "message": a.message or ""}),
+              file=sys.stderr)
+        sys.exit(asks.EXIT_ALREADY)
     print(_json.dumps({"incident": iid, "look": a.look, "confirmed": a.real, "severity": out.severity,
                        "notify_now": a.notify_now}, ensure_ascii=False))
 
