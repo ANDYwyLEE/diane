@@ -110,7 +110,9 @@ says what is wrong). `[watch]` says which cameras, `[site]` holds the rest:
   those in `cameras`. A watched camera that Sara runs but that gives no
   picture, or whose process ended after it played, for `[watch] camera_gone_after_s` (300; 0: off) is told to the
   operator in one line (cameras gone together in one), and once more when it gives pictures again; the operator
-  decides who else hears it.
+  decides who else hears it. Diane keeps which cameras played over a restart of its own: when the machine starts
+  again and (nearly) none of them runs, the line comes after about a minute. Diane starts no camera; whether Sara's
+  cameras start with the machine is set up with Sara.
 - `[sara] recent_minutes`: the cameras' `--recent` in minutes (30 with step 1's line; the example has 10).
 - `[site] vocab`: words of the site the open object model should look for (`["heron", "tractor"]`).
 - `about`: what the place is and what they want watched; every model reads it.
@@ -346,7 +348,7 @@ program and its generic defaults; your site lives in Diane's data folder (`DATA/
 | `DATA/ledger.sqlite3` | events, verdicts, episodes, reviews, changes, labels, spend | no |
 | `DATA/pictures/`, `DATA/media/`, `DATA/reports/` | pictures, each episode's keepsake, the daily pages | no |
 | `DATA/words/` | Diane's words in your other languages (yours to correct) | no |
-| `DATA/chat*`, `DATA/notify-sent.jsonl`, `DATA/alerts.jsonl`, `DATA/quota.json` | the chat's state, sent messages' references, alerts, the subscription's state | no |
+| `DATA/chat*`, `DATA/notify-sent.jsonl`, `DATA/alerts.jsonl`, `DATA/quota.json`, `DATA/cameras-played.json` | the chat's state, sent messages' references, alerts, the subscription's state, the cameras that played at the watcher's last look | no |
 | `~/.config/diane/` (chmod 600) | the bot's token, chat ids, owners, the people list; `backups/`: the copy of Sara's `cameras.ini` Diane keeps before each change it makes (camera passwords: 0600 in a 0700 folder) | no |
 | Sara's `cameras.ini` | the cameras and their addresses: Sara's file; Diane edits only motion regions, with your leave | no |
 | `DATA/items/` | each item handed to an outside operator agent, kept whole for a week (0600 in a 0700 folder) | no |

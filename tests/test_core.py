@@ -727,6 +727,7 @@ def test_a_camera_without_a_picture_is_told_to_the_operator_once_and_again_when_
     from diane import config, wake
     d = skip_diane('[watch]\nskip = ["stream"]\n')
     d.session, d.gone, d.cam_info, d.cam_info_at = Heard(), {}, {"pond": {"description": "the back pond"}}, 1e12
+    d.recalled = set()
     t0 = 1_800_000_000.0
     rows = {"gate": cam(), "pond": cam(playing=False, held=t0 - 600), "off": cam(running=False, playing=None),
             "stream": cam(playing=False, held=t0 - 900), "held": cam(playing=False, standby=True)}
@@ -785,6 +786,126 @@ def test_a_camera_without_a_picture_is_told_to_the_operator_once_and_again_when_
         d.camera_state(rows, t0 + 900)
     assert "b" not in d.gone and d.gone["e"]["told"]
     assert len([r for r in caplog.records if "no operator runs to hear it" in r.getMessage()]) == 1
+    (config.DATA / "diane.toml").unlink()
+    config.reload()
+
+
+def restarted(d, toml='[watch]\nskip = ["stream"]\n'):
+    """The watcher started again: nothing in memory, what it kept in DATA read as cameras_watch does at its start."""
+    n = skip_diane(toml)
+    n.session, n.gone, n.recalled, n.cam_info, n.cam_info_at = Heard(), {}, set(), {}, 1e12
+    n.recall_played()
+    return n
+
+
+def test_cameras_that_played_before_a_restart_and_do_not_run_after_it_are_told(tmp_path):
+    """12-19 21:20: a power cut. The machine came up with every camera process ended and the watcher said nothing:
+    each camera "did not run and never played in this run", so it counted as off on purpose. The cameras that played
+    at the watcher's last look are kept on disk; at its next start those that do not run are told, in ONE line, and
+    when (nearly) none of them runs after about a minute, not five: the house is blind."""
+    import json
+    from diane import config, watch
+    assert tmp_path in config.DATA.parents
+    d = skip_diane('[watch]\nskip = ["stream"]\n')
+    d.session, d.gone, d.recalled, d.cam_info, d.cam_info_at = Heard(), {}, set(), {}, 1e12
+    t0 = 1_800_000_000.0
+    names = ["gate", "hall", "bar", "coop"]
+    rows = {**{c: cam() for c in names}, "pond": cam(playing=False), "off": cam(running=False, playing=None),
+            "stream": cam(), "held": cam(playing=False, standby=True)}
+    d.camera_state(rows, t0)
+    d.camera_state(rows, t0 + 60)
+    kept = json.loads((config.DATA / watch.PLAYED).read_text(encoding="utf-8"))
+    assert kept["t"] == t0 + 60 and kept["cameras"] == {c: t0 + 60 for c in names}  # not pond, off, held, the skipped one
+    assert d.session.lines == []
+
+    # the power goes; the machine is up again five minutes later, the watcher with it, no camera process runs
+    t1 = t0 + 400
+    dead = {c: cam(running=False, playing=None) for c in rows}
+    n = restarted(d)
+    assert n.recalled == set(names)
+    n.camera_state(dead, t1)
+    assert n.session.lines == []                        # a moment for the cameras to be started after the watcher
+    n.camera_state(dead, t1 + 30)
+    assert n.session.lines == []
+    n.camera_state(dead, t1 + 61)
+    assert len(n.session.lines) == 1
+    line = n.session.lines[0]
+    assert line.startswith("[Diane] 4 cameras without a picture since ") and "their Sara processes ended): " in line
+    assert "(7 min; their" in line                      # since the last look before the cut, not since the start
+    assert line.count("since") == 1 and "Ended together" in line and "perhaps one switch" not in line
+    assert line.split("): ")[1].split(".")[0].split(", ") == names     # not pond, off, held, the skipped one
+    item = n.session.items[0]
+    assert item["camera_state"] == "gone" and sorted(c["camera"] for c in item["cameras"]) == sorted(names)
+    assert item["cameras"][0]["minutes"] == 7
+    n.camera_state(dead, t1 + 400)
+    assert len(n.session.lines) == 1                    # told once
+    assert json.loads((config.DATA / watch.PLAYED).read_text(encoding="utf-8"))["cameras"] == {}
+    # Sara starts them: one line when they play again; the pond's camera still gives nothing and was never in it
+    up = {**{c: cam() for c in names}, "pond": cam(playing=False), "off": cam(running=False, playing=None)}
+    n.camera_state(up, t1 + 460)
+    assert len(n.session.lines) == 2 and n.session.lines[1].startswith("[Diane] 4 cameras giving pictures again at ")
+    assert sorted(json.loads((config.DATA / watch.PLAYED).read_text(encoding="utf-8"))["cameras"]) == sorted(names)
+
+    # a restart of the watcher alone: the cameras play on, nothing is said
+    m = restarted(n)
+    m.camera_state(up, t1 + 500)
+    m.camera_state(up, t1 + 900)
+    assert [x for x in m.session.lines if "pond" not in x] == []
+    # the cameras are started a few seconds after the watcher (both at boot): nothing is said
+    m = restarted(m)
+    m.camera_state({c: cam(running=False, playing=None) for c in up}, t1 + 1000)
+    m.camera_state({**up, "pond": cam(running=False, playing=None)}, t1 + 1060)
+    m.camera_state({**up, "pond": cam(running=False, playing=None)}, t1 + 1400)
+    assert m.session.lines == []
+    (config.DATA / "diane.toml").unlink()
+    config.reload()
+
+
+def test_one_camera_of_many_that_does_not_run_after_a_restart_waits_like_any_other(tmp_path):
+    """One of four not running at the start is no blind house: told after camera_gone_after_s from the start, as
+    without a picture since the last look before it. One that Sara runs again but that plays nothing: the same.
+    A site's only camera not running at the start is the whole house: a minute. A file that is not ours: as before."""
+    from diane import config, watch
+    d = skip_diane("")
+    d.session, d.gone, d.recalled, d.cam_info, d.cam_info_at = Heard(), {}, set(), {}, 1e12
+    t0 = 1_800_000_000.0
+    names = ["gate", "hall", "bar", "coop"]
+    d.camera_state({c: cam() for c in names}, t0)
+    n = restarted(d, "")
+    t1 = t0 + 120
+    rows = {"gate": cam(running=False, playing=None), "hall": cam(playing=False), "bar": cam(), "coop": cam()}
+    for t in (0, 60, 120, 240):
+        n.camera_state(rows, t1 + t)
+        assert n.session.lines == [], t
+    n.camera_state(rows, t1 + 300)
+    assert len(n.session.lines) == 1
+    line = n.session.lines[0]
+    assert line.startswith("[Diane] 2 cameras without a picture: gate since ") and "hall since" in line
+    assert "(7 min; its Sara process ended)" in line and "(7 min; Sara runs it" in line and "bar" not in line
+    # three of four do not run: the house is blind, a minute
+    n = restarted(d, "")
+    assert n.recalled == {"bar", "coop"}                # gate and hall were told: no longer among those that played
+    d.camera_state({c: cam() for c in names}, t0)
+    n = restarted(d, "")
+    rows = {"gate": cam(), "hall": cam(running=False, playing=None), "bar": cam(running=False, playing=None),
+            "coop": cam(running=False, playing=None)}
+    n.camera_state(rows, t1)
+    n.camera_state(rows, t1 + 60)
+    assert len(n.session.lines) == 1 and n.session.lines[0].startswith("[Diane] 3 cameras without a picture since ")
+    # the only camera
+    d = skip_diane("")
+    d.session, d.gone, d.recalled, d.cam_info, d.cam_info_at = Heard(), {}, set(), {}, 1e12
+    d.camera_state({"gate": cam()}, t0)
+    n = restarted(d, "")
+    n.camera_state({"gate": cam(running=False, playing=None)}, t1)
+    n.camera_state({"gate": cam(running=False, playing=None)}, t1 + 60)
+    assert n.session.lines and n.session.lines[0].startswith("[Diane] camera without a picture: gate since ")
+    assert "its Sara process ended" in n.session.lines[0]
+    # what is in DATA is not what the watcher wrote: the start goes on as if nothing were kept
+    for text in ("", "[]", '{"cameras": [1]}', '{"cameras": {"gate": "x"}}', "{"):
+        (config.DATA / watch.PLAYED).write_text(text, encoding="utf-8")
+        n = restarted(d, "")
+        assert n.recalled == set() and n.gone == {}, text
     (config.DATA / "diane.toml").unlink()
     config.reload()
 

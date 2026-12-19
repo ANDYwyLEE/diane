@@ -36,6 +36,9 @@ def _message(msg: str | None, report: str, severity: int, urgent: bool) -> str:
 
 CAMERA_POLL_S = 60        # how often Sara's cameras are read, for one that gives no picture (Diane.camera_state)
 TOGETHER_S = 120          # cameras gone within this of each other are told in one line (one switch, the power)
+BLIND_AFTER_S = 60        # at the watcher's start: (nearly) none of the cameras that played at its last look runs
+BLIND_SHARE = 0.75        # ... this share of them or more: told after BLIND_AFTER_S, not camera_gone_after_s
+PLAYED = "cameras-played.json"    # in DATA: the watched cameras that played at the last look, for the next start
 REPEAT_S = 3 * 3600      # a thing told from a camera is not told again from there for this long, unless urgent
 
 
@@ -93,7 +96,9 @@ class Diane:
         self.stop = threading.Event()
         self.cam_info: dict[str, dict] = {}
         self.unwatched_told: set[str] = set()     # cameras whose unwatched events were said (once a run)
-        self.gone: dict[str, dict] = {}           # camera -> {"played", "since", "told"} (Diane.camera_state)
+        self.gone: dict[str, dict] = {}           # camera -> {"played", "since", "wait", "told", "last", "before",
+                                                  # "start"} (Diane.camera_state)
+        self.recalled: set[str] = set()           # cameras that played at the last look of the run before this one
         self.cam_info_at = 0.0
         self.policy_lock = threading.Lock()
 
@@ -136,6 +141,7 @@ class Diane:
         camera_gone_after_s = 0."""
         if self.s.camera_gone_after_s <= 0:
             return
+        self.recall_played()
         while not self.stop.is_set():
             try:
                 rows = sara.cameras()
@@ -150,7 +156,14 @@ class Diane:
         camera_gone_after_s: one line to the operator (only to it, at night too: it decides who hears it); one more
         when it plays again. Cameras gone within TOGETHER_S of each other go in one line. A camera already without
         a picture when the watcher starts counts from its last picture. Not told: one in standby (held on purpose),
-        one that did not run and never played in this run (off on purpose), one no longer in Sara's list."""
+        one that did not run and never played in this run (off on purpose), one no longer in Sara's list.
+
+        Over a restart of the watcher (12-19: after a power cut the machine came up with every camera process ended
+        and the watcher said nothing, each one "did not run and never played in this run"): the cameras that played
+        at the last look are kept in DATA (remember_played) and count as played at the next start. One of them that
+        does not play then is said to be without a picture since that last look, and its wait runs from the first
+        look of this run (the cameras may be started a moment after the watcher). When BLIND_SHARE or more of them
+        do not run at all, the house is blind: told after BLIND_AFTER_S instead."""
         for cam in [c for c in self.gone if c not in rows]:
             del self.gone[cam]
         back = []
@@ -159,37 +172,80 @@ class Diane:
                 continue
             st = self.gone.setdefault(cam, {"played": False, "since": None, "told": False})
             if r.get("standby"):
-                st.update(since=None, told=False)
+                st.update(since=None, told=False, last=None, before=None, start=False)
             elif r.get("running") and r.get("playing"):
                 if st["told"]:
                     back.append((cam, st["since"]))
-                st.update(played=True, since=None, told=False)
+                st.update(played=True, since=None, told=False, last=now, before=None, start=False)
             elif r.get("running") or st["played"]:
                 if st["since"] is None:
                     held = ((r.get("held") or {}).get("to") or {}).get("t")
-                    st["since"] = min(now, float(held)) if held and r.get("running") else now
-        waiting = {c: st["since"] for c, st in self.gone.items() if st["since"] is not None and not st["told"]}
-        due = [t for t in waiting.values() if now - t >= self.s.camera_gone_after_s]
+                    if held and r.get("running"):
+                        st["since"] = st["wait"] = min(now, float(held))
+                    else:               # "before": it played at the last look of the run before, not yet in this one
+                        st.update(since=min(now, st.get("before") or now), wait=now)
+                st["start"] = bool(st.get("before")) and not r.get("running") and st.get("start", True)
+        waiting = {c: st for c, st in self.gone.items() if st["since"] is not None and not st["told"]}
+        at_start = [c for c, st in waiting.items() if st.get("start")]
+        recalled = [c for c in self.recalled if c in rows and self.watched(c)]
+        blind = bool(at_start) and len(at_start) >= BLIND_SHARE * len(recalled)
+        after = lambda c: min(BLIND_AFTER_S, self.s.camera_gone_after_s) if blind and waiting[c].get("start") else \
+            self.s.camera_gone_after_s
+        due = [c for c in waiting if now - waiting[c]["wait"] >= after(c)]
         if due:
-            first = min(due)
-            told = sorted((c for c, t in waiting.items() if t <= max(due) + TOGETHER_S), key=lambda c: waiting[c])
-            if self.tell_cameras("gone", [(c, waiting[c], rows[c]) for c in told], now, first) or self.session is None:
+            first = min(waiting[c]["since"] for c in due)
+            edge = max(waiting[c]["wait"] for c in due) + TOGETHER_S
+            told = sorted((c for c, st in waiting.items() if st["wait"] <= edge), key=lambda c: waiting[c]["since"])
+            if self.tell_cameras("gone", [(c, waiting[c]["since"], rows[c]) for c in told], now, first) or \
+                    self.session is None:
                 for c in told:
                     self.gone[c]["told"] = True     # else the operator is down for now: asked again in a minute
         if back:
             self.tell_cameras("back", [(c, t, rows[c]) for c, t in back], now, min(t for _, t in back))
+        self.remember_played(now)
+
+    def remember_played(self, now: float) -> None:
+        """The watched cameras that play, or played until a moment ago and are not yet told as gone, with when each
+        played last: written at every look, read by the next start of the watcher (recall_played)."""
+        played = {c: st["last"] for c, st in self.gone.items() if st["played"] and not st["told"] and st.get("last")}
+        try:
+            tmp = config.DATA / (PLAYED + ".tmp")
+            tmp.write_text(json.dumps({"t": now, "cameras": played}), encoding="utf-8")
+            tmp.replace(config.DATA / PLAYED)
+        except OSError as e:
+            log.info("cameras that played not kept: %s", e)
+
+    def recall_played(self) -> None:
+        """At the start: the cameras that played at the last look of the run before count as played in this one."""
+        try:
+            kept = json.loads((config.DATA / PLAYED).read_text(encoding="utf-8"))["cameras"]
+            kept = {str(c): float(t) for c, t in kept.items()}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return                      # the first start, or a file that is not what was written: as before
+        for cam, t in kept.items():
+            self.gone.setdefault(cam, {"played": True, "since": None, "told": False, "last": t, "before": t})
+        self.recalled = set(kept)
 
     def tell_cameras(self, state: str, cams: list, now: float, since: float) -> bool:
         hm = lambda t: time.strftime("%H:%M", time.localtime(t))
         mins = lambda t: max(1, round((now - t) / 60))
         if state == "gone":
-            parts = [f"{c} since {hm(t)} ({mins(t)} min; " + ("Sara runs it, nothing comes from the camera)"
-                                                            if r.get("running") else "its Sara process ended)")
-                     for c, t, r in cams]
-            line = (f"[Diane] {'camera' if len(cams) == 1 else f'{len(cams)} cameras'} without a picture: "
-                    f"{'; '.join(parts)}." + (" Gone together: perhaps one switch, link or power supply."
-                                               if len(cams) > 1 else "")
-                    + " Only you hear this from me; I say when it gives pictures again.")
+            runs = {bool(r.get("running")) for _, _, r in cams}
+            if len(cams) > 1 and len(runs) == 1 and len({hm(t) for _, t, _ in cams}) == 1:
+                t = cams[0][1]              # gone in the same minute, in the same way: said once, then the names
+                what = (f" since {hm(t)} ({mins(t)} min; " + ("Sara runs them, nothing comes from the cameras"
+                                                             if True in runs else "their Sara processes ended")
+                        + "): " + ", ".join(c for c, _, _ in cams) + ".")
+            else:
+                what = ": " + "; ".join(
+                    f"{c} since {hm(t)} ({mins(t)} min; " + ("Sara runs it, nothing comes from the camera)"
+                                                           if r.get("running") else "its Sara process ended)")
+                    for c, t, r in cams) + "."
+            together = "" if len(cams) == 1 else \
+                " Ended together: Sara was stopped or the machine started again; they stay off until Sara starts " \
+                "them." if runs == {False} else " Gone together: perhaps one switch, link or power supply."
+            line = (f"[Diane] {'camera' if len(cams) == 1 else f'{len(cams)} cameras'} without a picture{what}"
+                    f"{together} Only you hear this from me; I say when it gives pictures again.")
         else:
             line = (f"[Diane] {'camera' if len(cams) == 1 else f'{len(cams)} cameras'} giving pictures again at "
                     f"{hm(now)}: " + "; ".join(f"{c} (without a picture from {hm(t)}, {mins(t)} min)" for c, t, _ in cams)

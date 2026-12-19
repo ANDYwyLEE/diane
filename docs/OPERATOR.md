@@ -119,6 +119,9 @@ An answer comes as a comment on the issue, and a fix as a new version: `git pull
   `never_touch` is still watched. A watched camera without a picture for `camera_gone_after_s` (5 minutes) reaches
   you as one line, `[Diane] camera without a picture: ...` (several gone together in one), and again when it is back;
   nobody else hears it from Diane: tell the owner when it matters (a switch or power supply, a camera on their list).
+  Over a restart Diane remembers which cameras played: when the machine comes up and their Sara processes do not
+  run, the line comes about a minute after Diane's start (`their Sara processes ended`). Diane starts no camera:
+  starting them again is the work of whoever keeps Sara there.
 - **Tests never touch the site**: point `DIANE_DATA` and `DIANE_CONFIG` at a scratch folder.
 - **The owner's word first** for what costs money or reaches people: a bigger budget, a new channel, a message
   to a group, a change to the people list.
