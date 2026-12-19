@@ -53,6 +53,26 @@ case "${DIANE_REMOTE_CONTROL:-0}" in
     *) flags="$flags --remote-control $DIANE_REMOTE_CONTROL" ;;
 esac
 
+# Remote Control registers once, when Claude Code starts, and a service started with the machine can be seconds
+# ahead of the network (seen after a power cut: the console started 6 s before the network was there, and Remote
+# Control stayed off until the owner switched it on by hand). So with Remote Control asked for, Claude Code starts
+# when Anthropic's API answers, in a minute at the latest. Nothing is sent and the answer is not read (-k: only
+# whether one comes). Without curl: started at once, as before.
+if [ "${DIANE_REMOTE_CONTROL:-0}" != 0 ] && command -v curl >/dev/null 2>&1; then
+    t0=$(date +%s)
+    said=""
+    until curl -s -k -o /dev/null --max-time 5 https://api.anthropic.com/; do
+        if [ $(($(date +%s) - t0)) -ge 60 ]; then
+            echo "operator-session: still no network after a minute: Claude Code starts without it, Remote Control may be off (/remote-control in the console switches it on)" >&2
+            break
+        fi
+        [ -z "$said" ] && echo "operator-session: no network yet: Claude Code starts when it is there (Remote Control registers only at its start)" >&2
+        said=1
+        sleep 2
+    done
+    [ -n "$said" ] && [ $(($(date +%s) - t0)) -lt 60 ] && echo "operator-session: the network is there after $(($(date +%s) - t0)) s" >&2
+fi
+
 # The exact conversation when there is one; fresh with the first words when there is none, or when resuming it ends
 # within 30 s (a conversation Claude Code cannot open). A fresh id is kept before it starts.
 # The 30 s count from the start or from the last moment Claude Code was asking a person something ($state/asked, kept

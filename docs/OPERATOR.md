@@ -39,7 +39,9 @@ What it gives up against the hosted session: the session's own log (`diane sessi
 screen in its place, and the transcript in `~/.claude/projects/` is the record; `diane operator status` says how
 it is), Diane's own compaction (Claude Code compacts by itself), and
 the inbox: an item nobody takes is answered by the fallback. What it gains: the owner can talk to it there and,
-with Remote Control, from the Claude app.
+with Remote Control, from the Claude app. (Remote Control registers when Claude Code starts: the console's launcher
+waits up to a minute for the network at a start with the machine; when it is off all the same, `/remote-control` in
+the console switches it on.)
 
 ## Why one lasting session
 
