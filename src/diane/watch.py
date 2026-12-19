@@ -83,7 +83,7 @@ class Diane:
         self.recall_told()
         # The operator as an agent: Diane's hosted session (src/diane/session.py), or an outside agent woken by a
         # command (src/diane/wake.py); the same items and answers either way
-        self.session = None if dry else wake.Wake(self.s) if self.s.session_wake else \
+        self.session = None if dry else wake.Wake(self.s) if self.s.session_wake or self.s.session_listen else \
             session.Session(self.s) if self.s.session else None
         self.wake_why: dict[int, dict] = {}     # look -> why it goes to the outside agent (the wake's `why`)
         self.started = time.time()
@@ -1043,7 +1043,8 @@ class Diane:
                  "dry (no models)" if self.dry else
                  f"{self.observer.provider}:{self.observer.name} + " +
                  (f"{self.operator.model.provider}:{self.operator.model.name}" if self.operator else "no operator model")
-                 + (f"; the operator agent is woken by {self.s.session_wake!r}" if self.s.session_wake else ""),
+                 + (f"; the operator agent is woken by {self.s.session_wake!r}" if self.s.session_wake else "")
+                 + ("; the operator agent listens with diane wait" if self.s.session_listen else ""),
                  self.s.watching(), self.s.budget_usd_per_day, self.ledger.spent_today(), "on" if self.vision.enabled else "off",
                  [c.name for c in self.notifier.channels] or "none (DATA/alerts.jsonl only)")
         try:

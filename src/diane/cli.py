@@ -574,6 +574,109 @@ def _say(a) -> dict:
     return sent
 
 
+def cmd_take(a) -> None:
+    """The operator holds an open look or message a few minutes more: the fallback waits (the chat shows
+    "typing..."); answered by then, or taken again, or it goes back to the fallback."""
+    from diane import asks, session
+    led = Ledger()
+    r = asks.by_key(led, asks.key_look(a.look)) if a.look is not None else asks.get(led, a.ask) if a.ask else None
+    if r is None or r["kind"] not in ("look", "message"):
+        sys.exit("say which: diane take ASK (a message's), or diane take --look N (diane pending shows them)")
+    if asks.claim(led, r["id"], "take", minutes=a.minutes) is None:
+        print(asks.refuse(led, r["id"], {"command": "take"}), file=sys.stderr)
+        sys.exit(asks.EXIT_ALREADY)
+    r = asks.get(led, r["id"])
+    if r["chat"]:
+        session.typing_start(r["chat"])
+    print(f"{asks.name_of(r)} is yours until {time.strftime('%H:%M:%S', time.localtime(r['until']))}: answer by "
+          f"then, or take it again")
+
+
+SEEN = "pending-seen.json"      # DATA: when the operator last ran diane pending
+
+
+def cmd_pending(a) -> None:
+    """What is open for the operator now, the items no diane wait gave out yet, and what was answered without it
+    (or refused) since it last asked."""
+    from diane import asks
+    led = Ledger()
+    now = time.time()
+    try:
+        since = float(json.loads((config.DATA / SEEN).read_text(encoding="utf-8"))["t"])
+    except (OSError, ValueError, KeyError, TypeError):
+        since = now - 86400
+    reply = asks.pending(led, since, now)
+    (config.DATA / SEEN).write_text(json.dumps({"t": now}), encoding="utf-8")
+    if a.json:
+        from diane.read import moment
+        return _print_json({"ok": True, "since": moment(since), **reply})
+    for r in reply["open"]:
+        what = f"look {r['look']}" if r["kind"] == "look" else f"message {r['ask']} from {r['from']}: {r['text'] or ''}"
+        print(f"open: {what} ({'held by ' + r['held_by'] if r['held_by'] else 'free'}, "
+              f"{r['answer_within_s']} s left){' ' + r['file'] if r['file'] else ''}")
+    for r in reply["unread"]:
+        print(f"not given out yet: {r['kind']} {r['file']}")
+    for r in reply["answered_without_you"]:
+        what = f"look {r['look']}" if r["kind"] == "look" else f"message {r['ask']}"
+        print(f"answered without you: {what} by {r['by']} at {r['at']}: {r['said']}")
+    for r in reply["refused"]:
+        print(f"refused at {r['at']}: your {r['command']} on {'look ' + str(r['look']) if r['look'] else 'message ' + str(r['ask'])}")
+    if not any(reply.values()):
+        print("nothing open")
+
+
+def cmd_wait(a) -> None:
+    """Block until an item for the operator is there; print it and end. The operator's agent runs it as a
+    background command: its end wakes the agent, which handles the item and runs diane wait again. While it runs,
+    the watcher knows somebody listens."""
+    from diane import asks, wake
+    held = config.hold(wake.WAIT_LOCK)
+    if held is None:
+        sys.exit("another diane wait listens already: its end will wake you")
+    led = Ledger()
+    beat = config.DATA / wake.WAIT_BEAT
+    t0 = time.time()
+    try:
+        while True:
+            beat.touch()
+            r = next_item(led)
+            if r is not None:
+                if a.json:
+                    print(Path(r["path"]).read_text(encoding="utf-8").strip())
+                else:
+                    try:
+                        kind = json.loads(Path(r["path"]).read_text(encoding="utf-8")).get("kind", "note")
+                    except (OSError, ValueError):
+                        kind = "note"
+                    print(f"[Diane] {re.sub(r'[^a-z_]', '', str(kind))} {r['path']}")
+                print("Read it and answer; then run diane wait again in the background.")
+                return
+            if time.time() - t0 > a.timeout:
+                print(f"nothing in {a.timeout:.0f} s: run diane wait again in the background")
+                return
+            time.sleep(1)
+    finally:
+        beat.touch()
+        held.close()
+
+
+def next_item(led):
+    """The oldest kept item no diane wait gave out yet, marked as given in one step; a look or message answered
+    meanwhile is marked and passed over."""
+    from diane import asks
+    while True:
+        rows = led.q("SELECT id FROM asks WHERE path IS NOT NULL AND given IS NULL AND created > ? ORDER BY id LIMIT 1",
+                     (time.time() - asks.STALE_S,))
+        if not rows:
+            return None
+        with led.lock:
+            n = led.db.execute("UPDATE asks SET given=? WHERE id=? AND given IS NULL",
+                               (time.time(), rows[0]["id"])).rowcount
+        r = asks.get(led, rows[0]["id"])
+        if n == 1 and not (r["kind"] in ("look", "message") and r["done"]):
+            return r
+
+
 def cmd_dev(a) -> None:
     from diane import session
     text = sys.stdin.read() if a.text == ["-"] else " ".join(a.text)
@@ -705,6 +808,14 @@ def main() -> None:
                    help="the owner asked for this message in his private chat (in the last 30 "
                         "minutes): it may go to a channel that takes no announcement now; logged")
     p.set_defaults(f=cmd_say)
+    p = sub.add_parser("take", help="hold an open message (ASK) or look (--look N) a few minutes more")
+    p.add_argument("ask", type=int, nargs="?"); p.add_argument("--look", type=int)
+    p.add_argument("--minutes", type=float, default=5); p.set_defaults(f=cmd_take)
+    p = sub.add_parser("pending", help="what is open for the operator, and what was answered without it")
+    p.add_argument("--json", action="store_true"); p.set_defaults(f=cmd_pending)
+    p = sub.add_parser("wait", help="block until an item for the operator is there, print it, end")
+    p.add_argument("--timeout", type=float, default=6600); p.add_argument("--json", action="store_true")
+    p.set_defaults(f=cmd_wait)
     p = sub.add_parser("dev", help="the session's word to Diane's developer (TEXT, or - for standard input)")
     p.add_argument("text", nargs="+"); p.set_defaults(f=cmd_dev)
     p = sub.add_parser("session", help="Diane's session (run: its host, in the foreground)")

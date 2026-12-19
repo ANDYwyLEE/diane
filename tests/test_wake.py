@@ -460,3 +460,76 @@ def test_the_example_wake_command(tmp_path):
     assert subprocess.run([sys.executable, str(ex), "--min-severity", "3", "--append", str(inbox)],
                           input=data).returncode == 0 and len(inbox.read_text().splitlines()) == 2
     assert subprocess.run([sys.executable, str(ex)], input=data, capture_output=True).returncode == 2
+
+
+# ---------------------------------------------------------------------- diane wait, take, pending
+
+def diane_cmd(*args, **kw):
+    return subprocess.run([sys.executable, "-m", "diane", *args], capture_output=True, text=True, **kw)
+
+
+def test_diane_wait_hands_each_kept_item_once_in_order_and_listening_is_seen(tmp_path):
+    from diane import asks, config, wake
+    s = settings(tmp_path, session_wake="", session_listen=True)
+    d, led, ep, (v1, v2) = world(tmp_path, s)
+    assert not d.session.alive()                            # nobody listens: the watcher answers at once
+    p = subprocess.Popen([sys.executable, "-m", "diane", "wait", "--timeout", "30"], stdout=subprocess.PIPE, text=True)
+    t0 = time.time()
+    while not d.session.alive() and time.time() - t0 < 10:
+        time.sleep(0.05)
+    assert d.session.alive()
+    second = diane_cmd("wait", "--timeout", "1")
+    assert second.returncode == 1 and "another diane wait listens already" in second.stderr
+    rows = [led.q("SELECT * FROM verdicts WHERE id=?", (v,))[0] for v in (v1, v2)]
+    for row in rows:
+        handed(d, led, row, time.time())
+        assert d.session.submit("x", lambda row=row: d.look_wake(row))
+    out = p.communicate(timeout=20)[0].splitlines()
+    kept = Path(out[0].split()[2])
+    assert out[0] == f"[Diane] second_look {kept}" and json.loads(kept.read_text())["look_id"] == v1
+    assert kept.stat().st_mode & 0o777 == 0o600 and kept.parent.stat().st_mode & 0o777 == 0o700
+    assert d.session.alive()                                # it ended lately: its agent is at the item
+    token = asks.claim(led, asks.by_key(led, asks.key_look(v2))["id"], "operator")   # v2 answered meanwhile
+    asks.finish(led, asks.by_key(led, asks.key_look(v2))["id"], token, "the operator", {})
+    assert diane_cmd("wait", "--timeout", "1").stdout.startswith("nothing in 1 s")    # passed over, not handed
+    (config.DATA / wake.WAIT_BEAT).unlink()
+    assert not d.session.alive()
+
+
+def test_a_wake_that_fails_leaves_the_look_to_the_fallback_at_once(tmp_path, monkeypatch):
+    from diane import asks
+    monkeypatch.setenv("AGENT_FAIL", "1")
+    s = settings(tmp_path)
+    d, led, ep, (v1, _) = world(tmp_path, s)
+    row = led.q("SELECT * FROM verdicts WHERE id=?", (v1,))[0]
+    aid = handed(d, led, row, time.time())
+    assert asks.get(led, aid)["due"] > time.time() + 60
+    d.session.submit("x", lambda: d.look_wake(row))
+    assert d.session.flush()
+    assert asks.get(led, aid)["due"] <= time.time()          # the wake said nobody is there
+
+
+def test_take_holds_a_look_off_the_fallback_and_pending_tells_what_went_without_the_operator(tmp_path):
+    from diane import asks
+    s = settings(tmp_path, session_wake="", session_listen=True)
+    d, led, ep, (v1, v2) = world(tmp_path, s)
+    made = []
+    d.operator = one_shot_model(led, made, confirmed=1, severity=2, label="a visitor", notify_now=0)
+    d.after_second_look = lambda row, i: None
+    d.tell_session_of = lambda *a: None
+    now = time.time()
+    for v in (v1, v2):
+        handed(d, led, led.q("SELECT * FROM verdicts WHERE id=?", (v,))[0], now - s.session_answer_s - 5)
+    took = diane_cmd("take", "--look", str(v1), "--minutes", "3")
+    assert took.returncode == 0 and f"look {v1} is yours until" in took.stdout
+    assert d.session.busy()
+    d.session_answers()
+    assert led.second_look(v1) is None and made                # v1 held; v2 went to the model
+    pend = json.loads(diane_cmd("pending", "--json").stdout)
+    assert [r["look"] for r in pend["open"]] == [v1] and pend["open"][0]["held_by"] == "take"
+    assert [r["look"] for r in pend["answered_without_you"]] == [v2]
+    assert json.loads(diane_cmd("pending", "--json").stdout)["answered_without_you"] == []   # said once
+    dec = diane_cmd("decide", str(v1), "--rejected", "--severity", "0", "--label", "a shadow", "--report", "r")
+    assert dec.returncode == 0 and led.second_look(v1)["label"] == "a shadow"
+    again = diane_cmd("take", "--look", str(v1))
+    assert again.returncode == 3 and "already answered by the operator" in again.stderr

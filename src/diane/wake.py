@@ -33,12 +33,16 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import commands, config, session
+from . import asks, commands, config, session
 
 log = logging.getLogger("diane.wake")
 
 VERSION = 1                 # the JSON's shape; a field is only ever added
 WAKES = "wakes.jsonl"       # DATA: one line per run (no content), read again at the start for update_of
+ITEMS = "items"             # DATA/items/<id>.json: each item kept whole (0600, in a 0700 folder) before any wake
+ITEMS_KEEP_S = 7 * 86400    # how long a kept item stays
+WAIT_LOCK, WAIT_BEAT = "wait.lock", "wait.beat"     # held and touched by a running `diane wait`
+LISTEN_GRACE_S = 300.0      # a `diane wait` that ended this lately: its agent is at an item and will wait again
 RECALL_S = 2 * 86400        # what is read again of it
 SMALL_PX = 960              # picture_small: at most this many pixels on its long side
 KINDS = ("second_look", "decided_without_you", "episode", "episode_update", "message", "note")
@@ -287,9 +291,21 @@ def message_item(who: str, where: str, mention: bool, text: str, files: list[str
 
 # ---------------------------------------------------------------------- the transport
 
+def listening() -> bool:
+    """A `diane wait` runs now, or ended lately (its agent is at an item and will wait again)."""
+    from .read import lock_held
+    if lock_held(WAIT_LOCK):
+        return True
+    try:
+        return time.time() - (config.DATA / WAIT_BEAT).stat().st_mtime < LISTEN_GRACE_S
+    except OSError:
+        return False
+
+
 class Wake:
-    """The outside agent, seen from the watcher: like session.Session, it takes items (submit) and may be alive;
-    it is never busy and has no context to compact."""
+    """The outside agent, seen from the watcher: like session.Session, it takes items (submit) and may be alive (a
+    wake command is there, or `diane wait` listens); busy while it holds an item with `diane take`; no context to
+    compact. Every item is kept whole in DATA/items before anybody is woken, and named in its row of asks."""
     wants_episodes = True
 
     def __init__(self, s: config.Settings | None = None, popen=subprocess.Popen):
@@ -331,10 +347,51 @@ class Wake:
         return session.find_tool(first)
 
     def alive(self) -> bool:
-        return self.program() is not None
+        return self.program() is not None or (bool(self.s.session_listen) and listening())
+
+    def ledger(self):
+        if getattr(self, "_ledger", None) is None:
+            from .ledger import Ledger
+            self._ledger = Ledger()
+        return self._ledger
 
     def busy(self) -> bool:
-        return False
+        try:
+            return asks.taken_now(self.ledger())
+        except Exception:
+            return False
+
+    def keep_item(self, obj: dict) -> None:
+        """The item whole in DATA/items/<id>.json (0600, in a 0700 folder) and its row of asks: the look's or the
+        message's, or a row of its own for a word that asks nothing. `diane wait` and a wake command hand on its
+        path; the file stays ITEMS_KEEP_S."""
+        d = config.DATA / ITEMS
+        d.mkdir(parents=True, exist_ok=True)
+        os.chmod(d, 0o700)
+        path = d / f"{obj['id']}.json"
+        obj["file"] = str(path)
+        tmp = d / f".{obj['id']}.tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(obj, f, ensure_ascii=False)
+        os.replace(tmp, path)
+        led = self.ledger()
+        if obj.get("kind") == "second_look" and obj.get("look_id"):
+            aid = asks.open_(led, "look", asks.key_look(obj["look_id"]), look=int(obj["look_id"]))[0]
+        elif obj.get("ask"):
+            aid = int(obj["ask"])
+        else:
+            aid = asks.open_(led, "word")[0]
+        led.update("asks", aid, item=obj["id"], path=str(path))
+        obj["_ask"] = aid
+        if next(_seq) % 50 == 0:
+            old = time.time() - ITEMS_KEEP_S
+            for f in d.glob("*.json"):
+                try:
+                    if f.stat().st_mtime < old:
+                        f.unlink()
+                except OSError:
+                    pass
 
     def maybe_compact(self, now: float | None = None) -> bool:
         return False
@@ -352,6 +409,10 @@ class Wake:
         obj["text"] = session.one_line(line)
         obj["skill"] = skill()
         self.remember(obj)
+        self.keep_item(obj)
+        if self.program() is None:
+            obj.pop("_ask", None)
+            return True                         # nothing to run: `diane wait` hands it on
         self.q.put(obj)
         with self.lock:
             if self.thread is None or not self.thread.is_alive():
@@ -459,7 +520,10 @@ class Wake:
 
     def run(self, obj: dict) -> dict:
         """One run of the wake command with obj on its standard input. Its output is not read (a wake that starts
-        something longer leaves it running when it exits); its error output's last line goes to the log."""
+        something longer leaves it running when it exits); its error output's last line goes to the log. A run that
+        fails (or says by its exit code that nobody is there) leaves its look or message to the fallback at once,
+        unless `diane wait` listens."""
+        aid = obj.pop("_ask", None)
         data = (json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8")
         rec = {"t": time.time(), "id": obj["id"], "kind": obj["kind"], "camera": obj.get("camera"),
                "episode_id": obj.get("episode_id"), "look_id": obj.get("look_id"), "severity": obj.get("severity"),
@@ -478,7 +542,7 @@ class Wake:
             except OSError as e:
                 rec.update(ok=False, error=f"cannot start: {e}")
                 log.warning("wake %s (%s): cannot start the wake command: %s", obj["id"], obj["kind"], e)
-                return self.keep(rec, t0)
+                return self.keep(rec, t0, aid)
             try:
                 p.stdin.write(data)
                 p.stdin.close()
@@ -490,7 +554,7 @@ class Wake:
                 self.kill(p)
                 rec.update(ok=False, error=f"timeout after {timeout:.0f} s")
                 log.warning("wake %s (%s): still running after %.0f s: ended", obj["id"], obj["kind"], timeout)
-                return self.keep(rec, t0)
+                return self.keep(rec, t0, aid)
             rec.update(ok=p.returncode == 0, exit=p.returncode)
             if p.returncode:
                 err.seek(0)
@@ -502,7 +566,7 @@ class Wake:
                 log.info("wake %s (%s%s) handed over in %.1f s", obj["id"], obj["kind"],
                          f", look {obj['look_id']}" if obj.get("look_id") else
                          f", episode {obj['episode_id']}" if obj.get("episode_id") else "", time.time() - t0)
-        return self.keep(rec, t0)
+        return self.keep(rec, t0, aid)
 
     @staticmethod
     def kill(p) -> None:
@@ -522,7 +586,14 @@ class Wake:
         except subprocess.TimeoutExpired:
             pass
 
-    def keep(self, rec: dict, t0: float) -> dict:
+    def keep(self, rec: dict, t0: float, aid: int | None = None) -> dict:
+        if not rec.get("ok") and aid and not (self.s.session_listen and listening()):
+            try:
+                r = asks.get(self.ledger(), aid)
+                if r is not None and r["kind"] in ("look", "message") and r["done"] is None:
+                    asks.set_due(self.ledger(), aid, time.time())
+            except Exception as e:
+                log.warning("wake: %s", e)
         rec["seconds"] = round(time.time() - t0, 2)
         try:
             config.DATA.mkdir(parents=True, exist_ok=True)

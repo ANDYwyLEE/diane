@@ -732,13 +732,15 @@ class Listener:
             if aid is not None:
                 self.ledger.update("asks", aid, recipient=to,
                                    question=json.dumps({**asdict(q), "reply_to": mid}, ensure_ascii=False))
+            if aid is not None and self.session is not None:       # its time runs from the hand-off (a wake that
+                now = time.time()                                   # fails sets it to now)
+                asks.set_due(self.ledger, aid, now + self.s.session_chat_answer_s, woke=now)
             if self.session is not None and self.to_session(chat, m, q, person, aid=aid):
-                if aid is not None:
-                    now = time.time()
-                    asks.set_due(self.ledger, aid, now + self.s.session_chat_answer_s, woke=now)
                 log.info("chat: %s's message went to the session", "the owner" if owner else
                          "someone known" if person else "a member")
                 return
+            if aid is not None and self.session is not None:
+                self.ledger.update("asks", aid, woke=None)         # nobody took it after all
             out = self.answer(aid, q, mid, typing)
             if out is None:
                 return
@@ -774,6 +776,8 @@ class Listener:
         hist.append((speaker, (q.text + " " + q.heard).strip()[:500] or "(a picture)"))
         hist.append(("Diane", out.text[:500]))
         self.send(q.chat, mid, out, typing)
+        from . import session
+        session.typing_stop(q.chat)
         if aid is not None:
             asks.finish(self.ledger, aid, token, "the chat model", {"what": f"«{notify.cut(out.text, 200)}»",
                                                                    "to": asks.get(self.ledger, aid)["recipient"]})
