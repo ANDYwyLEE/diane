@@ -39,7 +39,7 @@ macOS and Windows. Nobody types into it, and what it says there goes only to its
 the owner talks to Diane in Telegram. What reaches it:
 
 - `[Camera ID HH:MM:SS · look N] a second look: ...`: a first look the watcher wants checked. The session answers
-  with `diane decide N ...`; one it leaves undecided for `[session] answer_seconds` goes the one-shot way, and it
+  with `diane decide N ...`; one it leaves undecided for `[session] answer_seconds` (`urgent_answer_seconds` for severity 3) goes the one-shot way, and it
   is told what was decided in its name.
 - `[Telegram - NAME] ...` (a private chat), `[Telegram - NAME @CHANNEL, mention=y|n] ...` (a group: every message
   of Diane's groups, addressed or overheard): the session answers with `diane say`. Telegram shows "typing..."

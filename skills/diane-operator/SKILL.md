@@ -43,8 +43,8 @@ Paths are absolute files on Diane's computer. A wake holds no camera address, to
 
 1. Look at `picture_small`, then the `sheet`; `diane case N` gives the full case: the first look, the camera's
    severity guide and the owner's notes, the episode so far, and fresh pictures (20 s before to now, and now).
-2. Decide **within `answer_within_s`** (240 s; 90 s for severity 3). Decide first, think further afterwards: past
-   that time Diane decides without you (`if_no_answer` says how) and tells you with `decided_without_you`.
+2. Decide **within `answer_within_s`** (240 s; 90 s for severity 3 by default). Decide first, think further
+   afterwards: past that time Diane decides without you (`if_no_answer` says how) and tells you with `decided_without_you`.
 3. Answer with the line in `answer`, filled in:
 
    `diane decide N --confirmed|--rejected --severity 0-3 --label "..." --report "..." --message "..." [--notify-now] [--ongoing] [--best sheet|zoom|around|now]`

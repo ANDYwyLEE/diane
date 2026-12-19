@@ -34,7 +34,6 @@ def _message(msg: str | None, report: str, severity: int, urgent: bool) -> str:
     return " ".join(sentences[:2 if severity >= 3 or urgent else 1])
 
 
-URGENT_ANSWER_S = 90.0   # a first look of severity 3 waits no longer than this for the session's second look
 REPEAT_S = 3 * 3600      # a thing told from a camera is not told again from there for this long, unless urgent
 
 
@@ -386,6 +385,13 @@ class Diane:
             except Exception as e:
                 log.exception("verify %s: %s", vid, e)
 
+    def answer_s(self, row) -> float:
+        """How long a second look waits for the session's (or the outside agent's) decision: answer_seconds; for a
+        first look of severity 3, urgent_answer_seconds, never longer than answer_seconds."""
+        if int(row["severity"] or 0) < 3:
+            return self.s.session_answer_s
+        return min(self.s.session_answer_s, self.s.session_urgent_answer_s)
+
     def session_answers(self, waiting: dict[int, float], now: float | None = None) -> None:
         """The second looks the session has decided since they went to it; those it left too long: the one-shot
         way."""
@@ -398,8 +404,7 @@ class Diane:
                     del waiting[vid]
                     log.info("the session decided look %s in %.0f s", vid, now - sent)
                     self.after_second_look(row, inc["id"])
-                elif now - sent > (self.s.session_answer_s if int(row["severity"] or 0) < 3 else
-                                   min(self.s.session_answer_s, URGENT_ANSWER_S)):
+                elif now - sent > self.answer_s(row):
                     del waiting[vid]
                     if getattr(self, "operator", None) is None:
                         log.warning("the operator agent left look %s for %.0f s: the first look stands", vid, now - sent)
@@ -471,8 +476,7 @@ class Diane:
         """The wake of a second look (what the outside agent gets in place of session.camera_line)."""
         det = self.ledger.q("SELECT full, best, clip FROM detections WHERE verdict_id=?", (row["id"],))
         why = self.wake_why.pop(int(row["id"]), None) or wake.why("rules")
-        answer_s = self.s.session_answer_s if int(row["severity"] or 0) < 3 else \
-            min(self.s.session_answer_s, URGENT_ANSWER_S)
+        answer_s = self.answer_s(row)
         if_not = ("the operator's model takes the second look" if self.operator is not None else
                   "no operator model is set: the first look stands and is recorded as unverified")
         prev = self.session.previous(row["episode_id"])

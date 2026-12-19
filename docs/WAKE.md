@@ -19,6 +19,9 @@ In `DATA/diane.toml`:
 wake = ["python3", "/path/to/diane/examples/wake.py", "--append", "/path/to/inbox.jsonl"]
 wake_timeout = 30           # seconds; a wake still running then is ended, with what it started
 wake_min_severity = 2       # an episode is told to the agent from this severity, or when it is urgent
+answer_seconds = 240        # how long a second look waits for the agent's decision
+urgent_answer_seconds = 90  # the same for a first look of severity 3 (never longer than answer_seconds); an agent
+                            # woken over a message bus may need 30 s to 2 minutes: give it room
 ```
 
 `wake` is a list (the program and its arguments, run as they are) or one string (split as a POSIX shell splits it;
@@ -83,7 +86,7 @@ One JSON object. Every wake has `v` (1: fields are only ever added), `kind`, `id
 | `zoom`, `clip` | looks; looks, episodes | the changed region; the event's clip, an episode's clip or timelapse |
 | `suppressed` | looks, episodes | `{"count", "since", "counted_in_episode", "over_rate"}`: events held back by pacing at that camera since its last wake (or since Diane started): only counted inside an episode, or over the camera's `max_per_10min` |
 | `needs_answer`, `answer` | all | whether a command is expected; the exact command line(s), e.g. `/path/diane decide 2566 --confirmed\|--rejected --severity 0-3 ...` |
-| `answer_within_s`, `if_no_answer` | `second_look` | how long Diane waits (240 s, 90 s for severity 3); what happens then, in a sentence |
+| `answer_within_s`, `if_no_answer` | `second_look` | how long Diane waits for this look (`answer_seconds`, 240 s; `urgent_answer_seconds`, 90 s, for severity 3); what happens then, in a sentence |
 | `outcome`, `waited_s`, `if_you_disagree` | `decided_without_you` | what stands (`by`: the operator's model or the first look; `confirmed`, `severity`, `label`, `notify_now`); how long Diane waited; the commands to say otherwise |
 | `teach`, `more` | episodes; all | commands to teach Diane (`diane label`, `diane note`) and to look further (`diane case N`, `diane episode N --json`, `sara look ID`) |
 | `from`, `where`, `mention`, `voice`, `files` | `message` | who wrote (as Diane's people list names them), the channel or `private`, whether Diane was addressed, a transcribed voice message, the pictures' paths |
@@ -133,7 +136,8 @@ different people, so that nobody hears the same thing twice. `diane case N`, `di
 
 ## Without an answer
 
-A second look undecided after `[session] answer_seconds` (240 s; 90 s for a first look of severity 3), or one that
+A second look undecided after `[session] answer_seconds` (240 s; for a first look of severity 3,
+`[session] urgent_answer_seconds`, 90 s, never longer than `answer_seconds`), or one that
 could not be handed over (the wake command is not there), goes the way it went before wakes:
 
 - **with an operator model** (`[models.operator]`): Diane asks it the one-shot way, records its decision, announces

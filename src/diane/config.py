@@ -212,6 +212,7 @@ class Settings:
     session_effort: str = "high"
     session_routes: list[str] = field(default_factory=lambda: ["second_looks", "chat"])   # what goes to it
     session_answer_s: float = 240.0         # a second look not decided by then is asked as a one-shot question
+    session_urgent_answer_s: float = 90.0   # the same for a first look of severity 3 (never longer than the above)
     session_compact_at: int = 200_000       # context tokens past which /compact is sent (at most every 45 min)
     session_developer: str = ""             # who reads the session's outbox on this machine (Diane's developer:
                                             # `diane dev` keeps a file there); empty: a GitHub issue is the way
@@ -396,7 +397,8 @@ SECTIONS = {
              "voice_api_key_env": "voice_api_key_env"},
     "session": {"enabled": "session", "folder": "session_folder", "command": "session_command",
                 "model": "session_model", "effort": "session_effort", "routes": "session_routes",
-                "answer_seconds": "session_answer_s", "compact_at": "session_compact_at",
+                "answer_seconds": "session_answer_s", "urgent_answer_seconds": "session_urgent_answer_s",
+                "compact_at": "session_compact_at",
                 "developer": "session_developer", "wake": "session_wake",
                 "wake_timeout": "session_wake_timeout_s", "wake_min_severity": "session_wake_min_severity"},
 }

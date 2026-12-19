@@ -211,6 +211,29 @@ def test_without_an_answer_the_one_shot_model_decides_and_the_agent_hears_it(tmp
     assert told["needs_answer"] is False and told["why"]["rule"] == "no_answer"
 
 
+def test_an_urgent_look_waits_urgent_answer_seconds_and_the_wake_says_so(tmp_path):
+    """Severity 3 waited at most 90 s, though an agent woken over a message bus needs 30 s to 2 minutes (12-19): its
+    own setting, never longer than answer_seconds, and the wake's answer_within_s is the time that applies."""
+    from diane import config
+    s = settings(tmp_path)
+    d, led, ep, (v1, _) = world(tmp_path, s)
+    led.q("UPDATE verdicts SET severity=3 WHERE id=?", (v1,))
+    row = led.q("SELECT * FROM verdicts WHERE id=?", (v1,))[0]
+    assert row["severity"] == 3 and d.look_wake(row)["answer_within_s"] == 90            # the default, as before
+    s.session_urgent_answer_s = 150
+    assert d.look_wake(row)["answer_within_s"] == 150
+    d.operator = SimpleNamespace(verify=lambda row, info: pytest.fail("asked too early"))
+    now = time.time()
+    waiting = {v1: now - 120}
+    d.session_answers(waiting, now=now)
+    assert v1 in waiting                                                                  # still waits at 120 s
+    s.session_urgent_answer_s = 300                                                       # never past answer_seconds
+    assert d.look_wake(row)["answer_within_s"] == 240
+    toml = config.DATA / "diane.toml"
+    toml.write_text("[session]\nurgent_answer_seconds = 150\n", encoding="utf-8")
+    assert config.Settings.load().session_urgent_answer_s == 150
+
+
 def test_without_an_answer_and_without_an_operator_model_the_first_look_stands(tmp_path):
     s = settings(tmp_path)
     d, led, ep, (v1, _) = world(tmp_path, s)
