@@ -216,7 +216,8 @@ class Session:
         """Claude Code's deny rules for the session: secrets, Diane's code (the developer's), pushing."""
         diane = config.HOME
         rules = ["Read(~/.config/diane/**)", "Read(~/.claude/.credentials.json)", "Read(~/.config/anthropic/**)",
-                 "Bash(git push:*)", "Bash(sudo:*)"]
+                 "Bash(git push:*)", "Bash(sudo:*)",
+                 f"Read({rule_path(Path(config.DATA) / 'backups')}/**)"]   # copies of cameras.ini made before 12-19
         for p in ("src", "tests", "docs", "deploy", "examples", "tools", "skills", "pyproject.toml", "README.md"):
             rules.append(f"Edit({rule_path(diane / p)}{'' if '.' in p else '/**'})")  # and Write
         return rules

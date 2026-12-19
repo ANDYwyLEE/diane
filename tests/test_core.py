@@ -78,6 +78,11 @@ def test_write_motion_keeps_the_rest(tmp_path):
     assert text.replace("opts = --recent 5m --events --motion-ignore 0.5,0,0.3,0.5",
                         "opts = --motion-ignore 0.5625,0,0.25,0.5556 --recent 5m --events") == INI
     assert backup.read_text(encoding="utf-8") == INI
+    from pathlib import Path
+    assert backup.parent == Path.home() / ".config" / "diane" / "backups"     # beside the secrets, not in DATA
+    if os.name != "nt":
+        assert stat.S_IMODE(os.stat(backup.parent).st_mode) == 0o700
+        assert stat.S_IMODE(os.stat(backup.parent.parent).st_mode) == 0o700
     if os.name != "nt":                         # Windows has no such bits (an ACL keeps who may read)
         assert stat.S_IMODE(os.stat(ini).st_mode) == 0o600 and stat.S_IMODE(os.stat(backup).st_mode) == 0o600
     # quotes in other options stay as written

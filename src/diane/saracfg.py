@@ -105,8 +105,11 @@ def write_motion(camera: str, ignore: list, area: list, ini: str | None = None) 
         while j < b and lines[j].strip() and not lines[j].lstrip().startswith(("#", ";")):
             j += 1
         lines.insert(j, f"opts = {tail.strip()}\n")
-    backups = config.DATA / "backups"
+    backups = config.secrets_dir() / "backups"      # beside the secrets: the copy holds camera passwords
+    fresh = not backups.parent.exists()
     backups.mkdir(parents=True, exist_ok=True)
+    if fresh:
+        os.chmod(backups.parent, 0o700)
     os.chmod(backups, 0o700)
     backup = backups / f"cameras.ini.{time.strftime('%Y%m%d-%H%M%S')}.{camera}"
     shutil.copy2(path, backup)

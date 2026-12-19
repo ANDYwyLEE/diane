@@ -323,9 +323,15 @@ program and its generic defaults; your site lives in Diane's data folder (`DATA/
 | `DATA/pictures/`, `DATA/media/`, `DATA/reports/` | pictures, each episode's keepsake, the daily pages | no |
 | `DATA/words/` | Diane's words in your other languages (yours to correct) | no |
 | `DATA/chat*`, `DATA/notify-sent.jsonl`, `DATA/alerts.jsonl`, `DATA/quota.json` | the chat's state, sent messages' references, alerts, the subscription's state | no |
-| `~/.config/diane/` (chmod 600) | the bot's token, chat ids, owners, the people list | no |
+| `~/.config/diane/` (chmod 600) | the bot's token, chat ids, owners, the people list; `backups/`: the copy of Sara's `cameras.ini` Diane keeps before each change it makes (camera passwords: 0600 in a 0700 folder) | no |
 | Sara's `cameras.ini` | the cameras and their addresses: Sara's file; Diane edits only motion regions, with your leave | no |
+| `DATA/items/` | each item handed to an outside operator agent, kept whole for a week (0600 in a 0700 folder) | no |
 | `models/`, `venv/`, `venv-detect/` | downloaded weights, environments | no |
+
+Diane before 2026-12-19 kept its copies of `cameras.ini` in `DATA/backups/`, where an operator agent can read them;
+the hosted session's deny rules now name that folder, but its `.claude/settings.json` is written only once: add
+`Read(//path/to/DATA/backups/**)` there by hand, and move the old copies into `~/.config/diane/backups/` (or delete
+them) yourself.
 
 `DIANE_DATA` names another data folder. The secrets stay apart from it on purpose: Diane's session writes in its
 data folder (the settings, the policy) and never reads `~/.config/diane/`. Diane before 2026-12-19 kept the site in

@@ -48,6 +48,12 @@ def session_default() -> Path:
 HOLD_TRIES, HOLD_PAUSE_S = 6, 0.1      # how long a lock is asked for: see hold()
 
 
+def secrets_dir() -> Path:
+    """~/.config/diane: tokens, chat ids, the people list, and the copies of Sara's cameras.ini Diane keeps before it
+    changes it (they hold camera passwords). Apart from DATA on purpose: an operator agent reads DATA, never this."""
+    return Path.home() / ".config" / "diane"
+
+
 def hold(name: str):
     """A lock file in the data folder, held for as long as the caller runs (`diane run`: run.lock, the session's
     host: session.lock): the open file, or None while another process holds it.
