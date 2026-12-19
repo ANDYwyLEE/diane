@@ -33,6 +33,10 @@ status` shows each camera with its event count; `sara cameras --json` lists them
 `PATH` (its `venv/bin/sara`, linked from `~/.local/bin`), else where Sara's install page puts it (`~/sara/sara`, on
 Windows `~/sara/sara.bat`); elsewhere: `[sara] command`. It reads the `cameras.ini` that `sara paths` names (with a
 Sara before 2026-12-19, the one in Sara's folder); elsewhere: `[sara] ini`. `[sara] recent_minutes` in Diane's settings must not exceed the cameras' `--recent` (in minutes).
+A memory much shorter than 30 minutes loses things: a look's pictures and clip are taken from it, so an event
+still waiting when its moment has left memory is not looked at (`expired`); an episode's timelapse is made from it
+once the episode has been quiet for a while (5 minutes by default; only the last minutes still held, none when
+nothing of the episode is left, as with 2 minutes); and the chat's clips reach back `recent_minutes` at most.
 
 ## 2. Diane
 
