@@ -318,6 +318,18 @@ def test_a_question_on_the_console_s_screen_is_the_owner_s(op, monkeypatch):
     monkeypatch.setattr(op, "run", dialog)
     lines = op.setup("console", wait_s=1)           # a `diane wait` of the session before still counts for nothing
     assert lines[-1].startswith("waiting for the owner: a question on the console's screen")
+    # Claude Code's first start in a terminal on a machine (a Linux PC, 12-19): the look of the text comes first
+    first = " Welcome to Claude Code v2.1\n Choose the text style\n ❯ 1. Dark mode\n ↑/↓ to navigate · enter to continue\n"
+
+    def welcome(cmd, timeout=60):
+        r = real(cmd, timeout)
+        if cmd[1:4] == ["-L", "diane-operator", "capture-pane"]:
+            r.stdout = first
+        return r
+
+    monkeypatch.setattr(op, "run", welcome)
+    said = op.setup("console", wait_s=1)[-1]
+    assert said.startswith("waiting for the owner: a question on the console's screen") and "diane session screen" in said
 
 
 def test_status_says_the_form_and_what_runs(op):

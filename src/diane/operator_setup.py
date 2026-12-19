@@ -426,6 +426,13 @@ def setup(form: str | None = None, model: str | None = None, effort: str | None 
     return out
 
 
+# What Claude Code asks a person on the console's screen: the folder's trust, the sign-in, and at its first start in
+# a terminal on a machine the look of the text ("... to navigate · enter to continue"; seen on a Linux PC whose owner
+# had signed in with `claude auth login` and never opened it, 12-19).
+QUESTION = re.compile(r"rust this folder|Do you trust the files|Please run /login|Select login method|"
+                      r"to navigate|[Ee]nter to continue")
+
+
 def waiting_now() -> bool:
     """A `diane wait` runs at this moment. Stricter than the watcher's own `listening`, which also counts one that
     ended lately: after a restart that would be the session before."""
@@ -447,13 +454,16 @@ def check(form: str, wait_s: float) -> str:
         if form == "console":
             screen = run([tmux() or "tmux", "-L", TMUX, "capture-pane", "-p", "-t", "operator"]).stdout
             foot = "\n".join([ln for ln in screen.splitlines() if ln.strip()][-12:])      # the launcher's words
-            if re.search(r"rust this folder|Do you trust the files|Please run /login|Select login method", foot):
-                return f"waiting for the owner: a question on the console's screen (tmux -L {TMUX} attach)"
+            if QUESTION.search(foot):
+                return (f"waiting for the owner: a question on the console's screen (tmux -L {TMUX} attach). It is "
+                        "Claude Code's own, and theirs to answer: at its first start on a machine the look of the "
+                        "text, then whether it trusts the folder, or the sign-in. `diane session screen` shows it; "
+                        "after their answer: `diane operator status`")
             if waiting_now():
                 return "checked: the operator listens (diane wait runs)"
         time.sleep(2)
-    return (f"not yet listening after {wait_s:.0f} s: `diane operator status`, and the screen "
-            f"(tmux -L {TMUX} attach)" if form == "console" else
+    return (f"not yet listening after {wait_s:.0f} s: `diane operator status`, and the screen (`diane session "
+            f"screen`; attached: tmux -L {TMUX} attach)" if form == "console" else
             f"not yet running after {wait_s:.0f} s: `diane session status` and `diane session screen`")
 
 
