@@ -88,5 +88,13 @@ is read from their lock files (on Linux from `/proc/locks`, without taking a loc
 the tools say so. Nothing from `~/.config/diane` (tokens, chat ids, people) is read, and no camera address appears
 in a reply.
 
-What is not here yet: tools that write (the owner's labels and notes), an HTTP door for an app on another machine,
-and a general hook for messages.
+What is not here yet: tools that write (the owner's labels and notes) and an HTTP door for an app on another
+machine.
+
+## Waking your agent
+
+The tools above wait to be asked. For your agent to hear of what matters as it happens, and to take the second
+looks and decide what people are told, Diane can wake it with a command of yours: one JSON object per item on its
+standard input, answered with Diane's commands (`diane decide`, `diane say`, `diane label`, `diane note`).
+[WAKE.md](WAKE.md) has the setting, every field of the JSON, how answers come back and what happens without one;
+[skills/diane-operator/SKILL.md](../skills/diane-operator/SKILL.md) is the skill file to give the agent.

@@ -1,0 +1,147 @@
+# Diane's operator: the agent you already have (wake)
+
+Diane's operator takes the second looks and decides what people are told. It can be Diane's own hosted session
+([OPERATOR.md](OPERATOR.md)), or an agent you already run: one in a terminal, a desk bot on a message bus, an
+agent's one-shot command. With `[session] wake` set, Diane wakes that agent with a command of yours whenever
+something needs it. The small model's first look stays inside Diane. **Diane decides whether something matters and
+how urgent it is; the agent decides how to say it, and to whom.**
+
+The agent needs no plugin and no connection to Diane: it reads one JSON object, looks with Diane's and Sara's
+commands, and answers with Diane's commands. [skills/diane-operator/SKILL.md](../skills/diane-operator/SKILL.md)
+tells any agent how; give it that file.
+
+## The setting
+
+In `DATA/diane.toml`:
+
+```
+[session]
+wake = ["python3", "/path/to/diane/examples/wake.py", "--append", "/path/to/inbox.jsonl"]
+wake_timeout = 30           # seconds; a wake still running then is ended, with what it started
+wake_min_severity = 2       # an episode is told to the agent from this severity, or when it is urgent
+```
+
+`wake` is a list (the program and its arguments, run as they are) or one string (split as a POSIX shell splits it;
+on Windows handed to Windows whole). No shell runs it, so nothing in a wake becomes a command. The program is found
+on the `PATH` or in the folders installers use (`~/.local/bin`, `/opt/local/bin`, `/opt/homebrew/bin`,
+`/usr/local/bin`). [examples/wake.py](../examples/wake.py) appends each wake to a file for an agent that polls it,
+or runs a command line with the wake's fields put into its arguments (your message bus, an agent's one-shot
+command); write your own in any language.
+
+With `wake` set, the wake command takes the place of the hosted session for the watcher (`enabled` is then not
+needed; `diane session ...` still drives the hosted session by hand). Without it, nothing changes.
+
+`routes` says what goes to the agent: `second_looks`, `chat` (the messages of Diane's own Telegram chat, when
+`[chat]` is on), and `episodes`. Unset, a wake gets all three; the hosted session gets the first two, as before.
+
+An operator with no model of its own, the agent alone:
+
+```
+[models.operator]
+provider = "none"
+```
+
+Diane then calls no model for second looks, episodes, reviews or the morning message (the observer's first looks
+and translations go on; the chat needs `[models.chat]`, or route `chat` to the agent); see
+[without an answer](#without-an-answer).
+
+## How it runs
+
+One run per item: the JSON object on the command's standard input (UTF-8, one line), then end of input. Runs go
+one at a time, in order, apart from the watcher. The command should hand the wake on and end: its output is not
+read, and something it starts and leaves running is left alone when it exits. A run still going after
+`wake_timeout` seconds is ended with its process group and logged; a run that fails (an exit code other than 0) is
+logged with the last line of its error output. Neither stops Diane, and a wake is not tried again: a second look
+that got no answer goes [its usual way](#without-an-answer). What each run did (kind, ids, whether it worked, how
+long it took; never its content) is one line in `DATA/wakes.jsonl`.
+
+A command that is not there is no agent: Diane does then what it does without one.
+
+## What a wake holds
+
+One JSON object. Every wake has `v` (1: fields are only ever added), `kind`, `id` (this wake's, e.g.
+`w1797648727-12`), `update_of`, `ts`, `at`, `text` (the same as one line, as the hosted session would get it),
+`skill` (the path of the skill file, when the checkout has it), `needs_answer` and `answer`.
+
+| field | in | what |
+|---|---|---|
+| `kind` | all | `second_look` (a decision is asked), `decided_without_you`, `episode`, `episode_update`, `message`, `note` |
+| `id`, `update_of` | all | this wake's id; the id of the earlier wake on the same episode, when this is a later word |
+| `episode_id`, `look_id` | looks, episodes | the episode and the first look (`diane episode N`, `diane case N`) |
+| `camera`, `place` | looks, episodes | Sara's camera id; the owner's line on where it is (`description` in Sara), else its name. Never an address |
+| `ts` | all | ISO 8601 with the UTC offset: `2026-12-19T03:15:02+01:00` (the event's start, the episode's start, or now) |
+| `at`, `until` | all; looks, episodes | `{"t": seconds since 1970, "time": "2026-12-19 03:15:02.4"}`, as Diane's `--json` and Sara give moments |
+| `what` | looks, episodes | a short class and count: `person×1`, `vehicle`, `animal, person` |
+| `severity` | looks, episodes | 0 nothing real, 1 routine, 2 of interest, 3 urgent: the first look's, the episode's, or what stands |
+| `confidence`, `verdict` | `second_look` | the first look's confidence; its `real`, `what`, `count`, `label`, `reason` |
+| `label`, `report`, `message`, `urgent` | episodes | what Diane recorded; `message` is the words Diane would say (may be empty) |
+| `seconds`, `events`, `looks` | episodes | how long it went on; Sara's events in it; first looks taken |
+| `why` | all but `note` | `{"rule", "text", "also": [{"rule", "text"}]}`: why Diane woke the agent (below) |
+| `picture` | looks, episodes | the original: for a look the full still of the moment, for an episode its keepsake picture |
+| `picture_small` | looks, episodes | the same at most 960 px on its long side (JPEG), made beside the original and pruned with it |
+| `sheet` | looks, episodes | stills across the event or the episode, each with its time (when there is one) |
+| `zoom`, `clip` | looks; looks, episodes | the changed region; the event's clip, an episode's clip or timelapse |
+| `suppressed` | looks, episodes | `{"count", "since", "counted_in_episode", "over_rate"}`: events held back by pacing at that camera since its last wake (or since Diane started): only counted inside an episode, or over the camera's `max_per_10min` |
+| `needs_answer`, `answer` | all | whether a command is expected; the exact command line(s), e.g. `/path/diane decide 2566 --confirmed\|--rejected --severity 0-3 ...` |
+| `answer_within_s`, `if_no_answer` | `second_look` | how long Diane waits (240 s, 90 s for severity 3); what happens then, in a sentence |
+| `outcome`, `waited_s`, `if_you_disagree` | `decided_without_you` | what stands (`by`: the operator's model or the first look; `confirmed`, `severity`, `label`, `notify_now`); how long Diane waited; the commands to say otherwise |
+| `teach`, `more` | episodes; all | commands to teach Diane (`diane label`, `diane note`) and to look further (`diane case N`, `diane episode N --json`, `sara look ID`) |
+| `from`, `where`, `mention`, `voice`, `files` | `message` | who wrote (as Diane's people list names them), the channel or `private`, whether Diane was addressed, a transcribed voice message, the pictures' paths |
+
+Paths are absolute, on Diane's computer. A wake holds no camera address, token, chat id, or anything from
+`~/.config/diane`.
+
+**`why.rule`**, a stable word: `severity` (the first look gave 3), `confident` (severity 2 at or above
+`verify_min_confidence`), `local_evidence` (unsure, but the local object models found a thing in the event's
+region), `escalate` (the first look asked for a second one at a low severity), `rose` (severity rose inside an
+episode), `first_after_quiet` (a new episode), `night` (in the quiet hours), `watch_region` (the camera has watched
+regions, and this is inside one), `episode_end`, `dwell` (it went on a minute or more), `urgent`, `changed` (what
+changed since the last word on the episode), `no_answer`, `chat`. The first is the rule that made the wake; `also`
+holds the others that were true.
+
+## The kinds
+
+- **`second_look`**: a first look Diane wants checked (by the rules of the [README](../README.md#how-it-looks-at-an-event):
+  severity 3, a sure severity 2, or local evidence; at most `verify_per_camera_per_hour` and `verify_per_hour`).
+  Answer with `diane decide`. Another look of the same episode comes only when its severity rose; it names the
+  earlier wake in `update_of`.
+- **`decided_without_you`**: no `diane decide` came in time; `outcome` says what stands. Nothing is asked.
+- **`episode`**: an episode is over and weighs `wake_min_severity` or more, or is urgent, and the agent has not
+  heard of it yet. Nothing is asked: tell it, or not.
+- **`episode_update`**: an episode the agent heard of (a second look, an earlier episode wake) ended differently:
+  another severity than the one that stood, other kinds of thing seen, or now urgent (`why.text` says what). Sent
+  only when something changed, never one per event.
+- **`message`**: a message in Diane's own Telegram chat (route `chat`): answer with `diane say`.
+- **`note`**: any other word of Diane's.
+
+## How answers come back
+
+As from the hosted session, through Diane's commands, run by the agent on Diane's computer (or over ssh):
+
+```
+diane decide N --confirmed|--rejected --severity 0-3 --label "..." --report "..." --message "..." [--notify-now] [--ongoing] [--best sheet|zoom|around|now]
+diane say --to owner|CHANNEL|PERSON "text" [--picture P] [--video V] [--owner-asked]
+diane label N right|wrong [--what W] [--severity S] [--text T]
+diane note CAMERA "fact"
+```
+
+`diane decide` records the second look; the watcher sees it within a second and goes on as with the hosted
+session: a confirmed look is announced on Diane's own channels by their rules (who hears what, quiet hours, what
+was told lately). If your agent tells people itself, leave `[notify]` without automatic channels, or let each tell
+different people, so that nobody hears the same thing twice. `diane case N`, `diane episode N --json`,
+`diane last --json` and `sara look ID` show more.
+
+## Without an answer
+
+A second look undecided after `[session] answer_seconds` (240 s; 90 s for a first look of severity 3), or one that
+could not be handed over (the wake command is not there), goes the way it went before wakes:
+
+- **with an operator model** (`[models.operator]`): Diane asks it the one-shot way, records its decision, announces
+  it by the channels' rules, and wakes the agent with `decided_without_you` (`outcome.by`: the operator's model).
+- **with `provider = "none"`**: the first look's judgement under the rules stands. The look is recorded as
+  unverified (with the reason) and no second look is invented; the agent gets `decided_without_you`
+  (`outcome.by`: the first look). The episode is told from its first looks when it is over: on Diane's channels by
+  their rules, and to the agent as an `episode` wake if it weighs enough. Nothing is announced earlier, not even
+  at severity 3: whoever must hear at once should hear it from the agent, which had the wake.
+
+A wake that fails or hangs counts as no answer.

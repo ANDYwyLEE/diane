@@ -74,6 +74,13 @@ ids are Sara's, so the same agent sees the cameras with `sara mcp`. The same dat
 `episodes`, `episode N`, `policy` and `rules` with `--json`. Everything else:
 [docs/MCP.md](docs/MCP.md).
 
+Your agent can also be Diane's **operator**: with `[session] wake`, Diane wakes it with a command of yours (one
+JSON object per thing that needs it: a second look to decide, an episode worth telling), and it answers with
+Diane's commands (`diane decide`, `diane say`, `diane label`, `diane note`). Diane decides whether something
+matters and how urgent it is; your agent decides how to say it and to whom.
+[skills/diane-operator/SKILL.md](skills/diane-operator/SKILL.md) tells any agent how;
+[docs/WAKE.md](docs/WAKE.md) has the setting and every field.
+
 ## Install
 
 Diane is installed and run by an AI agent, the **operator**: the owner opens one on the machine where the cameras
@@ -116,6 +123,7 @@ Everything has a generic default, so Diane runs without a settings file. What be
 - `[models.observer]`, `[models.operator]`, `[models.chat]`: provider, model, effort, price
 - `[budget]`: dollars a day, and the operator's share of it (over it Diane only counts)
 - `[operator]`, `[watch]`, `[vision]`, `[sara]`, `[media]`, `[notify]`, `[chat]`
+- `[session]`: the operator as Diane's hosted session, or as your own agent woken by a command (`wake`)
 
 Facts about one camera go apart, in your words, and every model reads them (the operator cannot change them):
 
@@ -167,6 +175,8 @@ The per-camera policy the operator writes lives in `DATA/policy.json`; every cha
 | `src/diane/notify.py` | the channels: Telegram, a command |
 | `src/diane/chat.py` | the chat: Telegram long polling, questions to answers, voice, files, the owner's corrections |
 | `src/diane/session.py`, `src/diane/session.md` | Diane's session: one Claude Code session fed over stream-json, its host, its first notes |
+| `src/diane/wake.py`, `src/diane/commands.py` | the operator as an outside agent: the wake command, its JSON; the answer commands' syntax |
+| `skills/diane-operator/SKILL.md`, `examples/wake.py` | the operator's guide for any agent; an example wake command |
 | `src/diane/saracfg.py` | Sara's motion regions in its cameras.ini (only those options; a backup first) |
 | `src/diane/ledger.py` | the ledger (SQLite): events, verdicts, second looks, episodes, reviews, changes, labels, spend |
 | `src/diane/read.py`, `src/diane/mcp.py` | what Diane knows, read without writing (`--json`); `diane mcp`, the MCP server on it |

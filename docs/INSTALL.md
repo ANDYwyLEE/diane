@@ -220,6 +220,37 @@ and Windows alike. Diane finds Claude Code on the `PATH` or in `~/.local/bin` (W
 3. Restart Diane (Linux: `systemctl --user restart diane`; macOS and Windows: stop `diane run` and start it
    again). Second looks and Telegram messages now go to the session.
 
+## With the agent you already have
+
+Instead of steps 7 and 8, the operator can be an agent the owner already runs: you, if you stay on this machine,
+or a desk bot, or another agent's one-shot command. Diane then wakes it when something needs it, and it answers
+with Diane's commands. Nothing of the hosted session is needed ([WAKE.md](WAKE.md) has every detail).
+
+1. **The wake command.** Something that takes one JSON object on its standard input and hands it to the agent:
+   [examples/wake.py](../examples/wake.py) appends it to a file the agent reads (`--append FILE`), or runs a
+   command line with the wake's fields in its arguments (`--run ...`: a message bus, an agent's one-shot
+   command). Try it by hand first: `echo '{"kind":"note","text":"test"}' | python3 examples/wake.py --append /tmp/t.jsonl`.
+2. **The setting**, in `DATA/diane.toml` (not `enabled = true`):
+
+   ```
+   [session]
+   wake = ["python3", "/path/to/diane/examples/wake.py", "--append", "/path/to/inbox.jsonl"]
+   ```
+
+   With the owner's word, `provider = "none"` in `[models.operator]`: then no operator model is asked in the
+   agent's place, and a second look nobody decides leaves the first look standing ([WAKE.md](WAKE.md#without-an-answer)).
+3. **The skill file**: give the agent [skills/diane-operator/SKILL.md](../skills/diane-operator/SKILL.md) the way it
+   takes skills or standing instructions (each wake names its path in `skill`). It says what a wake holds, how to
+   look further, how to answer and teach, and the rules that hold.
+4. **The JSON commands**, for the agent to look on its own: `diane status --json`, `diane episodes --json`,
+   `diane episode N --json`, `diane last --json`, `diane policy --json`, `diane rules --json`, or the same as the
+   tools of `diane mcp` ([MCP.md](MCP.md)).
+5. Restart Diane. `DATA/wakes.jsonl` shows each wake that went, whether it worked and how long it took; Diane's log
+   says when one failed or hung.
+
+If the agent tells people itself, leave `[notify]` without automatic channels (or give each different people), so
+that nobody hears the same thing twice.
+
 ## 8. Handing over
 
 The session that installed Diane is the operator's first shift. Diane's session is the next one, and it remembers

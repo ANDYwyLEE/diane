@@ -206,3 +206,15 @@ digest_at = "07:30"               # what was held in the quiet hours goes as one
 # compact_at = 200000             # context tokens past which /compact is sent (at most every 45 minutes)
 # developer = ""                  # who reads the session's outbox on this machine (Diane's developer; diane dev);
 #                                 # empty: diane dev keeps the note and says how to open a GitHub issue
+#
+# Or the agent you already have as the operator (docs/WAKE.md): each second look, each word that one was decided
+# in its place, each chat message and each episode worth telling goes to this command as one JSON object on its
+# standard input; the agent answers with the same commands (skills/diane-operator/SKILL.md tells it how). With it,
+# `enabled` is not needed. Unset: nothing changes.
+# wake = ["python3", "/path/to/diane/examples/wake.py", "--append", "/path/to/inbox.jsonl"]
+# wake_timeout = 30               # seconds; a wake still running then is ended (and logged)
+# wake_min_severity = 2           # an episode is told to the agent from this severity, or when it is urgent
+#                                 # (routes, unset with a wake: ["second_looks", "chat", "episodes"])
+#
+# An operator with no model of its own, the agent alone: provider = "none" in [models.operator] above (and nothing
+# else there); no model is then asked in the agent's place (docs/WAKE.md)

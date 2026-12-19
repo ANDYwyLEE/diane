@@ -8,12 +8,26 @@ Diane, the operator. The owner never edits a file. They say what they want, and 
 |---|---|---|
 | **the owner** | a person | says what the site is and what matters, and what Diane got right or wrong; decides models, budget, channels and who may talk to Diane; signs in and pays |
 | **the observer** | a small vision model, one call per event: Claude Haiku 5.5 (`[models.observer]`) | the first look at every event that passes the free filters: real or false, what, how many, how serious; thousands of times a day |
-| **the operator: Diane** | one lasting agent session: Claude Code with Claude Opus 5.5 (`[session]`); the same model by one-shot calls (`[models.operator]`) where the session does not run | first installs and sets up Diane; then the second looks, the chat, the messages, the morning check, the site's settings, the owner's notes and decisions |
+| **the operator: Diane** | one lasting agent session: Claude Code with Claude Opus 5.5 (`[session]`), or an agent the owner already has, woken by a command (`[session] wake`); the same model by one-shot calls (`[models.operator]`) where the agent does not answer | first installs and sets up Diane; then the second looks, the chat, the messages, the morning check, the site's settings, the owner's notes and decisions |
 | **the developer** | an AI agent (Claude Code) supervised by Diane's author ([README](../README.md#who-develops-it)) | Diane's code: a fault, a change or a question reaches it as a [GitHub issue](#asking-for-a-change) |
 
 The names are those of a monitoring room: the observer looks first, and the operator decides and speaks. Diane's
 code belongs to the developer, so the operator does not change it. Everything else on the site is the operator's,
 within the [rules](#rules).
+
+## Two ways to be the operator
+
+The operator's place is an agent's, reached in one of two ways that carry the same things and take the same answers:
+
+- **Diane's hosted session** (`[session] enabled = true`, below): one lasting session that Diane starts and feeds.
+- **An agent the owner already has** (`[session] wake`, [WAKE.md](WAKE.md)): an agent in a terminal, a desk bot, an
+  agent's one-shot command. Diane wakes it with a command of the site's, one JSON object per item; the agent
+  answers with the same commands. Diane decides whether something matters and how urgent it is; the agent decides
+  how to say it and to whom. [skills/diane-operator/SKILL.md](../skills/diane-operator/SKILL.md) is its guide,
+  distilled from these pages.
+
+Either way the guard rails stay in Diane's commands, and a second look left undecided goes the one-shot way
+(or, with `provider = "none"` for the operator, the first look stands).
 
 ## Why one lasting session
 
