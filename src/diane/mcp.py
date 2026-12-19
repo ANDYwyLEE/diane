@@ -61,7 +61,8 @@ TOOLS = [
     {"name": "diane_episodes", "title": "What happened",
      "description": "What happened, one episode per happening (a flock feeding for 30 minutes is one), oldest first: "
                     "camera, family (real, or false: light, rain, wind), start and last moment, events, looks, "
-                    "severity, label, report, status (open or closed), verified (a second look checked it), files. "
+                    "severity, label, report, status (open or closed), verified (a second look checked it), files, "
+                    "picture (its newest sheet, or null). "
                     "Default: those that began today.",
      "inputSchema": {"type": "object", "properties": {
          "day": {"type": "string", "description": "YYYY-MM-DD, today or yesterday (default today)."},

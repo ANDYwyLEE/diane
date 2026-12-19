@@ -406,6 +406,11 @@ def episodes(day=None, since=None, camera: str | None = None, min_severity=None,
             found = rd.q(f"SELECT COUNT(*) FROM episodes{cond}", args)[0][0]
             rows = reversed(rd.q(f"SELECT * FROM episodes{cond} ORDER BY t_start DESC, id DESC LIMIT ?", (*args, n)))
             out.update(episodes=[_episode(dict(r)) for r in rows], found=found)
+            looked = "episode_id" in rd.cols("verdicts")
+            for e in out["episodes"]:                # its newest sheet: the episode's own, else its newest look's
+                e["picture"] = e["files"].get("sheet") or next(
+                    (p for (s,) in (rd.q("SELECT sheet FROM verdicts WHERE episode_id=? AND sheet IS NOT NULL ORDER "
+                                         "BY id DESC LIMIT 5", (e["id"],)) if looked else []) if (p := placed(s))), None)
             if found > len(out["episodes"]):
                 out["notes"] = [f"{found - len(out['episodes'])} earlier episodes left out (limit {n})."]
             return out

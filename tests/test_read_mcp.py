@@ -138,6 +138,27 @@ def test_each_reply_carries_the_utc_offset_of_its_local_times(world):
     assert call("diane_status")["structuredContent"]["utc_offset"] == read.utc_offset()
 
 
+def test_each_episode_of_the_list_carries_its_newest_sheet(world, data):
+    """An open episode had `files: {}` in the list and only `diane episode N` gave a picture: `picture` is the
+    episode's own sheet, else its newest look's sheet still on disk, else null."""
+    from diane import read
+    from diane.ledger import Ledger
+    t = world["t"]
+    led = Ledger()
+    e4 = led.insert("episodes", camera="gate", family="real", t_start=t + 2000, t_last=t + 2100, events=3, looks=3,
+                    severity=2, status="open", created=t + 2000)
+    newer = str(jpeg(data / "pictures" / world["day"] / "gate" / "g4-sheet.jpg"))
+    for sheet in (world["sheet"], newer, str(data / "pictures" / "pruned-sheet.jpg")):      # the newest is gone
+        led.insert("verdicts", event_id=5, camera="gate", model="small", t_from=t + 2000, t_to=t + 2005, real=1,
+                   what="person", label="a man", severity=2, confidence=0.8, sheet=sheet, created=time.time(),
+                   episode_id=e4)
+    led.db.close()
+    eps = {e["id"]: e for e in read.episodes(since="-3d")["episodes"]}
+    assert eps[world["e1"]]["picture"] == world["sheet"] and eps[world["e2"]]["picture"] == world["pond_sheet"]
+    assert eps[e4]["files"] == {} and eps[e4]["picture"] == newer
+    assert eps[world["e3"]]["picture"] is None                     # its sheet is gone and it has no looks
+
+
 def test_episodes_filters_and_bounds(world):
     from diane import read
     r = read.episodes()
