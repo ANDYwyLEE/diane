@@ -509,6 +509,7 @@ class Diane:
                     self.told_look(r, now)
             except Exception as e:
                 log.exception("verify %s: %s", r["look"], e)
+                self.ledger.update("asks", r["id"], told=now)      # said once; not tried every second
 
     def fallback_look(self, r, now: float) -> None:
         """A look left past its time (or nobody took it): held by the fallback first, then the operator's model, or the
@@ -542,6 +543,10 @@ class Diane:
         with self.ledger.lock:
             if self.ledger.db.execute("UPDATE asks SET told=? WHERE id=? AND told IS NULL", (now, r["id"])).rowcount != 1:
                 return
+        if now - r["done"] > asks.STALE_S:              # answered while the watcher was down, long ago
+            log.info("look %s was answered at %s while Diane was not running: not announced now", r["look"],
+                     time.strftime("%H:%M", time.localtime(r["done"])))
+            return
         row = self.ledger.q("SELECT * FROM verdicts WHERE id=?", (r["look"],))[0]
         iid = json.loads(r["outcome"] or "{}").get("incident")
         by_operator = asks.role(r["holder"]) in ("operator", "take")
