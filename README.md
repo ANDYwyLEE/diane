@@ -153,7 +153,7 @@ The per-camera policy the operator writes lives in `DATA/policy.json`; every cha
 | `notify-test`, `telegram-setup [--group] [--wait S]` | try the channels; save the Telegram chat id (a person's, or a group's) without showing it |
 | `send [--channel NAME] TEXT` | a message of your own on the channels (also one with `auto = false`) |
 | `ask TEXT [--owner]` | what Diane would answer in the chat (calls the chat model) |
-| `service install\|status\|remove` | the watcher as a service that starts by itself (systemd on Linux, launchd on macOS) |
+| `service install\|status\|remove` | the watcher as a service that starts by itself (systemd on Linux, launchd on macOS, Task Scheduler on Windows) |
 | `operator setup\|status` | the operator set up in one step and checked: console (tmux) or hosted session, or another agent ([docs/INSTALL.md](docs/INSTALL.md#7-the-operator)) |
 | `session start\|stop\|status\|screen\|send TEXT` | Diane's session: the lasting agent session and its log ([docs/OPERATOR.md](docs/OPERATOR.md)) |
 | `rules`, `case LOOK`, `decide LOOK ...`, `say --to WHO TEXT`, `dev TEXT` | the session's own: the rules of a second look, a look's case and pictures, its decision, a message, a word to Diane's developer |
@@ -179,7 +179,7 @@ The per-camera policy the operator writes lives in `DATA/policy.json`; every cha
 | `src/diane/session.py`, `src/diane/session.md` | Diane's session: one Claude Code session fed over stream-json, its host, its first notes |
 | `src/diane/wake.py`, `src/diane/commands.py` | the operator as an outside agent: the wake command, its JSON; the answer commands' syntax |
 | `skills/diane-operator/SKILL.md`, `examples/wake.py` | the operator's guide for any agent; an example wake command |
-| `src/diane/operator_setup.py`, `src/diane/service.py`, `examples/operator-session.sh` | `diane operator setup`: the operator's form in one step; the services (systemd units, launchd agents); the console's launcher in tmux |
+| `src/diane/operator_setup.py`, `src/diane/service.py`, `src/diane/keeper.py`, `examples/operator-session.sh` | `diane operator setup`: the operator's form in one step; the services (systemd units, launchd agents, Task Scheduler's tasks and the keeper they run on Windows); the console's launcher in tmux |
 | `src/diane/saracfg.py` | Sara's motion regions in its cameras.ini (only those options; a backup first) |
 | `src/diane/ledger.py` | the ledger (SQLite): events, verdicts, second looks, episodes, reviews, changes, labels, spend |
 | `src/diane/read.py`, `src/diane/mcp.py` | what Diane knows, read without writing (`--json`); `diane mcp`, the MCP server on it |

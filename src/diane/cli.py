@@ -22,7 +22,7 @@
   diane telegram-setup [--wait S] after writing to your bot once (or while waiting S s for it): saves the chat
                                   id (never shown) for [notify]
   diane prune                     deletes pictures and media older than the settings keep
-  diane service install|status|remove   the watcher as a service that starts by itself (systemd, launchd)
+  diane service install|status|remove   the watcher as a service that starts by itself (systemd, launchd, Task Scheduler)
   diane operator setup [--form console|hosted|listen|wake] [--remote-control NAME] [--dry-run] | status
                        the operator's form set up in one step and checked (default: this system's form)
   diane session start|stop|status|screen|send TEXT|deny   Diane's session: one lasting Claude Code session that takes
@@ -792,13 +792,13 @@ def cmd_dev(a) -> None:
 
 
 def cmd_operator(a) -> None:
-    from diane import operator_setup as operator
+    from diane import operator_setup as operator, service
     if a.action == "status":
         st = operator.status()
         if a.json:
             return _print_json(st)
         units = ", ".join(f"{u} {'runs' if on else 'does not run'}" for u, on in st["services"].items())
-        print(f"form: {st['form']}; folder {st['folder']}" + (f"; services ({st['manager']}): {units}" if units else ""))
+        print(f"form: {st['form']}; folder {st['folder']}" + (f"; services ({service.CALLED.get(st['manager'], st['manager'])}): {units}" if units else ""))
         for k, say in (("listening", "listens (diane wait)"), ("hosted_runs", "hosted session runs"),
                        ("trusted", "Claude Code trusts the folder")):
             if st[k] is not None:
@@ -818,13 +818,18 @@ def cmd_operator(a) -> None:
 def cmd_service(a) -> None:
     from diane import operator_setup, service
     if a.action == "status":
+        m = service.manager()
         on = service.active(service.WATCHER)
-        st = {"ok": True, "manager": service.manager(), "file": str(service.file(service.WATCHER)),
+        st = {"ok": True, "manager": m, "file": str(service.file(service.WATCHER)) if m else None,
               "installed": service.exists(service.WATCHER), "runs": on}
         if a.json:
             return _print_json(st)
-        print(f"the watcher's service ({st['manager'] or 'no service manager here'}): "
-              f"{'installed' if st['installed'] else 'not installed'}, {'runs' if on else 'does not run'}; {st['file']}")
+        if m is None:
+            print("no service manager here (systemd's user manager on Linux, launchd on macOS, Task Scheduler on "
+                  "Windows): the watcher runs where `diane run` was started (docs/INSTALL.md, step 6)")
+        else:
+            print(f"the watcher's service ({service.CALLED[m]}): {'installed' if st['installed'] else 'not installed'}, "
+                  f"{'runs' if on else 'does not run'}; {st['file']}")
         return
     try:
         lines = service.remove(service.WATCHER, a.dry_run) if a.action == "remove" else operator_setup.install_watcher(a.dry_run)
@@ -987,7 +992,8 @@ def main() -> None:
     p.add_argument("--dry-run", action="store_true", help="say what would be done, do nothing")
     p.add_argument("--json", action="store_true")
     p.set_defaults(f=cmd_operator)
-    p = sub.add_parser("service", help="the watcher as a service that starts by itself (systemd on Linux, launchd on macOS)")
+    p = sub.add_parser("service", help="the watcher as a service that starts by itself (systemd on Linux, launchd on macOS, Task Scheduler on "
+                                        "Windows)")
     p.add_argument("action", choices=["install", "status", "remove"])
     p.add_argument("--dry-run", action="store_true", help="say what would be done, do nothing")
     p.add_argument("--json", action="store_true")

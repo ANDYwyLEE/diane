@@ -195,7 +195,8 @@ venv/bin/diane run
 ```
 
 On Windows: `venv\Scripts\diane run --dry`. In the background, for an agent:
-`nohup venv/bin/diane run --dry > DATA/run.log 2>&1 &` (stop it by its pid). A dry run shows the install whole without a model: Diane
+`nohup venv/bin/diane run --dry > DATA/run.log 2>&1 &` (stop it by its pid; in Git Bash, which is Claude Code's
+shell on Windows, the same line with `venv/Scripts/diane`). A dry run shows the install whole without a model: Diane
 follows Sara's events, takes their pictures and fills the ledger (`diane status`), and calls no model; it ran so,
 with the example settings as they are, on the iMac and the Windows PC above. With both roles on `claude-code` (signed in there by the owner) the same machines answered `diane ask` on a camera's still through Opus in 4 to 5 seconds and gave Haiku's first look to live events.
 
@@ -204,12 +205,14 @@ minutes of motion), pictures appear under `DATA/pictures/DAY/CAMERA/`, and nothi
 empty: no model was asked). Without venv-detect every command warns that its Python is missing: set `[vision]
 enabled = false`, or install it.
 
-As a service that starts by itself, on Linux and macOS: `venv/bin/diane service install` (Linux: a systemd user
-unit; macOS: a launchd agent, its output in `~/Library/Logs/diane/diane.log`). `diane service status` shows it,
-`diane service remove` takes it away. On macOS Diane's services belong to the owner's login session: they start
-when the owner logs in at the Mac, not at boot (Claude Code's sign-in is in the login keychain, which only that
-session opens), so a Mac that should run Diane without a person logs in by itself (the owner's setting). On
-Windows Diane runs in a terminal for now (no Task Scheduler file yet).
+As a service that starts by itself: `venv/bin/diane service install` (Linux: a systemd user unit; macOS: a
+launchd agent, its output in `~/Library/Logs/diane/diane.log`; Windows: a task of Task Scheduler, without a
+window, its output in `DATA\logs\diane.log`). `diane service status` shows it, `diane service remove` takes it
+away. End a `diane run` started by hand first: only one watcher runs at a time. On macOS and Windows Diane's
+services belong to the owner's login session: they start when the owner logs in, not at boot (on a Mac Claude
+Code's sign-in is in the login keychain, which only that session opens; on Windows the task runs in the owner's
+session with their own rights), so a machine that should run Diane without a person logs in by itself (the
+owner's setting).
 
 ## 7. The operator
 
@@ -232,8 +235,8 @@ It chooses this system's form, and says which:
   (`tmux -L diane-operator attach`), and with `--remote-control NAME` reach it from the Claude app as NAME. It
   listens with `diane wait`.
 - **hosted** on Windows, where there is no tmux, and with `--form hosted`: Claude Code in print mode, fed one line
-  at a time by Diane; its log is `diane session screen`. On Linux and macOS it runs as a service; on Windows it
-  starts in the background, again after each login with `diane session start` (no Task Scheduler file yet).
+  at a time by Diane; its log is `diane session screen`. It runs as a service like the watcher (on Windows a task
+  that starts at the owner's login).
   On Windows this is the form: Diane and Claude Code run natively beside Sara, not inside WSL (Sara's paths, its
   files and its command would all have to cross that boundary), so there is no tmux to hold a console.
 

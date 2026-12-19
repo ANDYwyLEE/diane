@@ -13,7 +13,7 @@ not in prose an agent has to read right.
 
 What setup writes: `[session]` in diane.toml (a copy first), the folder's deny rules (added, never taken away), a
 short CLAUDE.md where there is none, and the form's service (service.py: a systemd user unit on Linux, a launchd
-agent on macOS; the other form's is stopped and put out of use). Then it restarts the watcher and waits until the
+agent on macOS, a task of Task Scheduler on Windows; the other form's is stopped and put out of use). Then it restarts the watcher and waits until the
 operator listens. A trust question or a sign-in is the owner's: setup says so and waits for nobody.
 """
 from __future__ import annotations
@@ -257,13 +257,20 @@ def console_service(folder: Path, model: str, effort: str, remote_control: str) 
 def hosted_service() -> service.Service:
     return service.Service(
         service.HOSTED, "Diane's session: one lasting Claude Code session (diane session run)",
-        [*diane_cmd(), "session", "run"], cwd=config.HOME, env={"PATH": service.path_env()}, restart_s=60,
+        [*diane_cmd(), "session", "run"], cwd=config.HOME, env={} if WINDOWS else {"PATH": service.path_env()},
+        restart_s=60,
         conflicts=service.CONSOLE, mixed=True, stop_s=60,
         comment="Diane's session: Claude Code in print mode, fed by `diane session run`, written by `diane operator\n"
                 "setup`; run it again rather than edit this file. Its log: diane session screen\n"
                 "The host owns Claude Code's process, apart from the watcher: a restart of the watcher does not end\n"
                 "the session. It ends by itself only when Claude Code does (a fresh one starts a minute later).\n"
                 "The way back: diane operator setup --form console")
+
+
+def hosted_by_hand() -> bool:
+    """A hosted session runs that the service did not start (`diane session start`): it holds the session's lock,
+    and the service's own could not start beside it."""
+    return session.Session().alive() and not service.active(service.HOSTED)
 
 
 def restart_watcher(dry: bool) -> str:
@@ -278,9 +285,19 @@ def restart_watcher(dry: bool) -> str:
 def install_watcher(dry: bool = False) -> list[str]:
     """`diane service install`: the watcher as a service that starts by itself."""
     if service.manager() is None:
-        raise SetupError("no service manager answers here (systemd's user manager on Linux, launchd on macOS): "
-                         "run `diane run` in a terminal, or in the background as docs/INSTALL.md says")
-    return service.install(watcher_service(), dry) + (["(dry run: nothing written, started or stopped)"] if dry else [])
+        raise SetupError("no service manager answers here (systemd's user manager on Linux, launchd on macOS, Task "
+                         "Scheduler on Windows): run `diane run` in a terminal, or in the background as "
+                         "docs/INSTALL.md says")
+    from .read import lock_held
+    by_hand = lock_held("run.lock") and not service.active(service.WATCHER)
+    try:
+        out = service.install(watcher_service(), dry)
+    except service.ServiceError as e:
+        raise SetupError(str(e)) from None
+    if by_hand:
+        out.append("a `diane run` started by hand runs now, and only one watcher runs at a time: end that one (its "
+                   "terminal, or its process); the service's own takes over within half a minute")
+    return out + (["(dry run: nothing written, started or stopped)"] if dry else [])
 
 
 # -- the whole step
@@ -351,9 +368,15 @@ def setup(form: str | None = None, model: str | None = None, effort: str | None 
                                                    remote_control), dry)
         elif form == "hosted":
             if service.manager():
+                if hosted_by_hand():
+                    out.append("a hosted session started by hand runs: " + (
+                        "it would be stopped (the service runs it from now on)" if dry else
+                        f"{session.Session().stop()} (the service runs it from now on)"))
                 out += service.install(hosted_service(), dry)
-            elif not dry:
-                out.append(session.Session().start())
+            elif dry:
+                out.append("would start the hosted session in the background (diane session start)")
+            else:
+                out.append(f"the hosted session: {session.Session().start()}")
                 out.append("it does not start by itself after a login on this system yet: `diane session start` then")
         else:                                   # another agent is the operator: Diane's own session ends
             for own in (service.CONSOLE, service.HOSTED):
@@ -421,7 +444,7 @@ def status() -> dict:
         form = "hosted"
     else:
         form = "none"
-    names = (service.CONSOLE, service.HOSTED, service.WATCHER)
+    names = (service.HOSTED, service.WATCHER) if WINDOWS else (service.CONSOLE, service.HOSTED, service.WATCHER)
     services = {n: service.active(n) for n in names} if service.manager() else {}
     try:
         open_n = len(asks.pending(Ledger(), time.time())["open"])

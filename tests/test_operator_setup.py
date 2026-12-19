@@ -50,6 +50,20 @@ def op(tmp_path, monkeypatch):
         elif cmd[:2] == ["launchctl", "bootout"]:
             there["loaded"].discard(cmd[2].split("/")[-1])
             there["active"].discard(cmd[2].split("/")[-1])
+        elif cmd[0] == "whoami":
+            out = "pc\\owner\n"
+        elif cmd[0] == "schtasks":                      # Task Scheduler: tasks by their names, keepers by service
+            name = {v: k for k, v in service.TASKS.items()}[cmd[3]]
+            if cmd[1] == "/Query":
+                rc = 0 if name in there["loaded"] else 1
+            elif cmd[1] == "/Create":
+                there["loaded"].add(name)
+            elif cmd[1] == "/Run" and there["login"]:   # (with nobody logged in it says success and runs nothing)
+                there["active"].add(name)
+            elif cmd[1] == "/End":
+                there["active"].discard(name)
+            elif cmd[1] == "/Delete":
+                there["loaded"].discard(name)
         return type("R", (), {"returncode": rc, "stdout": out, "stderr": ""})()
 
     monkeypatch.setattr(o, "run", run)
@@ -62,8 +76,26 @@ def op(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(wake, "listening", lambda: True)
     monkeypatch.setattr(o, "waiting_now", lambda: True)
+    monkeypatch.setattr(o, "hosted_by_hand", lambda: False)
+    monkeypatch.setattr(service, "windows", lambda: False)
     o.ran, o.there, o.service = ran, there, service
     return o
+
+
+@pytest.fixture
+def win(op, monkeypatch):
+    from diane import session
+    monkeypatch.setattr(op, "WINDOWS", True)
+    monkeypatch.setattr(op, "tmux", lambda: None)
+    monkeypatch.setattr(op.service, "windows", lambda: True)
+    monkeypatch.setattr(op.service, "manager", lambda: "taskscheduler")
+    monkeypatch.setattr(op.service, "keeper_runs", lambda name: name in op.there["active"])
+    monkeypatch.setattr(session.Session, "alive", lambda self: "diane-session" in op.there["active"])
+    return op
+
+
+def task(o, name):
+    return o.service.file(name).read_text(encoding="utf-16")
 
 
 @pytest.fixture
@@ -378,3 +410,82 @@ def test_launchd_refusing_is_said_with_its_words(mac, monkeypatch):
     monkeypatch.setattr(mac.service, "run", refuse)
     with pytest.raises(mac.SetupError, match="Input/output error"):
         mac.setup("console", wait_s=1)
+
+
+def test_on_windows_the_watcher_is_a_task_at_the_owner_s_login(win):
+    from xml.dom import minidom
+    from diane import config
+    lines = win.install_watcher()
+    assert win.service.file("diane") == config.DATA / "services" / "diane.xml"
+    xml = task(win, "diane")
+    minidom.parseString(xml.replace(' encoding="UTF-16"', ""))
+    for part in ("<LogonTrigger><Enabled>true</Enabled><UserId>pc\\owner</UserId>", "<LogonType>InteractiveToken<",
+                 "<RunLevel>LeastPrivilege<", "<ExecutionTimeLimit>PT0S<", "<DisallowStartIfOnBatteries>false<",
+                 "pythonw.exe</Command>", "<Arguments>-m diane.keeper diane --every 30 --env PYTHONUNBUFFERED=1 -- "):
+        assert part in xml, part
+    assert xml.split("<Arguments>")[1].split("</Arguments>")[0].endswith(" run")
+    assert ["schtasks", "/Create", "/TN", "Diane watcher", "/XML", str(win.service.file("diane")), "/F"] in win.ran
+    assert ["schtasks", "/Run", "/TN", "Diane watcher"] in win.ran
+    assert 'registered as the task "Diane watcher" and started' in lines[-1] and "logs" in lines[-1]
+    win.ran.clear()
+    assert win.install_watcher() == ["diane runs as it is (left running)"]
+    assert not any(c[1] in ("/Create", "/Run", "/End") for c in win.ran if c[0] == "schtasks")
+    win.there["loaded"].clear()                         # the task deleted in Task Scheduler's own window
+    assert win.service.exists("diane") is False
+    assert "registered as the task" in win.install_watcher()[-1], "the file alone is not the service"
+
+
+def test_on_windows_the_operator_is_the_hosted_session_as_a_task(win):
+    lines = win.setup(wait_s=1)
+    assert lines[0] == "form: hosted (this system's default)"
+    assert toml(win)["session"]["enabled"] is True and toml(win)["session"]["listen"] is False
+    xml = task(win, "diane-session")
+    args = xml.split("<Arguments>")[1].split("</Arguments>")[0]
+    assert args.startswith("-m diane.keeper diane-session --every 60 -- ") and args.endswith(" session run")
+    assert "--env" not in args, "the task runs with the owner's own PATH"
+    assert ["schtasks", "/Run", "/TN", "Diane session"] in win.ran
+    assert lines[-1] == "checked: the hosted session runs"
+    st = win.status()
+    assert st["form"] == "hosted" and st["manager"] == "taskscheduler" and st["hosted_runs"] is True
+    assert st["services"] == {"diane-session": True, "diane": False}
+    with pytest.raises(win.SetupError, match="on Windows the operator is the hosted session"):
+        win.setup("console")
+
+
+def test_on_windows_nobody_logged_in_is_said(win):
+    win.there["login"] = False
+    lines = win.install_watcher()
+    assert "it did not start now" in lines[-1] and "at their next login" in lines[-1]
+    assert win.service.exists("diane") and not win.service.active("diane")
+    with pytest.raises(win.service.ServiceError, match="did not start again"):
+        win.service.restart("diane")
+
+
+def test_on_windows_a_restart_and_a_removal_end_the_keeper_s_whole_tree(win):
+    from diane import keeper
+    win.install_watcher()
+    keeper.pid_file("diane").write_text("4242")
+    win.ran.clear()
+    win.service.restart("diane")
+    order = [c[:2] if c[0] == "schtasks" else c for c in win.ran if c[0] in ("taskkill", "schtasks")]
+    assert order[:3] == [["taskkill", "/T", "/F", "/PID", "4242"], ["schtasks", "/End"], ["schtasks", "/Run"]]
+    assert win.service.active("diane")
+    assert win.service.remove("diane")[0].startswith("diane stopped")
+    assert ["schtasks", "/Delete", "/TN", "Diane watcher", "/F"] in win.ran
+    assert not win.service.file("diane").exists() and not win.service.active("diane")
+
+
+def test_on_windows_a_session_started_by_hand_gives_way_to_the_task(win, monkeypatch):
+    from diane import session
+    monkeypatch.setattr(win, "hosted_by_hand", lambda: True)
+    monkeypatch.setattr(session.Session, "stop", lambda self: "stopped")
+    lines = win.setup(wait_s=1)
+    assert "a hosted session started by hand runs: stopped (the service runs it from now on)" in lines
+    assert 'registered as the task "Diane session" and started' in "\n".join(lines)
+
+
+def test_a_watcher_started_by_hand_is_said_at_the_install(op, monkeypatch):
+    from diane import read
+    monkeypatch.setattr(read, "lock_held", lambda name: name == "run.lock")
+    lines = op.install_watcher()
+    assert "started by hand" in lines[-1] and "only one watcher runs at a time" in lines[-1]

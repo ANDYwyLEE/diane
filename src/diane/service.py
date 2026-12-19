@@ -1,5 +1,5 @@
 """Diane's background services, through the service manager the system has: systemd user units on Linux, launchd
-agents on macOS. Windows has none here yet: there Diane and the hosted session are started by hand.
+agents on macOS, Task Scheduler's tasks on Windows.
 
 `diane service install` installs the watcher; `diane operator setup` (operator_setup.py) installs the operator's
 through the same functions. A service file is written from this machine's paths, and again only when what it says
@@ -9,11 +9,17 @@ On macOS the services are agents of the owner's login session (~/Library/LaunchA
 start when the owner logs in at the Mac, not at boot. That is on purpose: Claude Code keeps its sign-in in the login
 keychain, which only that session opens. A Mac that should run Diane without a person logs in by itself (the
 owner's setting).
+
+On Windows a service is a task that starts when the owner logs in, in their session and with their own rights
+(not raised ones: what it writes stays the owner's). Task Scheduler only starts a program, so the task runs
+Diane's keeper (keeper.py), which runs the service without a window, keeps its output in DATA/logs and starts it
+again when it fails. What Diane registered is kept as DATA/services/NAME.xml.
 """
 from __future__ import annotations
 
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -23,6 +29,8 @@ from pathlib import Path
 
 WATCHER, CONSOLE, HOSTED = "diane", "diane-operator", "diane-session"
 LABELS = {WATCHER: "diane.watcher", CONSOLE: "diane.operator", HOSTED: "diane.session"}      # launchd's names
+TASKS = {WATCHER: "Diane watcher", CONSOLE: "Diane operator", HOSTED: "Diane session"}       # Task Scheduler's
+CALLED = {"systemd": "systemd", "launchd": "launchd", "taskscheduler": "Task Scheduler"}     # for a person
 sleep = time.sleep
 
 
@@ -49,11 +57,17 @@ class Service:
 
 def run(cmd: list[str], timeout: float = 60) -> subprocess.CompletedProcess:
     """One command of the service manager; tests replace it."""
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    return subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout)
+
+
+def windows() -> bool:
+    return os.name == "nt"
 
 
 def manager() -> str | None:
-    """"systemd" (a user manager answers), "launchd", or None."""
+    """"systemd" (a user manager answers), "launchd", "taskscheduler", or None."""
+    if windows():
+        return "taskscheduler" if shutil.which("schtasks") else None
     if sys.platform == "darwin":
         return "launchd" if shutil.which("launchctl") else None
     if sys.platform.startswith("linux") and shutil.which("systemctl"):
@@ -74,6 +88,9 @@ def path_env() -> str:
 
 
 def file(name: str) -> Path:
+    if manager_name() == "taskscheduler":
+        from . import config
+        return config.DATA / "services" / f"{name}.xml"
     if manager_name() == "launchd":
         return Path.home() / "Library" / "LaunchAgents" / f"{LABELS[name]}.plist"
     return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd" / "user" / f"{name}.service"
@@ -81,11 +98,14 @@ def file(name: str) -> Path:
 
 def manager_name() -> str:
     """Which kind of file this system takes, also when no manager answers now."""
-    return "launchd" if sys.platform == "darwin" else "systemd"
+    return "taskscheduler" if windows() else "launchd" if sys.platform == "darwin" else "systemd"
 
 
 def log_file(name: str) -> Path:
-    """Where a launchd agent's output goes (systemd keeps it in the journal)."""
+    """Where a launchd agent's or a task's output goes (systemd keeps it in the journal)."""
+    if manager_name() == "taskscheduler":
+        from . import keeper
+        return keeper.log_file(name)
     return Path.home() / "Library" / "Logs" / "diane" / f"{name}.log"
 
 
@@ -137,16 +157,66 @@ def agent(svc: Service) -> dict:
     return d
 
 
+def user() -> str:
+    """Windows: the owner as Task Scheduler names them (MACHINE\\name)."""
+    return run(["whoami"]).stdout.strip() or os.environ.get("USERNAME", "")
+
+
+def task(svc: Service) -> str:
+    """Task Scheduler's XML: the keeper with the service's command, started at the owner's login, in their session
+    with their own rights, on battery too, with no time limit (a task's own is three days)."""
+    from xml.sax.saxutils import escape
+    args = ["-m", "diane.keeper", svc.name, *(["--always"] if svc.always else []), "--every", str(int(svc.restart_s)),
+            *[x for k, v in svc.env.items() for x in ("--env", f"{k}={v}")], "--", *[str(a) for a in svc.args]]
+    who = escape(user())
+    note = "\n".join(svc.comment.splitlines()).replace("--", "- -")
+    return "\n".join([
+        '<?xml version="1.0" encoding="UTF-16"?>',
+        *([f"<!--\n{note}\n-->"] if note else []),
+        '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
+        f"  <RegistrationInfo><Description>{escape(svc.description)}</Description></RegistrationInfo>",
+        f"  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{who}</UserId></LogonTrigger></Triggers>",
+        f'  <Principals><Principal id="Author"><UserId>{who}</UserId><LogonType>InteractiveToken</LogonType>'
+        "<RunLevel>LeastPrivilege</RunLevel></Principal></Principals>",
+        "  <Settings>",
+        "    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>",
+        "    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>",
+        "    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>",
+        "    <AllowHardTerminate>true</AllowHardTerminate>",
+        "    <StartWhenAvailable>true</StartWhenAvailable>",
+        "    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>",
+        "    <IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings>",
+        "    <AllowStartOnDemand>true</AllowStartOnDemand>",
+        "    <Enabled>true</Enabled>",
+        "    <Hidden>false</Hidden>",
+        "    <RunOnlyIfIdle>false</RunOnlyIfIdle>",
+        "    <WakeToRun>false</WakeToRun>",
+        "    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>",
+        "    <Priority>5</Priority>",
+        "  </Settings>",
+        '  <Actions Context="Author"><Exec>',
+        f"    <Command>{escape(str(Path(sys.executable).with_name('pythonw.exe')))}</Command>",
+        f"    <Arguments>{escape(subprocess.list2cmdline(args))}</Arguments>",
+        *([f"    <WorkingDirectory>{escape(str(svc.cwd))}</WorkingDirectory>"] if svc.cwd else []),
+        "  </Exec></Actions>",
+        "</Task>"]) + "\n"
+
+
 def text(svc: Service) -> str:
     if manager_name() == "systemd":
         return unit(svc)
+    if manager_name() == "taskscheduler":
+        return task(svc)
     body = plistlib.dumps(agent(svc), sort_keys=True).decode("utf-8")
     note = "\n".join(svc.comment.splitlines()).replace("--", "- -")
     return body.replace("<plist ", f"<!--\n{note}\n-->\n<plist ", 1) if note else body
 
 
 def _meaning(s: str):
-    """What the service manager acts on: a unit's lines without comments, blank lines and order; an agent's keys."""
+    """What the service manager acts on: a unit's lines without comments, blank lines and order; an agent's keys;
+    a task's lines without the comment."""
+    if "<Task " in s:
+        return [ln.strip() for ln in re.sub(r"<!--.*?-->", "", s, flags=re.S).splitlines() if ln.strip()]
     if s.lstrip().startswith("<?xml"):
         try:
             return plistlib.loads(s.encode("utf-8"))
@@ -158,12 +228,20 @@ def _meaning(s: str):
 def says(name: str, key: str) -> str | None:
     """One value of the installed service's environment (DIANE_REMOTE_CONTROL), or None."""
     try:
-        m = _meaning(file(name).read_text(encoding="utf-8"))
-    except OSError:
+        m = _meaning(_read(file(name)))
+    except (OSError, UnicodeError):
         return None
     if isinstance(m, dict):
         return (m.get("EnvironmentVariables") or {}).get(key)
     return next((ln.split("=", 2)[2] for ln in m or [] if ln.startswith(f"Environment={key}=")), None)
+
+
+def _encoding() -> str:
+    return "utf-16" if manager_name() == "taskscheduler" else "utf-8"       # schtasks reads its XML so
+
+
+def _read(path: Path) -> str:
+    return path.read_text(encoding=_encoding())
 
 
 # -- what runs
@@ -187,20 +265,75 @@ def active(name: str) -> bool:
     if m == "launchd":
         r = run(["launchctl", "print", _target(name)])
         return r.returncode == 0 and "state = running" in r.stdout
+    if m == "taskscheduler":
+        return keeper_runs(name)
     return False
 
 
+def keeper_runs(name: str) -> bool:
+    """Windows: the service's keeper holds its lock."""
+    from . import keeper
+    from .read import lock_held
+    return lock_held(keeper.lock_name(name))
+
+
+def registered(name: str) -> bool:
+    """Windows: Task Scheduler has the task."""
+    return run(["schtasks", "/Query", "/TN", TASKS[name]]).returncode == 0
+
+
 def exists(name: str) -> bool:
-    return manager() is not None and file(name).exists()
+    m = manager()
+    return m is not None and file(name).exists() and (m != "taskscheduler" or registered(name))
 
 
 def restart(name: str) -> None:
-    if manager() == "systemd":
+    m = manager()
+    if m == "taskscheduler":
+        _end(name)
+        r = _start(name)
+        if r.returncode == 0 and not active(name):
+            raise ServiceError(f"{name} did not start again: {NOBODY}")
+    elif m == "systemd":
         r = run(["systemctl", "--user", "restart", f"{name}.service"])
     else:
         r = run(["launchctl", "kickstart", "-k", _target(name)])
     if r.returncode:
         raise ServiceError(f"{name} did not restart: {(r.stderr or r.stdout).strip()[:300]}")
+
+
+NOBODY = ("Task Scheduler runs it in the owner's own session, so with nobody logged in at this PC it starts at "
+          "their next login")
+
+
+def _start(name: str, wait_s: int = 20) -> subprocess.CompletedProcess:
+    """Task Scheduler: the task run now; back when its keeper holds the lock, or after wait_s."""
+    r = run(["schtasks", "/Run", "/TN", TASKS[name]])
+    for _ in range(wait_s if r.returncode == 0 else 0):
+        if active(name):
+            break
+        sleep(1)
+    return r
+
+
+def _end(name: str) -> None:
+    """Task Scheduler: the service ended, done when its keeper's lock is free. The hosted session is asked to end
+    first (Windows has no TERM to send: its own stop ends Claude Code cleanly); then the keeper and what it
+    started are ended as a whole tree."""
+    from . import keeper
+    if name == HOSTED and active(name):
+        from . import session
+        se = session.Session()
+        if se.alive():
+            se.stop()
+    pid = keeper.pid(name)
+    if pid and active(name):
+        run(["taskkill", "/T", "/F", "/PID", str(pid)])
+    run(["schtasks", "/End", "/TN", TASKS[name]])
+    for _ in range(20):
+        if not active(name):
+            return
+        sleep(1)
 
 
 def _unload(name: str) -> None:
@@ -219,7 +352,11 @@ def remove(name: str, dry: bool = False) -> list[str]:
         return [f"{name}: no service file here"]
     if dry:
         return [f"would stop {name} and remove {p}"]
-    if manager() == "systemd":
+    if manager() == "taskscheduler":
+        _end(name)
+        run(["schtasks", "/Delete", "/TN", TASKS[name], "/F"])
+        p.unlink()
+    elif manager() == "systemd":
         run(["systemctl", "--user", "disable", "--now", f"{name}.service"])
         p.unlink()
         run(["systemctl", "--user", "daemon-reload"])
@@ -234,12 +371,16 @@ def install(svc: Service, dry: bool = False) -> list[str]:
     started; one that already says the same and runs is left running. The lines say what was done."""
     m = manager()
     if m is None:
-        raise ServiceError("no service manager answers here (systemd's user manager on Linux, launchd on macOS)")
+        raise ServiceError("no service manager answers here (systemd's user manager on Linux, launchd on macOS, "
+                           "Task Scheduler on Windows)")
     name, path, new = svc.name, file(svc.name), text(svc)
-    same = path.exists() and _meaning(path.read_text(encoding="utf-8")) == _meaning(new)
+    try:
+        same = _meaning(_read(path)) == _meaning(new) and (m != "taskscheduler" or registered(name))
+    except (OSError, UnicodeError):
+        same = False
     running = active(name)
     other = svc.conflicts if svc.conflicts and file(svc.conflicts).exists() else None
-    other_on = bool(other) and (m == "launchd" or active(other))
+    other_on = bool(other) and (m != "systemd" or active(other))
     if dry:
         return ([] if same else [f"{path} would be written"]) + \
             ([f"would stop {other} and put it out of use"] if other_on else []) + \
@@ -247,8 +388,24 @@ def install(svc: Service, dry: bool = False) -> list[str]:
     said = []
     if not same:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(new, encoding="utf-8")
+        path.write_text(new, encoding=_encoding())
         said.append(f"{path} written")
+    if m == "taskscheduler":
+        if other:                               # a task that is there starts at every login
+            said += remove(other)
+        if same and running:
+            return said + [f"{name} runs as it is (left running)"]
+        if running:
+            _end(name)
+        r = run(["schtasks", "/Create", "/TN", TASKS[name], "/XML", str(path), "/F"])
+        if r.returncode:
+            raise ServiceError(f"Task Scheduler did not take {name}: {(r.stderr or r.stdout).strip()[:300]}")
+        r = _start(name)
+        if active(name):
+            return said + [f'{name} registered as the task "{TASKS[name]}" and started (its output: {log_file(name)})']
+        why = (r.stderr or r.stdout).strip()[:200] if r.returncode else ""
+        return said + [f'{name} registered as the task "{TASKS[name]}"; it did not start now'
+                       + (f" ({why})" if why else "") + f": {NOBODY}"]
     if m == "systemd":
         if not same:
             run(["systemctl", "--user", "daemon-reload"])
