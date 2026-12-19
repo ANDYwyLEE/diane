@@ -184,7 +184,13 @@ took in time.
   from X; when the chat model answered X in your place lately and you said nothing there since, it is refused and
   names `--correct` and `--free`, so that you say which it is.
 - In a private chat, an answer also answers that person's other open messages written before it (three lines, one
-  reply); in a group each question stays open on its own.
+  reply; the command names them: "also closed with it: ..."); in a group each question stays open on its own.
+- `diane close ASK [--why "..."]` ends a message that needs no answer ("merci") without a word, so that the chat
+  model does not answer it later. `diane take ASK --say "Un instant, je vérifie."` holds it and says that word at once
+  (not the answer). `--owner-asked` is your own word too, like `--free`.
+- A send that failed is no answer: exit code 4 and a line in capitals. When it surely did not go out (Telegram
+  refused it, no connection) the message is open again; when it may have arrived it is never answered again and is
+  closed as unknown after a few minutes (say it once more with `--free`).
 - `diane take ASK` (or `--look N`) holds an item some minutes more (5 by default, 15 at most): the fallback waits
   and the chat shows "typing..."; answer by then, or take it again, or it goes back to the fallback.
 - `diane pending` says what is open now, the items no `diane wait` gave out yet, and what was answered without you

@@ -422,9 +422,10 @@ class FakeOperator:
     wants_episodes = False
 
     def __init__(self):
-        self.items = []
+        self.items, self.lines = [], []
 
     def submit(self, line, item=None):
+        self.lines.append(line)
         self.items.append(item() if callable(item) else item)
         return True
 
@@ -598,5 +599,61 @@ def test_one_answer_to_a_private_chat_answers_the_lines_written_before_it(stub, 
     rows = [asks.get(led, a) for a in (a1, a2, a3)]
     assert all(r["done"] and r["answered_by"] == "the operator" for r in rows)
     assert "together with message" in rows[1]["outcome"] and "together with message" in rows[2]["outcome"]
+    assert f"also closed with it: {a2} «is the gate shut?»; {a3} «and the pond?»" in done.stdout
     lis.sweep(now=time.time() + 400)
     assert len(said(env)) == 1 and "sendMessage" not in stub.methods()
+
+
+def test_a_send_that_failed_is_no_answer(stub, env):
+    """Sure not out (the channel's program cannot run): exit 4, the message is open again and the fallback answers it.
+    Perhaps out (the program failed): exit 4, never answered again, closed as unknown after the send's hold."""
+    from diane import asks
+    promised(env, chat_answer_s=300)
+    lis, led, n = listener(stub, FakeModel(plan(reply="All quiet.")))
+    lis.session = op = FakeOperator()
+    toml = env / "data" / "diane.toml"
+    good = toml.read_text(encoding="utf-8")
+    a1 = handed(lis, "anything at the gate?", mid=31)
+    assert op.lines[-1].startswith(f"[Telegram - owner · ask {a1}]")       # the hosted line names its ask
+    toml.write_text(good.replace(json.dumps(sys.executable), json.dumps(str(env / "no-such-program"))), encoding="utf-8")
+    gone = diane_cmd(env, "say", "--answer", str(a1), "Nothing.")
+    assert gone.returncode == 4 and "NOT SENT to owner" in gone.stderr and "open again" in gone.stderr
+    r = asks.get(led, a1)
+    assert r["done"] is None and r["holder"] is None and r["sending"] is None
+    lis.sweep(now=time.time() + 301)
+    assert [c["json"]["text"] for c in stub.calls if c["method"] == "sendMessage"] == ["All quiet."]
+    assert asks.get(led, a1)["answered_by"] == "the chat model"
+    (env / "fails.py").write_text("import sys\nsys.stdin.read()\nsys.exit(1)\n", encoding="utf-8")
+    toml.write_text(good.replace(json.dumps(str(env / "said.py")), json.dumps(str(env / "fails.py"))), encoding="utf-8")
+    a2 = handed(lis, "and the pond?", mid=32)
+    maybe = diane_cmd(env, "say", "--answer", str(a2), "Calm.")
+    assert maybe.returncode == 4 and "may or may not have arrived" in maybe.stderr
+    r = asks.get(led, a2)
+    assert r["done"] is None and r["sending"] is not None
+    lis.sweep(now=time.time() + 301)                                      # its time is over: still not answered
+    assert len([c for c in stub.calls if c["method"] == "sendMessage"]) == 1
+    lis.sweep(now=time.time() + asks.SEND_HOLD_S + 5)
+    assert asks.get(led, a2)["answered_by"] == "unknown"
+    assert len([c for c in stub.calls if c["method"] == "sendMessage"]) == 1 and not said(env)
+
+
+def test_close_ends_a_message_without_a_word_and_take_can_say_one(stub, env):
+    from diane import asks
+    promised(env, chat_answer_s=300)
+    lis, led, n = listener(stub, FakeModel())
+    lis.session = FakeOperator()
+    a1 = handed(lis, "merci", mid=41)
+    c = diane_cmd(env, "close", str(a1), "--why", "a thank-you")
+    assert c.returncode == 0 and asks.get(led, a1)["answered_by"] == "the operator"
+    assert "closed without an answer: a thank-you" in asks.get(led, a1)["outcome"]
+    assert diane_cmd(env, "close", str(a1)).returncode == 3
+    a2 = handed(lis, "can you check the recordings of last night?", mid=42)
+    t = diane_cmd(env, "take", str(a2), "--say", "Un instant, je vérifie.")
+    assert t.returncode == 0 and [s["title"] for s in said(env)] == ["Un instant, je vérifie."]
+    assert asks.role(asks.get(led, a2)["holder"]) == "take" and asks.get(led, a2)["done"] is None
+    lis.sweep(now=time.time() + 301)                                      # held: the fallback waits
+    assert "sendMessage" not in stub.methods()
+    d = diane_cmd(env, "say", "--answer", str(a2), "Nothing in the night.")
+    assert d.returncode == 0 and len(said(env)) == 2
+    lis.sweep(now=time.time() + 2000)
+    assert "sendMessage" not in stub.methods() and not asks.streak(led)

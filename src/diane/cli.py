@@ -484,7 +484,7 @@ def cmd_say(a) -> None:
         said = json.loads((config.DATA / SAID).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         said = {}
-    if a.answer is None and a.correct is None and not a.free:
+    if a.answer is None and a.correct is None and not a.free and not a.owner_asked:    # --owner-asked: his word
         open_ = led.q("SELECT * FROM asks WHERE kind='message' AND recipient=? AND done IS NULL AND due IS NOT NULL "
                       "AND created > ? ORDER BY id LIMIT 1", (a.to, time.time() - asks.STALE_S))
         if open_:
@@ -518,13 +518,31 @@ def cmd_say(a) -> None:
             asks.release(led, a.answer, token)          # nothing went out (a guardrail said no): the row is free
         raise
     print(sent)
+    result = str(next(iter(sent.values()), ""))
+    if result.startswith("error"):
+        gone = asks.surely_not_sent(result)
+        if token is not None and gone:
+            asks.unsend(led, a.answer, token)
+            why = (f"NOT SENT to {a.to}: {result}. Message {a.answer} is open again: answer it again, or the fallback "
+                   f"answers it at its time")
+        elif token is not None:                     # the mark stays: closed as unknown later, never answered twice
+            why = (f"SENDING to {a.to} FAILED, it may or may not have arrived: {result}. Message {a.answer} is not "
+                   f"answered again (closed as unknown in {asks.SEND_HOLD_S / 60:.0f} min); to say it once more: "
+                   f"diane say --free --to {a.to} ...")
+        else:
+            why = f"NOT SENT to {a.to}: {result}" if gone else \
+                f"SENDING to {a.to} FAILED, it may or may not have arrived: {result}"
+        print(why, file=sys.stderr)
+        sys.exit(asks.EXIT_NOT_SENT)
     said[a.to] = time.time()
     tmp = config.DATA / (SAID + ".tmp")
     tmp.write_text(json.dumps(said), encoding="utf-8")
     tmp.replace(config.DATA / SAID)
     if token is not None:
         asks.finish(led, a.answer, token, "the operator", {"what": f"«{text[:200]}»", "to": a.to, "result": sent})
-        together(led, a.answer, t0)
+        also = together(led, a.answer, t0)
+        if also:
+            print("also closed with it: " + "; ".join(also))
     elif a.correct is not None:
         r = asks.get(led, a.correct)
         out = json.loads(r["outcome"] or "{}")
@@ -532,20 +550,24 @@ def cmd_say(a) -> None:
         led.update("asks", a.correct, outcome=json.dumps(out, ensure_ascii=False))
 
 
-def together(led, aid: int, before: float) -> None:
+def together(led, aid: int, before: float) -> list[str]:
     """A private chat's other open messages, written before this answer, are answered with it: a person who writes
     three lines gets one reply, not one from the operator and two from the chat model later. Not in a group, where
     the open questions may be other people's. A row another answer holds is left to it."""
     from diane import asks
     r = asks.get(led, aid)
     if r is None or json.loads(r["question"] or "{}").get("group", True):
-        return
-    for o in led.q("SELECT id FROM asks WHERE kind='message' AND chat=? AND id!=? AND done IS NULL AND created<=? "
-                   "AND created>?", (r["chat"], aid, before, before - asks.STALE_S)):
+        return []
+    closed = []
+    for o in led.q("SELECT id, question FROM asks WHERE kind='message' AND chat=? AND id!=? AND done IS NULL AND "
+                   "created<=? AND created>?", (r["chat"], aid, before, before - asks.STALE_S)):
         token = asks.claim(led, o["id"], "operator")
         if token:
             asks.finish(led, o["id"], token, "the operator", {"what": f"answered together with message {aid}",
                                                               "to": r["recipient"]})
+            q = json.loads(o["question"] or "{}")
+            closed.append(f"{o['id']} «{(q.get('text') or q.get('heard') or '(a picture)')[:60]}»")
+    return closed
 
 
 def session_answer_window() -> float:
@@ -608,6 +630,36 @@ def cmd_take(a) -> None:
         session.typing_start(r["chat"])
     print(f"{asks.name_of(r)} is yours until {time.strftime('%H:%M:%S', time.localtime(r['until']))}: answer by "
           f"then, or take it again")
+    if a.say:                                       # "Un instant, je vérifie.": a word under the hold, not the answer
+        if not r["recipient"]:
+            sys.exit("take --say: this item has nobody to say it to")
+        word = argparse.Namespace(to=r["recipient"], text=[a.say], picture=None, video=None, owner_asked=False,
+                                  before_send=None)
+        result = str(next(iter(_say(word).values()), ""))
+        if result.startswith("error"):
+            print(f"the word was not sent to {r['recipient']}: {result}; the hold stands", file=sys.stderr)
+            sys.exit(asks.EXIT_NOT_SENT)
+        print(f"said to {r['recipient']}: «{a.say[:80]}»")
+        session.typing_start(r["chat"])
+
+
+def cmd_close(a) -> None:
+    """A chat message that needs no answer ("merci", a mention said in passing): closed without a word, so that the
+    chat model does not answer it later. Kept in the row with the reason; not counted as left to the fallback."""
+    from diane import asks
+    led = Ledger()
+    r = asks.get(led, a.ask)
+    if r is None or r["kind"] != "message":
+        sys.exit(f"no message {a.ask} (diane pending shows the open ones)")
+    token = asks.claim(led, a.ask, "operator")
+    if token is None:
+        print(asks.refuse(led, a.ask, {"command": "close", "why": a.why}), file=sys.stderr)
+        sys.exit(asks.EXIT_ALREADY)
+    asks.finish(led, a.ask, token, "the operator", {"what": f"closed without an answer: {a.why}"[:300],
+                                                    "to": r["recipient"]})
+    from diane import session
+    session.typing_stop(r["chat"] or "")
+    print(f"{asks.name_of(r)} closed without an answer")
 
 
 SEEN = "pending-seen.json"      # DATA: when the operator last ran diane pending
@@ -858,7 +910,11 @@ def main() -> None:
     p.set_defaults(f=cmd_say)
     p = sub.add_parser("take", help="hold an open message (ASK) or look (--look N) a few minutes more")
     p.add_argument("ask", type=int, nargs="?"); p.add_argument("--look", type=int)
-    p.add_argument("--minutes", type=float, default=5); p.set_defaults(f=cmd_take)
+    p.add_argument("--minutes", type=float, default=5)
+    p.add_argument("--say", metavar="TEXT", help="a word to the person now, under the hold (not the answer)")
+    p.set_defaults(f=cmd_take)
+    p = sub.add_parser("close", help="a chat message (ASK) that needs no answer: closed without a word")
+    p.add_argument("ask", type=int); p.add_argument("--why", default="no answer needed"); p.set_defaults(f=cmd_close)
     p = sub.add_parser("pending", help="what is open for the operator, and what was answered without it")
     p.add_argument("--json", action="store_true"); p.set_defaults(f=cmd_pending)
     p = sub.add_parser("wait", help="block until an item for the operator is there, print it, end")

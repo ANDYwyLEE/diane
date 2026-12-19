@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import secrets
 import time
 
@@ -49,6 +50,7 @@ TAKE_MAX_MIN = 15.0         # `diane take` gives at most this many minutes at a 
 STREAK = 3                  # this many items in a row left to the fallback: one line for the developer
 STALE_S = 3600.0            # an open row older than this when the watcher meets it (Diane was down): closed unanswered
 EXIT_ALREADY = 3            # the exit code of an answer refused because another came first
+EXIT_NOT_SENT = 4           # the exit code of a message that did not go out (or may not have)
 ROLES = ("operator", "take", "fallback")
 
 
@@ -136,6 +138,25 @@ def sending(led, ask_id: int, token: str) -> bool:
     with led.lock:
         return led.db.execute("UPDATE asks SET sending=?, until=? WHERE id=? AND holder=? AND done IS NULL AND "
                               "sending IS NULL", (now, now + SEND_HOLD_S, int(ask_id), token)).rowcount == 1
+
+
+def unsend(led, ask_id: int, token: str) -> None:
+    """A send that surely did not go out (Telegram refused it, no connection): the row is open again, mark and hold
+    taken off; its time runs on, so the fallback answers it if nobody does."""
+    with led.lock:
+        led.db.execute("UPDATE asks SET holder=NULL, until=NULL, sending=NULL WHERE id=? AND holder=? AND done IS NULL",
+                       (int(ask_id), token))
+
+
+NOT_OUT = re.compile(r": 4\d\d\b|Errno (111|101|113|-2|-3|-5)\b|Connection refused|Name or service not known|"
+                     r"Temporary failure in name resolution|Network is unreachable|No route to host|^error: no channel|"
+                     r"cannot run |not configured|no token|no chat")
+
+
+def surely_not_sent(result: str) -> bool:
+    """A send's "error: ..." that says it did not go out: Telegram answered with a refusal (4xx), or there was no
+    connection at all. A timeout, a server error after the retry, or a command that failed may have delivered."""
+    return bool(NOT_OUT.search(result or ""))
 
 
 def finish(led, ask_id: int, token: str, by: str, outcome: dict) -> bool:

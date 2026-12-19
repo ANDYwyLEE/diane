@@ -330,7 +330,7 @@ program and its generic defaults; your site lives in Diane's data folder (`DATA/
 
 Diane before 2026-12-19 kept its copies of `cameras.ini` in `DATA/backups/`, where an operator agent can read them;
 the hosted session's deny rules now name that folder, but its `.claude/settings.json` is written only once: add
-`Read(//path/to/DATA/backups/**)` there by hand, and move the old copies into `~/.config/diane/backups/` (or delete
+`Read(//path/to/DATA/backups/cameras.ini*)` there by hand, and move the old copies into `~/.config/diane/backups/` (or delete
 them) yourself.
 
 `DIANE_DATA` names another data folder. The secrets stay apart from it on purpose: Diane's session writes in its

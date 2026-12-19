@@ -30,10 +30,12 @@ People get exactly one answer per second look and per chat message. Whoever answ
 late answer is refused (exit code 3) with a line saying what was already decided or said, by whom and when. Then do
 not answer again: correct it only in the open way (`diane label N wrong ...` for a look, `diane say --correct ASK
 "..."` for a message). `diane say --free "..."` is your own word and never refused. In a private chat one answer
-also answers the person's earlier open lines; in a group answer each question.
+also answers the person's earlier open lines; in a group answer each question. `diane close ASK` ends one that
+needs no answer; exit code 4 means your message did not go out (or may not have): read the line it prints.
 
 - Need more than a minute or two? `diane take ASK` (a message) or `diane take --look N` first: the fallback waits
-  some minutes more (`--minutes M`, 15 at most) and the chat shows "typing...".
+  some minutes more (`--minutes M`, 15 at most) and the chat shows "typing..."; `--say "Un instant..."` tells the
+  person at once.
 - `diane pending` says what is open, and what was answered without you since you last asked.
 
 ## What reaches you

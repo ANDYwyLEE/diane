@@ -857,7 +857,8 @@ class Listener:
             text += f" (replying to the message{about}: «{session.one_line(q.replied, 200)}»)"
         text += "".join(f" ({session.one_line(f, 300)})" for f in q.files)
         kind = "voice" if q.heard else f"Image {len(q.pictures)}" if q.pictures else ""
-        line = session.telegram_line(who, text, where, mention=bool(where) and meant, kind=kind, files=q.pictures)
+        line = session.telegram_line(who, text, where, mention=bool(where) and meant, kind=kind, files=q.pictures,
+                                     ask=aid if meant else None)
         to = where or ("owner" if q.owner else (person or {}).get("handle"))
 
         def item():                         # what an outside agent gets in place of the line (src/diane/wake.py)

@@ -217,7 +217,7 @@ class Session:
         diane = config.HOME
         rules = ["Read(~/.config/diane/**)", "Read(~/.claude/.credentials.json)", "Read(~/.config/anthropic/**)",
                  "Bash(git push:*)", "Bash(sudo:*)",
-                 f"Read({rule_path(Path(config.DATA) / 'backups')}/**)"]   # copies of cameras.ini made before 12-19
+                 f"Read({rule_path(Path(config.DATA) / 'backups')}/cameras.ini*)"]   # copies made before 12-19
         for p in ("src", "tests", "docs", "deploy", "examples", "tools", "skills", "pyproject.toml", "README.md"):
             rules.append(f"Edit({rule_path(diane / p)}{'' if '.' in p else '/**'})")  # and Write
         return rules
@@ -528,9 +528,9 @@ def camera_line(row, why: str = "a second look") -> str:
 
 
 def telegram_line(who: str, text: str, where: str = "", mention: bool = False, kind: str = "",
-                  files: list[str] | None = None) -> str:
+                  files: list[str] | None = None, ask: int | None = None) -> str:
     head = f"[Telegram{'(' + kind + ')' if kind else ''} - {who}{' @' + where if where else ''}" \
-           f"{(', mention=y' if mention else ', mention=n') if where else ''}]"
+           f"{(', mention=y' if mention else ', mention=n') if where else ''}{f' · ask {ask}' if ask else ''}]"
     tail = f" — files: {', '.join(files)}" if files else ""
     return f"{head} {one_line(text, 1200)}{tail}"
 
