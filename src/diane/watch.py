@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import queue
 import re
 import signal
@@ -163,14 +164,19 @@ class Diane:
         at the last look are kept in DATA (remember_played) and count as played at the next start. One of them that
         does not play then is said to be without a picture since that last look, and its wait runs from the first
         look of this run (the cameras may be started a moment after the watcher). When BLIND_SHARE or more of them
-        do not run at all, the house is blind: told after BLIND_AFTER_S instead."""
+        do not run at all, the house is blind: told after BLIND_AFTER_S instead. Such a camera missing from Sara's
+        list is forgotten only when it has been missing for camera_gone_after_s (one short reply of Sara's just
+        after a start would otherwise drop it from what is kept, for good)."""
         for cam in [c for c in self.gone if c not in rows]:
-            del self.gone[cam]
+            st = self.gone[cam]
+            if not st.get("before") or now - st.setdefault("missing", now) >= self.s.camera_gone_after_s:
+                del self.gone[cam]
         back = []
         for cam, r in rows.items():
             if not self.watched(cam):
                 continue
             st = self.gone.setdefault(cam, {"played": False, "since": None, "told": False})
+            st.pop("missing", None)
             if r.get("standby"):
                 st.update(since=None, told=False, last=None, before=None, start=False)
             elif r.get("running") and r.get("playing"):
@@ -185,7 +191,7 @@ class Diane:
                     else:               # "before": it played at the last look of the run before, not yet in this one
                         st.update(since=min(now, st.get("before") or now), wait=now)
                 st["start"] = bool(st.get("before")) and not r.get("running") and st.get("start", True)
-        waiting = {c: st for c, st in self.gone.items() if st["since"] is not None and not st["told"]}
+        waiting = {c: st for c, st in self.gone.items() if c in rows and st["since"] is not None and not st["told"]}
         at_start = [c for c, st in waiting.items() if st.get("start")]
         recalled = [c for c in self.recalled if c in rows and self.watched(c)]
         blind = bool(at_start) and len(at_start) >= BLIND_SHARE * len(recalled)
@@ -210,7 +216,10 @@ class Diane:
         played = {c: st["last"] for c, st in self.gone.items() if st["played"] and not st["told"] and st.get("last")}
         try:
             tmp = config.DATA / (PLAYED + ".tmp")
-            tmp.write_text(json.dumps({"t": now, "cameras": played}), encoding="utf-8")
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(json.dumps({"t": now, "cameras": played}))
+                f.flush()
+                os.fsync(f.fileno())    # read after a power cut: never an empty file where the list was
             tmp.replace(config.DATA / PLAYED)
         except OSError as e:
             log.info("cameras that played not kept: %s", e)
@@ -220,8 +229,12 @@ class Diane:
         try:
             kept = json.loads((config.DATA / PLAYED).read_text(encoding="utf-8"))["cameras"]
             kept = {str(c): float(t) for c, t in kept.items()}
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            return                      # the first start, or a file that is not what was written: as before
+        except FileNotFoundError:
+            return                      # the first start
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            log.warning("%s is not what the watcher wrote (%s): cameras that do not run now are not told",
+                        PLAYED, type(e).__name__)
+            return
         for cam, t in kept.items():
             self.gone.setdefault(cam, {"played": True, "since": None, "told": False, "last": t, "before": t})
         self.recalled = set(kept)

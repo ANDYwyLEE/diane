@@ -805,7 +805,7 @@ def test_cameras_that_played_before_a_restart_and_do_not_run_after_it_are_told(t
     when (nearly) none of them runs after about a minute, not five: the house is blind."""
     import json
     from diane import config, watch
-    assert tmp_path in config.DATA.parents
+    assert tmp_path.resolve() in config.DATA.resolve().parents
     d = skip_diane('[watch]\nskip = ["stream"]\n')
     d.session, d.gone, d.recalled, d.cam_info, d.cam_info_at = Heard(), {}, set(), {}, 1e12
     t0 = 1_800_000_000.0
@@ -861,10 +861,11 @@ def test_cameras_that_played_before_a_restart_and_do_not_run_after_it_are_told(t
     config.reload()
 
 
-def test_one_camera_of_many_that_does_not_run_after_a_restart_waits_like_any_other(tmp_path):
+def test_one_camera_of_many_that_does_not_run_after_a_restart_waits_like_any_other(tmp_path, monkeypatch, caplog):
     """One of four not running at the start is no blind house: told after camera_gone_after_s from the start, as
     without a picture since the last look before it. One that Sara runs again but that plays nothing: the same.
     A site's only camera not running at the start is the whole house: a minute. A file that is not ours: as before."""
+    import json
     from diane import config, watch
     d = skip_diane("")
     d.session, d.gone, d.recalled, d.cam_info, d.cam_info_at = Heard(), {}, set(), {}, 1e12
@@ -901,11 +902,38 @@ def test_one_camera_of_many_that_does_not_run_after_a_restart_waits_like_any_oth
     n.camera_state({"gate": cam(running=False, playing=None)}, t1 + 60)
     assert n.session.lines and n.session.lines[0].startswith("[Diane] camera without a picture: gate since ")
     assert "its Sara process ended" in n.session.lines[0]
-    # what is in DATA is not what the watcher wrote: the start goes on as if nothing were kept
+    # Sara's list comes short at the first look after the start (one reply): the cameras kept are not dropped for it
+    d.camera_state({c: cam() for c in names}, t0)
+    n = restarted(d, "")
+    dead = {c: cam(running=False, playing=None) for c in names}
+    n.camera_state({"gate": dead["gate"]}, t1)
+    assert sorted(json.loads((config.DATA / watch.PLAYED).read_text(encoding="utf-8"))["cameras"]) == sorted(names)
+    n.camera_state(dead, t1 + 60)
+    n.camera_state(dead, t1 + 120)
+    assert len(n.session.lines) == 1 and n.session.lines[0].startswith("[Diane] 4 cameras without a picture since ")
+    # ... but one that Sara no longer lists at all is forgotten after camera_gone_after_s, without a word
+    d.camera_state({c: cam() for c in names}, t0)
+    n = restarted(d, "")
+    rows = {c: cam() for c in names if c != "coop"}
+    for t in (0, 60, 240, 300, 360):
+        n.camera_state(rows, t1 + t)
+    assert n.session.lines == [] and "coop" not in n.gone
+    assert "coop" not in json.loads((config.DATA / watch.PLAYED).read_text(encoding="utf-8"))["cameras"]
+    # the file is on the disk before it takes the old one's place (it is read after a power cut)
+    synced = []
+    monkeypatch.setattr(watch.os, "fsync", lambda fd: synced.append(fd))
+    n.camera_state(rows, t1 + 420)
+    assert len(synced) == 1
+    # what is in DATA is not what the watcher wrote: the start goes on as if nothing were kept, and says so
     for text in ("", "[]", '{"cameras": [1]}', '{"cameras": {"gate": "x"}}', "{"):
         (config.DATA / watch.PLAYED).write_text(text, encoding="utf-8")
+        caplog.clear()
         n = restarted(d, "")
         assert n.recalled == set() and n.gone == {}, text
+        assert any("is not what the watcher wrote" in r.getMessage() for r in caplog.records), text
+    (config.DATA / watch.PLAYED).unlink()
+    caplog.clear()
+    assert restarted(d, "").recalled == set() and not caplog.records      # the first start: nothing to say
     (config.DATA / "diane.toml").unlink()
     config.reload()
 
