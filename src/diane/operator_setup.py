@@ -375,17 +375,22 @@ def setup(form: str | None = None, model: str | None = None, effort: str | None 
     return out
 
 
+def waiting_now() -> bool:
+    """A `diane wait` runs at this moment. Stricter than the watcher's own `listening`, which also counts one that
+    ended lately: after a restart that would be the session before."""
+    from . import wake
+    from .read import lock_held
+    return lock_held(wake.WAIT_LOCK)
+
+
 def check(form: str, wait_s: float) -> str:
     """Wait until the operator listens (console), or its host runs (hosted); what is missing if not."""
-    from . import wake as wake_mod
     if form == "listen":
         return "now start `diane wait` in the background in the agent (the skill file says how)"
     if form == "console" and sys.platform == "darwin" and not service.loaded(service.CONSOLE):
         return "not started yet: it starts when the owner logs in at this Mac; then `diane operator status`"
     t0 = time.time()
     while time.time() - t0 < wait_s:
-        if form == "console" and wake_mod.listening():
-            return "checked: the operator listens (diane wait runs)"
         if form == "hosted" and session.Session().alive():
             return "checked: the hosted session runs"
         if form == "console":
@@ -393,6 +398,8 @@ def check(form: str, wait_s: float) -> str:
             foot = "\n".join([ln for ln in screen.splitlines() if ln.strip()][-12:])      # the launcher's words
             if re.search(r"rust this folder|Do you trust the files|Please run /login|Select login method", foot):
                 return f"waiting for the owner: a question on the console's screen (tmux -L {TMUX} attach)"
+            if waiting_now():
+                return "checked: the operator listens (diane wait runs)"
         time.sleep(2)
     return (f"not yet listening after {wait_s:.0f} s: `diane operator status`, and the screen "
             f"(tmux -L {TMUX} attach)" if form == "console" else

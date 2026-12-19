@@ -59,6 +59,7 @@ def op(tmp_path, monkeypatch):
     monkeypatch.setattr(o, "WINDOWS", False)
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(wake, "listening", lambda: True)
+    monkeypatch.setattr(o, "waiting_now", lambda: True)
     o.ran, o.there, o.service = ran, there, service
     return o
 
@@ -228,6 +229,20 @@ def test_the_console_resumes_the_hosted_conversation(op, tmp_path):
     mine = tmp_path / "session" / ".operator" / "session-id"
     assert mine.read_text(encoding="utf-8").strip() == "8b90de39-b1b3-475c-a0de-029a86c48154"
     assert any("resumes" in ln for ln in lines)
+
+
+def test_a_question_on_the_console_s_screen_is_the_owner_s(op, monkeypatch):
+    real = op.run
+
+    def dialog(cmd, timeout=60):
+        r = real(cmd, timeout)
+        if cmd[1:4] == ["-L", "diane-operator", "capture-pane"]:
+            r.stdout = " Accessing workspace:\n ❯ No, exit\n   Yes, I trust this folder\n enter to confirm\n"
+        return r
+
+    monkeypatch.setattr(op, "run", dialog)
+    lines = op.setup("console", wait_s=1)           # a `diane wait` of the session before still counts for nothing
+    assert lines[-1].startswith("waiting for the owner: a question on the console's screen")
 
 
 def test_status_says_the_form_and_what_runs(op):
