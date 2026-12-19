@@ -8,10 +8,10 @@
 #
 # MODEL is a model name Claude Code takes (empty: its default); EFFORT defaults to high (empty: none given).
 #
-# FOLDER is the operator's folder: its CLAUDE.md (the owner's agent writes it from skills/diane-operator/SKILL.md;
-# this script never writes into it), and .claude/settings.json, which carries the deny rules (secrets, Diane's code,
-# git push, sudo; `diane session` writes the same rules for its hosted session). Answers no dialog: the first time, the
-# owner attaches once and answers the folder's trust question himself.
+# FOLDER is the operator's folder: its CLAUDE.md (the owner's agent writes it from skills/diane-operator/SKILL.md),
+# and .claude/settings.json, which carries the deny rules (secrets, Sara's cameras.ini, Diane's code, git push, sudo):
+# when it is missing this script writes it from `diane session deny`, the hosted session's rules; one that is there is
+# never written over. Answers no dialog: the first time, the owner attaches once and answers the trust question himself.
 # Environment: DIANE_TMUX (the tmux socket's name, default diane-operator), DIANE_REMOTE_CONTROL=1 (Remote Control on;
 # off by default), DIANE_BOOT (the first words of a fresh conversation).
 set -u
@@ -22,6 +22,11 @@ sock=${DIANE_TMUX:-diane-operator}
 state="$folder/.operator"
 boot=${DIANE_BOOT:-"[Diane] You start as Diane's operator: read CLAUDE.md, run diane rules and diane pending, then run diane wait in the background."}
 mkdir -p "$state" && chmod 700 "$state"
+if [ ! -s "$folder/.claude/settings.json" ]; then
+    mkdir -p "$folder/.claude"
+    diane session deny > "$folder/.claude/settings.json.tmp" && mv "$folder/.claude/settings.json.tmp" "$folder/.claude/settings.json" \
+        || { echo "operator-session: no deny rules for $folder (diane session deny failed): not started" >&2; exit 2; }
+fi
 
 # One process per conversation: a second launcher (a second unit, a hand start) stops here.
 exec 9>"$state/lock"

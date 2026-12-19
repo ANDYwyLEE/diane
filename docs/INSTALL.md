@@ -267,8 +267,9 @@ agent runs `diane wait` in the background ([WAKE.md](WAKE.md#listening-instead-o
 interactive Claude Code session the owner can also use as his console:
 [examples/operator-session.sh](../examples/operator-session.sh) and the unit beside it. Its folder holds the agent's
 `CLAUDE.md` (written by the agent from the skill file) and `.claude/settings.json` with the deny rules (secrets,
-Diane's code, `git push`, `sudo`) and a SessionStart hook that runs `diane pending` and reminds it to start
-`diane wait` again after a compaction. The owner attaches once (`tmux -L diane-operator attach`) to answer the
+Sara's `cameras.ini` and the copies beside it, Diane's code, `git push`, `sudo`; the launcher writes it from
+`diane session deny` when it is missing, never over one that is there). After a compaction or a restart the skill
+has the agent run `diane pending` and start `diane wait` again. The owner attaches once (`tmux -L diane-operator attach`) to answer the
 folder's trust question; the launcher answers no dialog.
 
 If the agent tells people itself, leave `[notify]` without automatic channels (or give each different people), so
@@ -329,8 +330,10 @@ program and its generic defaults; your site lives in Diane's data folder (`DATA/
 | `models/`, `venv/`, `venv-detect/` | downloaded weights, environments | no |
 
 Diane before 2026-12-19 kept its copies of `cameras.ini` in `DATA/backups/`, where an operator agent can read them;
-the hosted session's deny rules now name that folder, but its `.claude/settings.json` is written only once: add
-`Read(//path/to/DATA/backups/cameras.ini*)` there by hand, and move the old copies into `~/.config/diane/backups/` (or delete
+the hosted session's deny rules now name that folder and Sara's own `cameras.ini` (passwords; the watcher and
+`sara` read it, the session never needs to), but its `.claude/settings.json` is written only once: add
+`Read(//path/to/DATA/backups/cameras.ini*)`, `Read(//path/to/sara/cameras.ini*)` and
+`Read(//path/to/sara/backups/**)` there by hand, and move the old copies into `~/.config/diane/backups/` (or delete
 them) yourself.
 
 `DIANE_DATA` names another data folder. The secrets stay apart from it on purpose: Diane's session writes in its

@@ -7,6 +7,8 @@
 [Unit]
 Description=Diane's operator (an interactive Claude Code session in tmux)
 After=network-online.target
+# Never two of her on one folder: with the hosted session's folder, starting one unit stops the other
+# Conflicts=diane-session.service
 StartLimitIntervalSec=600
 StartLimitBurst=5
 

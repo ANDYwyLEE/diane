@@ -22,7 +22,7 @@
   diane telegram-setup [--wait S] after writing to your bot once (or while waiting S s for it): saves the chat
                                   id (never shown) for [notify]
   diane prune                     deletes pictures and media older than the settings keep
-  diane session start|stop|status|screen|send TEXT   Diane's session: one lasting Claude Code session that takes
+  diane session start|stop|status|screen|send TEXT|deny   Diane's session: one lasting Claude Code session that takes
                                   the second looks and the chat (src/diane/session.py; `session run` is its host, for
                                   a service)
   diane mcp                       the read-only tools of an MCP server on standard input and output, for the
@@ -791,7 +791,9 @@ def cmd_dev(a) -> None:
 def cmd_session(a) -> None:
     from diane import session
     se = session.Session()
-    if a.action == "start":
+    if a.action == "deny":                  # an operator folder's .claude/settings.json (examples/operator-session.sh)
+        print(json.dumps({"permissions": {"deny": se.denied()}}, indent=2))
+    elif a.action == "start":
         print(se.start())
     elif a.action == "run":                 # the host, in the foreground: what a service runs
         held = config.hold("session.lock")
@@ -924,7 +926,7 @@ def main() -> None:
     p = sub.add_parser("dev", help="the session's word to Diane's developer (TEXT, or - for standard input)")
     p.add_argument("text", nargs="+"); p.set_defaults(f=cmd_dev)
     p = sub.add_parser("session", help="Diane's session (run: its host, in the foreground)")
-    p.add_argument("action", choices=["start", "stop", "status", "screen", "send", "run"])
+    p.add_argument("action", choices=["start", "stop", "status", "screen", "send", "run", "deny"])
     p.add_argument("text", nargs="*"); p.set_defaults(f=cmd_session)
     a = ap.parse_args(time_values(sys.argv[1:]))
     from diane import words

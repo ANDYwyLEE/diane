@@ -164,6 +164,7 @@ def test_a_group_hears_from_the_session_only_soon_after_a_question_there():
 def test_the_sessions_first_notes_and_what_it_is_denied(tmp_path):
     from diane import session
     s = settings(tmp_path)
+    s.sara_ini = str(tmp_path / "sara" / "cameras.ini")
     se = session.Session(s)
     se.prepare()
     notes = (tmp_path / "session" / "CLAUDE.md").read_text(encoding="utf-8")
@@ -175,6 +176,8 @@ def test_the_sessions_first_notes_and_what_it_is_denied(tmp_path):
     assert "Read(~/.config/diane/**)" in deny and "Bash(git push:*)" in deny
     assert any(r.startswith("Edit(//") and r.endswith("/src/**)") for r in deny)
     assert any(r.endswith("/pyproject.toml)") for r in deny)
+    ini = session.rule_path(tmp_path / "sara" / "cameras.ini")             # Sara's camera passwords, its copies
+    assert f"Read({ini}*)" in deny and f"Read({ini[:-len('cameras.ini')]}backups/**)" in deny
     (tmp_path / "session" / "CLAUDE.md").write_text("# mine now", encoding="utf-8")
     se.prepare()                                                           # never written over
     assert (tmp_path / "session" / "CLAUDE.md").read_text(encoding="utf-8") == "# mine now"
@@ -374,3 +377,19 @@ def test_a_fallback_that_fails_is_asked_again_a_minute_later_and_answered_once(t
     d.session_answers(now=t + 2 + asks.RETRY_S)
     d.session_answers(now=t + 3 + asks.RETRY_S)
     assert len(tries) == 2 and len(after) == 1 and asks.get(led, a)["answered_by"] == "the operator's model"
+
+
+def test_session_deny_prints_the_rules_an_operator_folder_takes(tmp_path, monkeypatch, capsys):
+    """examples/operator-session.sh writes a missing .claude/settings.json from it: the hosted session's rules."""
+    from diane import cli, config
+    config.DATA.mkdir(parents=True, exist_ok=True)
+    (config.DATA / "diane.toml").write_text(f'[sara]\nini = "{(tmp_path / "s" / "cameras.ini").as_posix()}"\n',
+                                            encoding="utf-8")
+    config.reload()
+    monkeypatch.setattr(sys, "argv", ["diane", "session", "deny"])
+    cli.main()
+    deny = json.loads(capsys.readouterr().out)["permissions"]["deny"]
+    assert "Read(~/.config/diane/**)" in deny and "Bash(sudo:*)" in deny
+    assert any(r.startswith("Read(//") and r.endswith("/s/cameras.ini*)") for r in deny)
+    (config.DATA / "diane.toml").unlink()
+    config.reload()

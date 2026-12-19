@@ -218,6 +218,11 @@ class Session:
         rules = ["Read(~/.config/diane/**)", "Read(~/.claude/.credentials.json)", "Read(~/.config/anthropic/**)",
                  "Bash(git push:*)", "Bash(sudo:*)",
                  f"Read({rule_path(Path(config.DATA) / 'backups')}/cameras.ini*)"]   # copies made before 12-19
+        try:                    # Sara's camera file and copies beside it: passwords; the watcher and sara read it
+            ini = Path(self.s.ini_path).expanduser()
+            rules += [f"Read({rule_path(ini)}*)", f"Read({rule_path(ini.parent / 'backups')}/**)"]
+        except Exception:       # Sara not there to say where: the rule waits for the next folder
+            pass
         for p in ("src", "tests", "docs", "deploy", "examples", "tools", "skills", "pyproject.toml", "README.md"):
             rules.append(f"Edit({rule_path(diane / p)}{'' if '.' in p else '/**'})")  # and Write
         return rules
