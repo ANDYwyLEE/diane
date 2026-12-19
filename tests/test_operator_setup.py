@@ -144,7 +144,9 @@ def test_a_unit_that_says_the_same_and_runs_is_left_running(op):
 
 
 def test_the_way_back_to_the_hosted_form(op, tmp_path):
-    op.setup("console", wait_s=1)
+    op.setup("console", model="claude-haiku-5-5", effort="low", wait_s=1)
+    assert toml(op)["session"]["model"] == "claude-haiku-5-5" and toml(op)["session"]["effort"] == "low"
+    assert "session claude-haiku-5-5 low" in op.service.file("diane-operator").read_text(encoding="utf-8")
     op.there["active"].add("diane-operator.service")
     op.service.file("diane").write_text("[Unit]\n", encoding="utf-8")
     from diane import session

@@ -327,6 +327,10 @@ def setup(form: str | None = None, model: str | None = None, effort: str | None 
 
     values = {"enabled": form == "hosted", "listen": form in ("console", "listen"),
               "wake": wake if form == "wake" else None}
+    if model is not None:                       # asked for here: kept in [session], where both forms read them
+        values["model"] = model
+    if effort is not None:
+        values["effort"] = effort
     changed, copy, said = write_settings(values, dry)
     if changed and not dry:
         s = config.reload()

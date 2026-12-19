@@ -979,8 +979,8 @@ def main() -> None:
     p.add_argument("--form", choices=["console", "hosted", "listen", "wake"],
                    help="console: Claude Code in tmux (Linux); hosted: Claude Code fed by Diane (any system); "
                         "listen/wake: another agent (default: this system's)")
-    p.add_argument("--model", help="the operator's model (default: [session] model)")
-    p.add_argument("--effort", help="its effort (default: [session] effort)")
+    p.add_argument("--model", help="the operator's model, written to [session] model (default: what is there)")
+    p.add_argument("--effort", help="its effort, written to [session] effort (default: what is there)")
     p.add_argument("--remote-control", metavar="NAME", help="console: Remote Control on, shown as NAME")
     p.add_argument("--wake", nargs="+", metavar="ARG", help="wake: the command that hands a wake to the agent")
     p.add_argument("--no-restart", action="store_true", help="leave the watcher running as it is")
