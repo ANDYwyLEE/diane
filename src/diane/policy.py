@@ -1,5 +1,5 @@
 """Each camera's policy: what Diane looks at, what it leaves out for free, and what it tells the observer.
-The operator rewrites it; every change is in the ledger. Kept in data/policy.json (not in git: it changes)."""
+The operator rewrites it; every change is in the ledger. Kept in DATA/policy.json (not in git: it changes)."""
 from __future__ import annotations
 
 import copy
@@ -175,7 +175,7 @@ class Policy:
 
 
 # -- the owner's notes: facts about a camera in the owner's words, in any language (a spider on the lens, a party
-# tonight, a delivery every morning). Kept in data/owner.json apart from the policy: the operator reads them and
+# tonight, a delivery every morning). Kept in DATA/owner.json apart from the policy: the operator reads them and
 # cannot change them, and `diane note` edits them while Diane runs (read again when the file changes).
 _owner = {"mtime": None, "data": {}}
 

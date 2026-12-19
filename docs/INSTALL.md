@@ -43,7 +43,7 @@ Linux:
 ```
 git clone https://github.com/ANDYwyLEE/diane && cd diane
 python3 -m venv venv && venv/bin/pip install -e .
-mkdir -p data && cp examples/diane.example.toml data/diane.toml
+venv/bin/diane init
 ```
 
 macOS, with the Python 3.12 of MacPorts that Sara's install puts in `/opt/local/bin` (Apple's own `python3` is 3.9:
@@ -53,7 +53,7 @@ there `pip` finds no `anthropic` it can install):
 export PATH=/opt/local/bin:$PATH
 git clone https://github.com/ANDYwyLEE/diane && cd diane
 python3.12 -m venv venv && venv/bin/pip install -e .
-mkdir -p data && cp examples/diane.example.toml data/diane.toml
+venv/bin/diane init
 ```
 
 Windows, in a Command Prompt (`cmd`; PowerShell 5 does not take `&&`: over ssh Windows opens PowerShell unless the
@@ -63,12 +63,14 @@ the Microsoft Store there):
 ```
 git clone https://github.com/ANDYwyLEE/diane && cd diane
 py -3.13 -m venv venv && venv\Scripts\pip install -e .
-mkdir data && copy examples\diane.example.toml data\diane.toml
+venv\Scripts\diane init
 ```
 
 `pip install -e .` installs Diane in the venv as the command `diane`, with the venv's Python:
-`venv/bin/diane` (Windows: `venv\Scripts\diane`, in cmd and PowerShell alike). The code stays in this folder, beside
-its `data/` (the code is in `src/diane/`), so a `git pull` updates it. Every `diane ...` below means that command.
+`venv/bin/diane` (Windows: `venv\Scripts\diane`, in cmd and PowerShell alike). The code stays in this folder (in `src/diane/`),
+so a `git pull` updates it. `diane init` writes the settings file, `diane.toml`, from the example into Diane's data
+folder, where everything Diane writes goes: `~/.local/share/diane` on Linux, `~/Library/Application Support/diane` on
+macOS, `%LOCALAPPDATA%\diane` on Windows (written `DATA/` below). Every `diane ...` below means that command.
 To call it as `diane` from anywhere, put a link in `~/.local/bin`, the folder for one's own commands (Linux puts it on
 the `PATH` at login when it exists; macOS needs it added): `ln -s "$PWD/venv/bin/diane" ~/.local/bin/diane`. Or, in place
 of the venv lines, `uv tool install -e .` (or `pipx install -e .`): that makes a venv of its own and puts `diane` in
@@ -89,7 +91,7 @@ python3 -m venv venv-detect && venv-detect/bin/pip install -r requirements-detec
 
 ## 3. Describe your site
 
-In `data/diane.toml`, `[site]`:
+In `DATA/diane.toml`, `[site]`:
 
 Ask the owner, and write their answers, in their words:
 
@@ -164,7 +166,7 @@ To check that the subscription answers: `venv/bin/diane ask "What does camera ID
 Steps 1 to 3 were run on the Windows PC above (2026-12-18): the lines in cmd and in PowerShell, then the test
 message and a picture with its clip as one album to the owner's private chat; step 1's macOS line on the iMac.
 
-Telegram can wait: without a channel, what would be sent goes to `data/alerts.jsonl` only (the run's first line
+Telegram can wait: without a channel, what would be sent goes to `DATA/alerts.jsonl` only (the run's first line
 says "channels none"), and there is no chat.
 
 Another app: a `type = "command"` channel runs any program with the message (ntfy, Slack's webhook, e-mail). The
@@ -178,12 +180,12 @@ venv/bin/diane run
 ```
 
 On Windows: `venv\Scripts\diane run --dry`. In the background, for an agent:
-`nohup venv/bin/diane run --dry > data/run.log 2>&1 &` (stop it by its pid). A dry run shows the install whole without a model: Diane
+`nohup venv/bin/diane run --dry > DATA/run.log 2>&1 &` (stop it by its pid). A dry run shows the install whole without a model: Diane
 follows Sara's events, takes their pictures and fills the ledger (`diane status`), and calls no model; it ran so,
 with the example settings as they are, on the iMac and the Windows PC above. With both roles on `claude-code` (signed in there by the owner) the same machines answered `diane ask` on a camera's still through Opus in 4 to 5 seconds and gave Haiku's first look to live events.
 
 A good dry run: events arrive as something moves (`diane status`: "dry run" counts above zero after a few
-minutes of motion), pictures appear under `data/pictures/DAY/CAMERA/`, and nothing is looked at (`diane last` is
+minutes of motion), pictures appear under `DATA/pictures/DAY/CAMERA/`, and nothing is looked at (`diane last` is
 empty: no model was asked). Without venv-detect every command warns that its Python is missing: set `[vision]
 enabled = false`, or install it.
 
@@ -199,7 +201,7 @@ signed in by the owner (if you are Claude Code, the sign-in you run on is that o
 and Windows alike. Diane finds Claude Code on the `PATH` or in `~/.local/bin` (Windows too), `/opt/local/bin`,
 `/opt/homebrew/bin`, `/usr/local/bin`.
 
-1. In `data/diane.toml`, the table `[session]` with `enabled = true` (the example file shows every setting). Two
+1. In `DATA/diane.toml`, the table `[session]` with `enabled = true` (the example file shows every setting). Two
    Dianes on one machine each need their own `folder`.
 2. Start it. On Linux, as a service that starts at boot:
 
@@ -255,21 +257,24 @@ The owner says it in the chat; a model writes it down:
 ## What stays on your machine
 
 Nothing that names your place, its people, an address, an id or a token goes into git. The repository holds the
-program and its generic defaults; your site lives in `data/` and `~/.config/diane/`, both outside it.
+program and its generic defaults; your site lives in Diane's data folder (`DATA/`) and `~/.config/diane/`, both outside it.
 
 | where | what | in git |
 |---|---|---|
 | this repository | the code, the generic defaults (`src/diane/config.py`), the prompts, Diane's words in English, Korean and French, the example settings, the docs, tests with made-up cameras | yes |
-| `data/diane.toml` (or `DIANE_CONFIG`) | your settings: the site's description and language, severity guide, cameras never to touch, models, budget, channels, chat | no |
-| `data/policy.json` | each camera's policy (regions, instructions, severity guide, trackers' words), written by the operator (Diane) | no |
-| `data/owner.json` | your notes | no |
-| `data/ledger.sqlite3` | events, verdicts, episodes, reviews, changes, labels, spend | no |
-| `data/pictures/`, `data/media/`, `data/reports/` | pictures, each episode's keepsake, the daily pages | no |
-| `data/words/` | Diane's words in your other languages (yours to correct) | no |
-| `data/chat*`, `data/notify-sent.jsonl`, `data/alerts.jsonl`, `data/quota.json` | the chat's state, sent messages' references, alerts, the subscription's state | no |
+| `DATA/diane.toml` (or `DIANE_CONFIG`) | your settings: the site's description and language, severity guide, cameras never to touch, models, budget, channels, chat | no |
+| `DATA/policy.json` | each camera's policy (regions, instructions, severity guide, trackers' words), written by the operator (Diane) | no |
+| `DATA/owner.json` | your notes | no |
+| `DATA/ledger.sqlite3` | events, verdicts, episodes, reviews, changes, labels, spend | no |
+| `DATA/pictures/`, `DATA/media/`, `DATA/reports/` | pictures, each episode's keepsake, the daily pages | no |
+| `DATA/words/` | Diane's words in your other languages (yours to correct) | no |
+| `DATA/chat*`, `DATA/notify-sent.jsonl`, `DATA/alerts.jsonl`, `DATA/quota.json` | the chat's state, sent messages' references, alerts, the subscription's state | no |
 | `~/.config/diane/` (chmod 600) | the bot's token, chat ids, owners, the people list | no |
 | Sara's `cameras.ini` | the cameras and their addresses: Sara's file; Diane edits only motion regions, with your leave | no |
 | `models/`, `venv/`, `venv-detect/` | downloaded weights, environments | no |
 
-`DIANE_DATA` moves `data/` elsewhere. A fork of Diane for another site needs no change in the code: only its own
-`data/diane.toml` and files.
+`DIANE_DATA` names another data folder. The secrets stay apart from it on purpose: Diane's session writes in its
+data folder (the settings, the policy) and never reads `~/.config/diane/`. A checkout whose `data/` holds the site
+(Diane before 2026-12-19) keeps using it until `diane migrate` moves it to the data folder: stop Diane and its session
+first; `diane migrate --dry-run` shows what moves. A fork of Diane for another site needs no change in the code:
+only its own `DATA/diane.toml` and files.

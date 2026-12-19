@@ -1,6 +1,6 @@
-"""What Diane tells the owner: a report file per day (data/reports/DAY.md) that grows as things happen, a gallery
-page per day (data/reports/DAY.html: each real episode's picture and clips, opened straight from the disk), the
-morning summary of the night, and alerts that cannot wait (data/alerts.jsonl; the channels in src/diane/notify.py)."""
+"""What Diane tells the owner: a report file per day (DATA/reports/DAY.md) that grows as things happen, a gallery
+page per day (DATA/reports/DAY.html: each real episode's picture and clips, opened straight from the disk), the
+morning summary of the night, and alerts that cannot wait (DATA/alerts.jsonl; the channels in src/diane/notify.py)."""
 from __future__ import annotations
 
 import json
@@ -77,7 +77,7 @@ article img{width:100%;aspect-ratio:16/9;object-fit:contain;background:#000;disp
 
 def gallery(ledger, day: str | None = None) -> Path:
     """The day's page of real episodes, newest first: picture, label, report, clips (relative links, so the page
-    and data/media open from the disk or any static server)."""
+    and DATA/media open from the disk or any static server)."""
     day = day or day_of()
     t0 = time.mktime(time.strptime(day, "%Y-%m-%d"))
     eps = ledger.q("SELECT * FROM episodes WHERE family='real' AND status='closed' AND t_start BETWEEN ? AND ? "

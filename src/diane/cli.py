@@ -9,7 +9,7 @@
   diane policy [CAMERA]           the policy now
   diane note CAMERA [TEXT...]     the owner's facts about a camera (* for all); --clear N removes one
   diane keep EPISODE... | --day DAY   make (again) a real episode's picture, clip and timelapse; the day's gallery
-  diane gallery [DAY]             the day's page of real episodes (data/reports/DAY.html)
+  diane gallery [DAY]             the day's page of real episodes (DATA/reports/DAY.html)
   diane notify-test               a test message on every channel of [notify]
   diane send [--channel NAME | --person HANDLE] TEXT [--picture P] [--video V]   a message now: on every
                                   automatic channel, the one named (also one with auto = false), or to a person of
@@ -30,6 +30,8 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -269,7 +271,81 @@ def cmd_prune(a) -> None:
 
 def cmd_run(a) -> None:
     from diane.watch import Diane
+    held = config.hold("run.lock")
+    if held is None:
+        sys.exit(f"another `diane run` works on {config.DATA} already")
     Diane(dry=a.dry).run()
+
+
+def _move(a: Path, b: Path, left: list) -> None:
+    """a to b: a rename on one disk; a folder already at b takes what it lacks; the same file at both stays."""
+    b.parent.mkdir(parents=True, exist_ok=True)
+    if not b.exists() and not b.is_symlink():
+        shutil.move(str(a), str(b))
+    elif a.is_dir() and not a.is_symlink() and b.is_dir():
+        for c in sorted(a.iterdir()):
+            _move(c, b / c.name, left)
+        try:
+            a.rmdir()
+        except OSError:
+            pass
+    else:
+        left.append(a)
+
+
+def cmd_init(a) -> None:
+    """A first settings file, from examples/diane.example.toml, where Diane reads it."""
+    p = Path(os.environ.get("DIANE_CONFIG") or config.DATA / "diane.toml")
+    if p.exists():
+        print(f"{p} is there already")
+        return
+    p.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(config.HOME / "examples" / "diane.example.toml", p)
+    print(f"wrote {p} from examples/diane.example.toml: then the site, from the owner's words")
+
+
+def cmd_migrate(a) -> None:
+    """What the checkout's data/ kept (Diane before 2026-12-19) to Diane's data folder, once."""
+    old, new = config.OLD_DATA, config.data_dir()
+    if os.environ.get("DIANE_DATA"):
+        sys.exit(f"DIANE_DATA names Diane's folder ({config.DATA}): nothing to move")
+    if not config.kept_in_checkout():
+        print(f"nothing to move: Diane keeps its files in {new}")
+        return
+    for name in ("run.lock", "session.lock"):
+        h = config.hold(name)
+        if h is None:
+            sys.exit("stop Diane first (`diane run` and its session's host: on Linux `systemctl --user stop diane "
+                     "diane-session`), then run this again")
+        h.close()
+    left: list = []
+    for entry in sorted(old.iterdir()):
+        print(f"{'would move' if a.dry_run else 'moving'} {entry} -> {new / entry.name}", flush=True)
+        if not a.dry_run:
+            _move(entry, new / entry.name, left)
+    s = config.Settings.load((old if a.dry_run else new) / "diane.toml")
+    folder = Path(os.path.expanduser(s.session_folder))
+    earlier = Path.home() / ".local" / "share" / "diane" / "session"      # the session's folder on every system before
+    if folder == new / "session" and earlier != folder and earlier.is_dir():
+        print(f"{'would move' if a.dry_run else 'moving'} {earlier} -> {folder}")
+        if not a.dry_run:
+            _move(earlier, folder, left)
+    if a.dry_run:
+        return
+    try:
+        old.rmdir()
+    except OSError:
+        pass
+    notes = folder / "CLAUDE.md"                # the session's notes name the data folder: the new one now
+    if notes.is_file():
+        text = notes.read_text(encoding="utf-8")
+        moved = text.replace(old.as_posix(), new.as_posix()).replace(str(old), str(new))
+        if moved != text:
+            notes.write_text(moved, encoding="utf-8")
+            print(f"{notes}: names {new} now")
+    for x in left:
+        print(f"left where it is (that name is at the new place too): {x}")
+    print("done: start Diane and its session again")
 
 
 DECIDE_SYNTAX = ('diane decide N --confirmed|--rejected --severity 0-3 --label "..." --report "..." --message "..." '
@@ -377,6 +453,9 @@ def cmd_session(a) -> None:
     if a.action == "start":
         print(se.start())
     elif a.action == "run":                 # the host, in the foreground: what a service runs
+        held = config.hold("session.lock")
+        if held is None:
+            sys.exit(f"another host of Diane's session works on {config.DATA} already")
         sys.exit(session.Host(se).run())
     elif a.action == "stop":
         print(se.stop())
@@ -430,6 +509,9 @@ def main() -> None:
     p.add_argument("--wait", type=float, default=0, help="seconds to wait for the first message to the bot")
     p.set_defaults(f=cmd_telegram_setup)
     sub.add_parser("prune").set_defaults(f=cmd_prune)
+    sub.add_parser("init", help="a first settings file, from the example, in Diane's data folder").set_defaults(f=cmd_init)
+    p = sub.add_parser("migrate", help="move what the checkout's data/ kept (Diane before 2026-12-19) to Diane's data folder")
+    p.add_argument("--dry-run", action="store_true"); p.set_defaults(f=cmd_migrate)
     sub.add_parser("rules", help="how second looks and messages are weighed (for Diane's session)").set_defaults(f=cmd_rules)
     p = sub.add_parser("case", help="a second look's case: text and pictures"); p.add_argument("look", type=int)
     p.set_defaults(f=cmd_case)

@@ -1,5 +1,5 @@
 """The ledger: every event Diane saw, what it decided, what each model said and cost, every change it made.
-One SQLite file in data/; the test set grows in it (the owner's labels beside the models' verdicts)."""
+One SQLite file in DATA/; the test set grows in it (the owner's labels beside the models' verdicts)."""
 from __future__ import annotations
 
 import json

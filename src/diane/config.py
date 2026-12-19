@@ -2,8 +2,14 @@
 
 Everything has a generic default here, so a fresh install runs as it is. What belongs to one site (what the site is
 and what its owner wants watched, its severity guide, its animals, the cameras never to touch, which models to use,
-where messages go) lives in the owner's settings file, `data/diane.toml` (or DIANE_CONFIG), which is not in git.
+where messages go) lives in the site's settings file, `diane.toml` in Diane's data folder (or DIANE_CONFIG).
 `examples/diane.example.toml` shows every setting.
+
+Diane's data folder holds everything Diane and its session write, the settings file too (the session tunes it):
+~/.local/share/diane on Linux (XDG_DATA_HOME), ~/Library/Application Support/diane on macOS, %LOCALAPPDATA%\\diane
+on Windows. Secrets (tokens, chat ids, the people list) stay apart, in ~/.config/diane, which the session never
+reads. A checkout whose data/ holds them (Diane before 2026-12-19) keeps using it until `diane migrate`; DIANE_DATA
+names a folder of one's own for both.
 """
 from __future__ import annotations
 
@@ -11,12 +17,53 @@ import json
 import logging
 import os
 import shutil
+import sys
 import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
-HOME = Path(__file__).resolve().parents[2]      # the checkout (src/diane/ is the code): data/, venv-detect, tools
-DATA = Path(os.environ.get("DIANE_DATA", HOME / "data"))
+HOME = Path(__file__).resolve().parents[2]      # the checkout (src/diane/ is the code): venv-detect, tools
+OLD_DATA = HOME / "data"                        # where Diane kept its files before 2026-12-19
+
+
+def data_dir() -> Path:
+    """Diane's data folder of this user (above)."""
+    if os.name == "nt":
+        return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "diane"
+    xdg = os.environ.get("XDG_DATA_HOME")
+    if xdg and os.path.isabs(xdg):
+        return Path(xdg) / "diane"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "diane"
+    return Path.home() / ".local" / "share" / "diane"
+
+
+def kept_in_checkout() -> bool:
+    """Does the checkout's data/ still hold Diane's files, and the data folder none."""
+    mine = ("diane.toml", "ledger.sqlite3")
+    return any((OLD_DATA / f).is_file() for f in mine) and not any((data_dir() / f).is_file() for f in mine)
+
+
+DATA = Path(os.environ["DIANE_DATA"]) if os.environ.get("DIANE_DATA") else OLD_DATA if kept_in_checkout() else data_dir()
+
+
+def hold(name: str):
+    """A lock file in the data folder, held for as long as the caller runs (`diane run`: run.lock, the session's
+    host: session.lock): the open file, or None while another process holds it. `diane migrate` asks for both."""
+    DATA.mkdir(parents=True, exist_ok=True)
+    f = open(DATA / name, "a+")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return None
+    return f
 
 log = logging.getLogger("diane")
 
@@ -31,6 +78,23 @@ LANG_NAMES = {"en": "English", "ko": "Korean", "fr": "French", "de": "German", "
 def _sara_default() -> str:
     """The sara command: on PATH, else where Sara's install page puts it (~/sara; on Windows its sara.bat)."""
     return shutil.which("sara") or str(Path.home() / "sara" / ("sara.bat" if os.name == "nt" else "sara"))
+
+
+_PATHS: dict = {}
+
+
+def _sara_paths(command: str) -> dict:
+    """What `sara paths --json` says (asked once per command), {} where it says nothing."""
+    if command not in _PATHS:
+        import subprocess
+        try:
+            p = subprocess.run([command, "paths", "--json"], capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=60)
+            got = json.loads(p.stdout) if p.returncode == 0 else {}
+        except (OSError, ValueError, subprocess.SubprocessError):
+            got = {}
+        _PATHS[command] = got if isinstance(got, dict) and got.get("ok") else {}
+    return _PATHS[command]
 
 
 def venv_python(venv: Path) -> Path:
@@ -88,11 +152,11 @@ class Settings:
     sara_recent_minutes: float = 10.0       # what Sara's memory holds (its --recent), for clips of the last minutes
     # [media]: what is kept to show an event
     keep_pictures_days: int = 30            # every first look's pictures (sheets, stills, tracks)
-    keep_media_days: int = 365              # each real episode's picture and clips (data/media)
+    keep_media_days: int = 365              # each real episode's picture and clips (DATA/media)
     keep_false_clips: bool = False          # keep the tracking clip of a first look that found nothing real
     timelapse_from_s: float = 180.0         # an episode at least this long gets a timelapse
     timelapse_seconds: float = 30.0         # how long the timelapse plays
-    # [notify]: the owner's channels (src/diane/notify.py); none: messages go only to data/alerts.jsonl
+    # [notify]: the owner's channels (src/diane/notify.py); none: messages go only to DATA/alerts.jsonl
     notify: dict = field(default_factory=dict)
     # [chat]: Diane answers in its Telegram chats (src/diane/chat.py)
     chat: bool = False
@@ -117,7 +181,7 @@ class Settings:
     voice_api_key_env: str = "OPENAI_API_KEY"
     # Diane's session (src/diane/session.py): one lasting Claude Code session that takes the second looks and the chat
     session: bool = False                   # off: the one-shot questions only
-    session_folder: str = "~/.local/share/diane/session"   # its CLAUDE.md, journal, Claude Code settings and the
+    session_folder: str = field(default_factory=lambda: str(data_dir() / "session"))   # its CLAUDE.md, journal, Claude Code settings and the
                                             # host's files in run/ (never inside the repository)
     session_command: str | list[str] = "claude"   # Claude Code; a list for a command with its own arguments
     session_model: str = "claude-opus-5-5"
@@ -141,10 +205,14 @@ class Settings:
 
     @property
     def ini_path(self) -> str:
-        """sara_ini, else Sara's cameras.ini: beside ./sara, or in the folder that holds the venv when the command
-        is the venv's (`pip install -e .` makes venv/bin/sara, venv\\Scripts\\sara.exe; ~/.local/bin/sara links it)."""
+        """sara_ini, else the cameras.ini Sara reads (`sara paths --json`), else, with a Sara before 2026-12-19
+        that has no `paths`, the one in Sara's folder: beside ./sara, or the folder that holds the venv when the
+        command is the venv's (venv/bin/sara, venv\\Scripts\\sara.exe, a ~/.local/bin/sara that links it)."""
         if self.sara_ini:
             return self.sara_ini
+        told = _sara_paths(self.sara_command).get("config")
+        if told:
+            return told
         where = Path(self.sara_command).expanduser().resolve().parent
         if (where.parent / "pyvenv.cfg").is_file():
             where = where.parent.parent

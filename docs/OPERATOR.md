@@ -52,7 +52,7 @@ then the session and the handover. What only the owner does:
 
 ## The first weeks
 
-- Every morning: `diane morning`, the day's page (`data/reports/DAY.html`), `diane status` (spend, and the
+- Every morning: `diane morning`, the day's page (`DATA/reports/DAY.html`), `diane status` (spend, and the
   subscription's state), the log for errors.
 - Ask the owner what Diane got wrong. Record their words as notes (`diane note`) or labels (`diane label`).
 - Follow the per-camera policy changes (`diane policy CAMERA`, the ledger's `changes`); `diane review
@@ -83,7 +83,7 @@ An answer comes as a comment on the issue, and a fix as a new version: `git pull
 - **Secrets**: tokens, keys, chat and user ids, camera addresses, licence plates and the people list's names are
   never printed, written into notes, or sent anywhere. Save an id into its file without showing it. Report
   counts and shapes, not contents.
-- **Nothing of the site in git**: settings, policy, notes, people, ledger and media stay in `data/` and
+- **Nothing of the site in git**: settings, policy, notes, people, ledger and media stay in `DATA/` and
   `~/.config/diane/` ([what stays on your machine](INSTALL.md#what-stays-on-your-machine)).
 - **Cameras**: change or restart one only by its id, never one in `never_touch`.
 - **Tests never touch the site**: point `DIANE_DATA` and `DIANE_CONFIG` at a scratch folder.

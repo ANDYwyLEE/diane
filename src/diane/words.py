@@ -1,7 +1,7 @@
 """Diane's own words (reports, the gallery, the chat's fixed answers, the channels' marks), in any language.
 
 English, Korean and French come with Diane. For any other language in use (the site's, a channel's, a person's), the
-English words are translated once by the observer's model and kept in data/words/<code>.json, which the owner may edit
+English words are translated once by the observer's model and kept in DATA/words/<code>.json, which the owner may edit
 (a word whose {places} the translation changed stays English). The models write their own labels and reports in the
 site's language themselves; this is only Diane's fixed words."""
 from __future__ import annotations

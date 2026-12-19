@@ -1,9 +1,9 @@
 """What Diane keeps to show what happened.
 
-Every first look leaves pictures in data/pictures/DAY/CAMERA (Sara's sheet across the event, the full still, a zoom)
+Every first look leaves pictures in DATA/pictures/DAY/CAMERA (Sara's sheet across the event, the full still, a zoom)
 and the clip the trackers ran on (the event and 2 s around it, 10 pictures a second); the vision server adds the
 clip's best picture of its main thing (boxes drawn, an enlarged inset when the thing is small; for a flock the moment
-the most are in sight). When a real episode is over, its keepsake goes to data/media/DAY/epN/:
+the most are in sight). When a real episode is over, its keepsake goes to DATA/media/DAY/epN/:
 
   picture.jpg     the best picture of the look that shows the episode best
   clip.mp4        that look's clip

@@ -59,7 +59,7 @@ class Vision:
                                   text=True, encoding="utf-8", errors="replace", bufsize=1)
         line = self.p.stdout.readline()
         if not line.startswith("{") or not json.loads(line).get("ready"):
-            raise RuntimeError("the vision server did not start (data/vision.log)")
+            raise RuntimeError("the vision server did not start (DATA/vision.log)")
 
     def ask(self, req: dict) -> dict:
         with self.lock:

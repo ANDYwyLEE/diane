@@ -1,7 +1,7 @@
-# Diane's settings: copy to data/diane.toml (or point DIANE_CONFIG at it) and keep what you change.
+# Diane's settings: copy to DATA/diane.toml (or point DIANE_CONFIG at it) and keep what you change.
 # Everything left out takes the default shown here. Restart Diane after a change.
 # The owner's facts about single cameras ("a spider is on this lens", "a party tonight") are not kept here:
-#   diane note CAMERA "..."      (data/owner.json; every model reads them, the operator cannot change them)
+#   diane note CAMERA "..."      (DATA/owner.json; every model reads them, the operator cannot change them)
 
 [site]
 # What the site is and what you want watched, in your own words: every model reads this. Empty: a generic watch.
@@ -12,7 +12,7 @@ Delivery vans in the daytime are routine.
 """
 language = "en"                   # the site's language, a code (en, ko, fr, de, ...): what people read is written
                                   # in it. Diane's own words come in en, ko and fr; any other is translated once by
-                                  # the observer's model and kept in data/words/. Channels and people may have their own
+                                  # the observer's model and kept in DATA/words/. Channels and people may have their own
                                   # (docs/LANGUAGES.md)
 quiet_hours = "23:00-07:00"       # only what is urgent is told at once in these hours; the rest waits for the digest
 never_touch = []                  # cameras Diane never changes or restarts (e.g. one that streams live)
@@ -112,12 +112,12 @@ recent_minutes = 10               # what Sara's memory holds (its --recent): cli
 
 [media]
 keep_pictures_days = 30           # every first look's pictures
-keep_media_days = 365             # each real episode's picture, clip and timelapse (data/media)
+keep_media_days = 365             # each real episode's picture, clip and timelapse (DATA/media)
 keep_false_clips = false
 timelapse_from_s = 180            # an episode at least this long gets a timelapse
 timelapse_seconds = 30
 
-# Where messages go. None: only data/alerts.jsonl, the day's report and its gallery page (data/reports).
+# Where messages go. None: only DATA/alerts.jsonl, the day's report and its gallery page (DATA/reports).
 [notify]
 quiet_hours = "23:00-07:00"
 digest_at = "07:30"               # what was held in the quiet hours goes as one digest

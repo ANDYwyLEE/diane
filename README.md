@@ -31,11 +31,11 @@ Severity: 0 nothing real (light, shadow, rain, insects, screens), 1 routine, 2 o
 
 ## What you get
 
-- **Each real episode's keepsake** in `data/media/DAY/epN/`: `picture.jpg` (the best moment of the look that shows
+- **Each real episode's keepsake** in `DATA/media/DAY/epN/` (`DATA/`: Diane's data folder, [Settings](#settings)): `picture.jpg` (the best moment of the look that shows
   it best: the thing's box drawn, an enlarged inset when it is small, a flock at the moment most are in sight),
   `clip.mp4` (that moment, a few seconds), `timelapse.mp4` (a long episode played in about 30 s), `sheet.jpg`.
-- **A page per day**, `data/reports/DAY.html`: every real episode with its picture, story and clips; it opens from
-  the disk. And `data/reports/DAY.md`, the same as text, growing as things happen.
+- **A page per day**, `DATA/reports/DAY.html`: every real episode with its picture, story and clips; it opens from
+  the disk. And `DATA/reports/DAY.md`, the same as text, growing as things happen.
 - **Messages** (`[notify]`): one happening, one message. As soon as a second look confirms something that
   matters, its picture and clip go out as one, under a text as short as the severity deserves (the full story
   stays in the record), in Diane's own voice, as a colleague would write it (`[site] persona`); when the episode
@@ -73,7 +73,7 @@ The commands at the heart of it, on Linux (macOS and Windows: their lines in the
 git clone https://github.com/ANDYwyLEE/diane && cd diane
 python3 -m venv venv && venv/bin/pip install -e .                 # the command: venv/bin/diane
 python3 -m venv venv-detect && venv-detect/bin/pip install -r requirements-detect.txt   # optional: local models, voice
-mkdir -p data && cp examples/diane.example.toml data/diane.toml      # then the site, from the owner's words
+venv/bin/diane init                   # the settings file, then the site from the owner's words
 venv/bin/diane run --dry              # venv\Scripts\diane on Windows
 ```
 
@@ -90,7 +90,9 @@ people in other languages, and keeps the notes models write for each other in En
 ## Settings
 
 Everything has a generic default, so Diane runs without a settings file. What belongs to your site goes in
-`data/diane.toml` (or `DIANE_CONFIG`); `examples/diane.example.toml` shows every setting:
+`DATA/diane.toml` (or `DIANE_CONFIG`), in Diane's data folder (`DATA/` here: `~/.local/share/diane` on Linux,
+`~/Library/Application Support/diane` on macOS, `%LOCALAPPDATA%\diane` on Windows; `diane init` writes the first one);
+`examples/diane.example.toml` shows every setting:
 
 - `[site]`: what the site is and what you want watched, in your words (every model reads it); the language of
   labels and reports; quiet hours; your severity guide; the trackers' extra words; cameras never to touch
@@ -106,7 +108,7 @@ diane note '*' "The van in the morning is the daily delivery."
 diane note backyard --clear 1
 ```
 
-The per-camera policy the operator writes lives in `data/policy.json`; every change is in the ledger.
+The per-camera policy the operator writes lives in `DATA/policy.json`; every change is in the ledger.
 
 ## Commands
 
@@ -148,7 +150,7 @@ The per-camera policy the operator writes lives in `data/policy.json`; every cha
 | `src/diane/saracfg.py` | Sara's motion regions in its cameras.ini (only those options; a backup first) |
 | `src/diane/ledger.py` | the ledger (SQLite): events, verdicts, second looks, episodes, reviews, changes, labels, spend |
 
-`data/` (the settings, ledger, policy, notes, pictures, media, reports) and `~/.config/diane/` (token, chat ids,
+`DATA/` (the settings, ledger, policy, notes, pictures, media, reports) and `~/.config/diane/` (token, chat ids,
 people) are not in git: [what stays on your machine](docs/INSTALL.md#what-stays-on-your-machine).
 
 ## Guard rails

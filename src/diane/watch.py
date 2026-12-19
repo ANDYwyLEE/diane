@@ -781,7 +781,7 @@ class Diane:
                  "dry (no models)" if self.dry else
                  f"{self.observer.provider}:{self.observer.name} + {self.operator.model.provider}:{self.operator.model.name}",
                  self.s.budget_usd_per_day, self.ledger.spent_today(), "on" if self.vision.enabled else "off",
-                 [c.name for c in self.notifier.channels] or "none (data/alerts.jsonl only)")
+                 [c.name for c in self.notifier.channels] or "none (DATA/alerts.jsonl only)")
         try:
             while not self.stop.wait(1):
                 pass
