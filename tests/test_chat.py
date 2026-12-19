@@ -407,3 +407,152 @@ def test_a_private_chat_speaks_the_persons_language_and_a_group_its_own(stub, en
     assert "Answer in the language the person writes in (French when unsure)" in model.seen[0][0]
     lis.handle(GROUP, msg("Diane, 뭐 있어?"), "뭐 있어?")
     assert "Answer in French (this group's language" in model.seen[1][0]
+
+
+# ---------------------------------------------------------------------- one answer per message (diane/asks.py)
+
+SAID = r"""
+import json, sys
+open(sys.argv[1], "a", encoding="utf-8").write(json.dumps(json.loads(sys.stdin.read())) + "\n")
+"""
+
+
+class FakeOperator:
+    """Diane's operator agent as the Listener sees it: it takes every message and answers none by itself."""
+    wants_episodes = False
+
+    def __init__(self):
+        self.items = []
+
+    def submit(self, line, item=None):
+        self.items.append(item() if callable(item) else item)
+        return True
+
+    def busy(self):
+        return False
+
+
+def promised(env, chat_answer_s=0.0):
+    """diane.toml with a local `owner` channel (a command that appends to said.jsonl: nothing leaves the machine)."""
+    from diane import config
+    script = env / "said.py"
+    script.write_text(SAID, encoding="utf-8")
+    (env / "data" / "diane.toml").write_text(
+        f'[site]\nlanguage = "en"\n[chat]\nenabled = true\nowners = ["{OWNER}"]\nnames = ["Diane"]\n'
+        f'usd_per_day = 1.0\n[session]\nchat_answer_seconds = {chat_answer_s}\n'
+        f'[[notify.channels]]\ntype = "command"\nname = "owner"\ncommand = [{json.dumps(sys.executable)}, '
+        f'{json.dumps(str(script))}, {json.dumps(str(env / "said.jsonl"))}]\n', encoding="utf-8")
+    config.reload()
+
+
+def said(env):
+    try:
+        return [json.loads(ln) for ln in (env / "said.jsonl").read_text(encoding="utf-8").splitlines()]
+    except FileNotFoundError:
+        return []
+
+
+def diane_cmd(env, *args):
+    import os
+    import subprocess
+    root = Path(__file__).resolve().parents[1]
+    e = {**os.environ, "DIANE_DATA": str(env / "data"), "PYTHONPATH": str(root / "src")}
+    return subprocess.run([sys.executable, "-m", "diane", *args], capture_output=True, text=True, env=e)
+
+
+def handed(lis, text, mid=7):
+    lis.take(msg(text, chat=OWNER, kind="private", message_id=mid))
+    chat, m, t, meant, aid = lis.q.get_nowait()
+    lis.handle(chat, m, t, aid)
+    return aid
+
+
+def test_a_message_left_by_the_operator_is_answered_once_by_the_chat_model_and_a_late_answer_is_refused(stub, env):
+    from diane import asks, chat
+    promised(env)
+    lis, led, n = listener(stub, FakeModel(plan(reply="All quiet at the gate.")))
+    lis.session = op = FakeOperator()
+    aid = handed(lis, "anything at the gate?")
+    assert op.items[0]["ask"] == aid and op.items[0]["answer"][0].endswith(f'say --answer {aid} "..."')
+    assert asks.get(led, aid)["recipient"] == "owner" and "sendMessage" not in stub.methods()
+    lis.sweep(now=time.time() + 1)
+    lis.sweep(now=time.time() + 2)
+    sent = [c for c in stub.calls if c["method"] == "sendMessage"]
+    assert len(sent) == 1 and sent[0]["json"]["text"] == "All quiet at the gate."
+    assert asks.get(led, aid)["answered_by"] == "the chat model"
+    late = diane_cmd(env, "say", "--answer", str(aid), "The gate is fine.")
+    assert late.returncode == 3 and "already answered by the chat model" in late.stderr
+    assert "«All quiet at the gate.»" in late.stderr and "--correct" in late.stderr
+    plain = diane_cmd(env, "say", "--to", "owner", "The gate is fine.")
+    assert plain.returncode == 3 and "--free" in plain.stderr and not said(env)
+    fix = diane_cmd(env, "say", "--correct", str(aid), "Correction: a cat passed at 03:12.")
+    assert fix.returncode == 0 and len(said(env)) == 1
+    assert json.loads(asks.get(led, aid)["outcome"])["corrections"][0]["text"].startswith("Correction")
+    assert diane_cmd(env, "say", "--to", "owner", "Good night.").returncode == 0          # said since: free again
+    assert len(json.loads(asks.get(led, aid)["refused"])) == 2
+
+
+def test_the_operator_answers_in_time_and_a_second_answer_is_refused(stub, env):
+    from diane import asks
+    promised(env, chat_answer_s=300)
+    lis, led, n = listener(stub, FakeModel())
+    lis.session = FakeOperator()
+    aid = handed(lis, "is the pond frozen?")
+    first = diane_cmd(env, "say", "--to", "owner", "Not yet.")                 # plain: the open message's answer
+    assert first.returncode == 0 and asks.get(led, aid)["answered_by"] == "the operator"
+    again = diane_cmd(env, "say", "--answer", str(aid), "Not yet, I said.")
+    assert again.returncode == 3 and "already answered by the operator" in again.stderr
+    lis.sweep(now=time.time() + 400)
+    assert len(said(env)) == 1 and "sendMessage" not in stub.methods()
+
+
+def test_a_message_telegram_gives_again_is_not_answered_again_and_one_kept_before_a_stop_is(stub, env):
+    from diane import asks
+    promised(env)
+    lis, led, n = listener(stub, FakeModel(plan(reply="Yes."), plan(reply="Yes again.")))
+    m = msg("Diane, are you there?", chat=OWNER, kind="private", message_id=11)
+    lis.take(m)
+    lis.take(m)                                                                 # the same update again
+    assert lis.q.qsize() == 1
+    lis.q.get_nowait()                                                          # Diane stops before handling it
+    lis2, _, _ = listener(stub, FakeModel(plan(reply="Yes.")))
+    lis2.recover()
+    chat, m2, t, meant, aid = lis2.q.get_nowait()
+    lis2.handle(chat, m2, t, aid)
+    assert [c["json"]["text"] for c in stub.calls if c["method"] == "sendMessage"] == ["Yes."]
+    lis2.recover()
+    assert lis2.q.empty() and asks.get(led, aid)["done"]
+
+
+def test_the_operator_and_the_chat_model_race_for_one_message_many_rounds(stub, env):
+    """Each round: two `diane say --answer` processes and the chat model's fallback at about the same moment.
+    Exactly one answer goes out per message, whoever wins."""
+    import random
+    import threading as th
+    from diane import asks
+    promised(env, chat_answer_s=3600)
+    rounds = 16
+    lis, led, n = listener(stub, FakeModel(*[plan(reply="from the chat model")] * rounds))
+    lis.session = FakeOperator()
+    aids = [handed(lis, f"question {k}", mid=100 + k) for k in range(rounds)]
+    import os
+    import subprocess
+    root = Path(__file__).resolve().parents[1]
+    e = {**os.environ, "DIANE_DATA": str(env / "data"), "PYTHONPATH": str(root / "src")}
+    for aid in aids:
+        asks.set_due(led, aid, time.time())                   # this one's time is over now
+        ps = [subprocess.Popen([sys.executable, "-m", "diane", "say", "--answer", str(aid), f"answer {aid}"],
+                               env=e, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for k in range(2)]
+        time.sleep(random.uniform(0.0, 0.15))                  # about when the commands reach their hold
+        t = th.Thread(target=lis.sweep)
+        t.start()
+        t.join(30)
+        codes = sorted(p.wait(30) for p in ps)
+        assert codes in ([0, 3], [3, 3])
+    to_tg = len([c for c in stub.calls if c["method"] == "sendMessage"])
+    by_operator = [s["title"] for s in said(env)]
+    by = [asks.get(led, a)["answered_by"] for a in aids]
+    assert len(by_operator) == len(set(by_operator)) and len(by_operator) + to_tg == rounds
+    assert sorted(by_operator) == sorted(f"answer {a}" for a, b in zip(aids, by) if b == "the operator")
+    assert all(b in ("the operator", "the chat model") for b in by)
+    print("winners:", {b: by.count(b) for b in set(by)})

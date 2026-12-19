@@ -197,6 +197,8 @@ class Settings:
     session_routes: list[str] = field(default_factory=lambda: ["second_looks", "chat"])   # what goes to it
     session_answer_s: float = 240.0         # a second look not decided by then is asked as a one-shot question
     session_urgent_answer_s: float = 90.0   # the same for a first look of severity 3 (never longer than the above)
+    session_chat_answer_s: float = 300.0    # a chat message handed to the operator and not answered by then: the chat model
+    session_listen: bool = False            # the operator listens with `diane wait` (items kept in DATA/items)
     session_compact_at: int = 200_000       # context tokens past which /compact is sent (at most every 45 min)
     session_developer: str = ""             # who reads the session's outbox on this machine (Diane's developer:
                                             # `diane dev` keeps a file there); empty: a GitHub issue is the way
@@ -261,7 +263,7 @@ class Settings:
                     log.warning("settings: [%s] %s is not a setting (left out)", section, key)
                     continue
                 setattr(s, name, value)
-        if s.session_wake and "routes" not in (raw.get("session") or {}):
+        if (s.session_wake or s.session_listen) and "routes" not in (raw.get("session") or {}):
             s.session_routes = [*s.session_routes, "episodes"]     # an outside agent hears of episodes too
         if chat_raw is not None:                    # over the operator's, whichever came first in the file
             s.chat_model = _over(s.operator, chat_raw)
@@ -393,6 +395,7 @@ SECTIONS = {
     "session": {"enabled": "session", "folder": "session_folder", "command": "session_command",
                 "model": "session_model", "effort": "session_effort", "routes": "session_routes",
                 "answer_seconds": "session_answer_s", "urgent_answer_seconds": "session_urgent_answer_s",
+                "chat_answer_seconds": "session_chat_answer_s", "listen": "session_listen",
                 "compact_at": "session_compact_at",
                 "developer": "session_developer", "wake": "session_wake",
                 "wake_timeout": "session_wake_timeout_s", "wake_min_severity": "session_wake_min_severity"},

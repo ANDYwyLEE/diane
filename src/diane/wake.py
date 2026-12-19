@@ -272,13 +272,16 @@ def episode_item(kind: str, ep: dict, info: dict | None, label: str, report: str
 
 
 def message_item(who: str, where: str, mention: bool, text: str, files: list[str] | None, voice: bool,
-                 to: str | None) -> dict:
-    """A message in Diane's chat (route "chat"), answered with `diane say`."""
+                 to: str | None, ask: int | None = None) -> dict:
+    """A message in Diane's chat (route "chat"), answered with `diane say --answer ASK` (one answer: a second, or
+    one after the chat model answered in its place, is refused)."""
     item = _base("message", None, None, time.time())
+    needs = bool(to) and (mention or not where)
     item.update({"from": who, "where": where or "private", "mention": bool(mention), "voice": bool(voice),
                  "text": text, "files": [str(Path(f)) for f in files or []], "why": why("chat"),
-                 "needs_answer": bool(to) and (mention or not where),
-                 "answer": [f'{diane()} say --to {quote(to)} "..."'] if to else []})
+                 "needs_answer": needs, "ask": ask if needs else None,
+                 "answer": ([f'{diane()} say --answer {ask} "..."'] if needs and ask else
+                            [f'{diane()} say --to {quote(to)} "..."'] if to else [])})
     return item
 
 

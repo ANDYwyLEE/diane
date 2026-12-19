@@ -26,16 +26,17 @@ import threading
 import time
 import urllib.request
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from . import config, llm, notify, policy, report, sara, translate
+from . import asks, config, llm, notify, policy, report, sara, translate
 from .words import w
 
 log = logging.getLogger("diane")
 
+FREE = ("/help", "/start", "/today", "/cameras", "/look")   # answered at once, without a model
 POLL_S = 50                     # Telegram holds a getUpdates this long when nothing comes
 STALE_S = 600                   # a message older than this when it arrives (Diane was down) is not answered
 TYPING_EVERY_S = 4.0            # Telegram's "typing..." lasts about 5 s
@@ -469,6 +470,7 @@ class Listener:
         self.s = config.current()
         self.notifier, self.asker, self.vision = notifier, asker, vision
         self.session = session      # Diane's session (src/diane/session.py): when it runs, messages go to it, not the asker
+        self.ledger = asker.ledger  # each message meant for Diane is a row of its asks (src/diane/asks.py)
         self.stop = stop or threading.Event()
         tg = [c for c in notifier.channels if isinstance(c, notify.TelegramChannel)]
         main = next((c for c in tg if c.name == self.s.chat_channel), tg[0] if tg else None)
@@ -533,12 +535,17 @@ class Listener:
             threading.Thread(target=self.worker, name="chat", daemon=True).start()
         if self.session is not None:
             threading.Thread(target=self.typing, name="typing", daemon=True).start()
+        threading.Thread(target=self.fallbacks, name="chat-fallback", daemon=True).start()
+        recovered = False
         backoff = 5
         while not self.stop.is_set():
             try:
                 if not self.me:
                     self.me = self.bot.call("getMe") or {}
                     log.info("chat: listening as a bot in %d chat(s); voice %s", len(self.chats()), self.s.voice)
+                if not recovered:
+                    self.recover()
+                    recovered = True
                 offset = self._offset()
                 ups = self.bot.call("getUpdates", timeout=POLL_S + 15,
                                     payload={"offset": offset, "timeout": POLL_S,
@@ -631,9 +638,27 @@ class Listener:
         ok, text = self.meant(m)
         if not ok:
             if self.session is not None and not private and chat in self.chats():
-                self.q.put((chat, m, text, False))      # overheard: the session hears all its groups, answers none
+                self.q.put((chat, m, text, False, None))    # overheard: the session hears all its groups, answers none
             return
-        self.q.put((chat, m, text, True))
+        # on disk before Telegram is told it arrived (the offset is written after this); one row per message, so a
+        # message Telegram gives again is not answered again
+        aid, made = asks.open_(self.ledger, "message", asks.key_message(chat, m.get("message_id")), chat=chat,
+                               mid=m.get("message_id"), raw=json.dumps(m, ensure_ascii=False))
+        if made:
+            self.q.put((chat, m, text, True, aid))
+
+    def recover(self) -> None:
+        """Messages kept but never handled (Diane stopped in between): handled now, when not too old."""
+        for r in self.ledger.q("SELECT * FROM asks WHERE kind='message' AND done IS NULL AND due IS NULL AND "
+                               "holder IS NULL AND created > ? ORDER BY id", (time.time() - STALE_S,)):
+            try:
+                m = json.loads(r["raw"])
+                ok, text = self.meant(m)
+                if ok:
+                    log.info("chat: message %s was kept but not handled before a stop: handled now", r["id"])
+                    self.q.put((r["chat"], m, text, True, r["id"]))
+            except (ValueError, TypeError) as e:
+                log.warning("chat: message %s: %s", r["id"], e)
 
     def migrate(self, old: str, new: str) -> None:
         """A group that became a supergroup has a new id: the channels follow it (and their chat id file)."""
@@ -650,14 +675,14 @@ class Listener:
     def worker(self) -> None:
         while not self.stop.is_set():
             try:
-                chat, m, text, meant = self.q.get(timeout=1)
+                chat, m, text, meant, aid = self.q.get(timeout=1)
             except queue.Empty:
                 continue
             lock = self.locks.setdefault(chat, threading.Lock())
             with lock:
                 try:
                     if meant:
-                        self.handle(chat, m, text)
+                        self.handle(chat, m, text, aid)
                     else:
                         self.overheard(chat, m, text)
                 except Exception as e:
@@ -673,7 +698,7 @@ class Listener:
                     except Exception:
                         pass
 
-    def handle(self, chat: str, m: dict, text: str) -> None:
+    def handle(self, chat: str, m: dict, text: str, aid: int | None = None) -> None:
         t0 = time.time()
         sender = str((m.get("from") or {}).get("id"))
         owner = sender in self.owners
@@ -682,7 +707,12 @@ class Listener:
         mid = m.get("message_id") if not group or self.s.chat_group_replies else None   # a group: a new message
         lang = self.language_of(chat, not group, sender)
         if text.startswith("/"):
-            if self.command(chat, mid, text, lang):
+            if text.partition(" ")[0].split("@")[0].lower() in FREE:
+                token = self.hold(aid)
+                if token is not None and (aid is None or asks.sending(self.ledger, aid, token)):
+                    self.command(chat, mid, text, lang)
+                    if aid is not None:
+                        asks.finish(self.ledger, aid, token, "Diane (a free command)", {"what": text.split()[0]})
                 return
             text = re.sub(r"^/\w+(@\w+)?\s*", "", text)
         with Typing(self.bot, chat) as typing:
@@ -698,20 +728,92 @@ class Listener:
                 if q.problem:
                     self.bot.text(chat, q.problem, mid)
                 return
-            if self.session is not None and self.to_session(chat, m, q, person):
+            to = self.recipient(chat, q, person)
+            if aid is not None:
+                self.ledger.update("asks", aid, recipient=to,
+                                   question=json.dumps({**asdict(q), "reply_to": mid}, ensure_ascii=False))
+            if self.session is not None and self.to_session(chat, m, q, person, aid=aid):
+                if aid is not None:
+                    now = time.time()
+                    asks.set_due(self.ledger, aid, now + self.s.session_chat_answer_s, woke=now)
                 log.info("chat: %s's message went to the session", "the owner" if owner else
                          "someone known" if person else "a member")
                 return
-            hist = self.history.setdefault(chat, deque(maxlen=2 * max(0, self.s.chat_history)))
-            out = self.asker.answer(q, list(hist))
-            if q.heard:
-                out.text = f"🎤 «{notify.cut(q.heard, 300)}»\n{out.text}"
-            speaker = person["name"] if person else "owner" if owner else "member"
-            hist.append((speaker, (q.text + " " + q.heard).strip()[:500] or "(a picture)"))
-            hist.append(("Diane", out.text[:500]))
-            self.send(chat, mid, out, typing)
+            out = self.answer(aid, q, mid, typing)
+            if out is None:
+                return
         log.info("chat: answered %s in %.1f s ($%.4f; %d picture(s), %d clip(s))",
                  "the owner" if owner else "someone known" if person else "a member", time.time() - t0, out.cost, len(out.photos), len(out.videos))
+
+    def hold(self, aid: int | None) -> str | None:
+        """The message's row held to answer it now (nobody takes it, or its time is over); "" without a row."""
+        if aid is None:
+            return ""
+        asks.set_due(self.ledger, aid, time.time())
+        return asks.claim(self.ledger, aid, "fallback")
+
+    def answer(self, aid: int | None, q: Question, mid: int | None, typing: Typing | None = None) -> Out | None:
+        """The chat model's answer, sent once: the row held first, marked right before the send. None: another
+        answer holds it, or came first while the model thought (nothing is sent)."""
+        token = self.hold(aid)
+        if token is None:
+            return None
+        hist = self.history.setdefault(q.chat, deque(maxlen=2 * max(0, self.s.chat_history)))
+        try:
+            out = self.asker.answer(q, list(hist))
+        except BaseException:
+            if aid is not None:
+                asks.release(self.ledger, aid, token)
+            raise
+        if q.heard:
+            out.text = f"🎤 «{notify.cut(q.heard, 300)}»\n{out.text}"
+        if aid is not None and not asks.sending(self.ledger, aid, token):
+            log.info("chat: message %s was answered by another while the chat model thought: not sent", aid)
+            return None
+        speaker = q.who.split(",")[0] if q.who else "owner" if q.owner else "member"
+        hist.append((speaker, (q.text + " " + q.heard).strip()[:500] or "(a picture)"))
+        hist.append(("Diane", out.text[:500]))
+        self.send(q.chat, mid, out, typing)
+        if aid is not None:
+            asks.finish(self.ledger, aid, token, "the chat model", {"what": f"«{notify.cut(out.text, 200)}»",
+                                                                   "to": asks.get(self.ledger, aid)["recipient"]})
+        return out
+
+    def fallbacks(self) -> None:
+        """Messages handed to the operator and left past their time: the chat model answers them, once (the operator
+        sees them in `diane pending`). Rows whose answer was going out when its sender stopped: closed as unknown."""
+        while not self.stop.wait(2):
+            try:
+                self.sweep()
+            except Exception as e:
+                log.warning("chat: fallback: %s", self.bot.mask(str(e))[:200])
+
+    def sweep(self, now: float | None = None) -> None:
+        asks.abandoned(self.ledger, now)
+        now = time.time() if now is None else now
+        for r in self.ledger.q("SELECT * FROM asks WHERE kind='message' AND done IS NULL AND due <= ? AND "
+                               "question IS NOT NULL AND sending IS NULL AND (holder IS NULL OR until < ?) "
+                               "ORDER BY id", (now, now)):
+            self.late(r, now)
+
+    def late(self, r, now: float) -> None:
+        if now - r["created"] > asks.STALE_S:
+            token = asks.claim(self.ledger, r["id"], "fallback", now=now)
+            if token:
+                asks.finish(self.ledger, r["id"], token, "nobody", {"what": "too old when Diane came back"})
+            return
+        d = json.loads(r["question"])
+        mid = d.pop("reply_to", None)
+        q = Question(**{k: v for k, v in d.items() if k in Question.__dataclass_fields__})
+        log.warning("chat: the operator left message %s for %.0f s: the chat model answers", r["id"],
+                    now - (r["woke"] or r["created"]))
+        with self.locks.setdefault(q.chat, threading.Lock()), Typing(self.bot, q.chat) as typing:
+            self.answer(r["id"], q, mid, typing)
+
+    def recipient(self, chat: str, q: Question, person: dict | None) -> str | None:
+        """Who `diane say --to` reaches for this message: the group's channel, owner, or the person's handle."""
+        where = next((c.name for c in self.channels if q.group and str(c.chat) == str(chat)), "group" if q.group else "")
+        return where or ("owner" if q.owner else (person or {}).get("handle"))
 
     def overheard(self, chat: str, m: dict, text: str) -> None:
         """A group's message that does not address Diane: to the session as heard (mention=n), without 'typing...' (the
@@ -729,7 +831,8 @@ class Listener:
             if self.to_session(chat, m, q, person, meant=False):
                 log.info("chat: a group's message went to the session (overheard)")
 
-    def to_session(self, chat: str, m: dict, q: Question, person: dict | None, meant: bool = True) -> bool:
+    def to_session(self, chat: str, m: dict, q: Question, person: dict | None, meant: bool = True,
+                   aid: int | None = None) -> bool:
         """The message as one line to Diane's session, which answers with `diane say`. False: it is not running
         (the asker answers)."""
         from . import session
@@ -754,7 +857,7 @@ class Listener:
 
         def item():                         # what an outside agent gets in place of the line (src/diane/wake.py)
             from . import wake
-            return wake.message_item(who, where, bool(where) and meant, text, q.pictures, bool(q.heard), to)
+            return wake.message_item(who, where, bool(where) and meant, text, q.pictures, bool(q.heard), to, aid)
         if not self.session.submit(line, item):
             return False
         if not meant:                       # overheard: no "typing...", but she may answer what is meant for her by

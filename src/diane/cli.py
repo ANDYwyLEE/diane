@@ -457,7 +457,86 @@ def cmd_decide(a) -> None:
                        "notify_now": a.notify_now}, ensure_ascii=False))
 
 
+SAID = "said.json"          # DATA: when the operator last said something to each recipient (cmd_say)
+
+
 def cmd_say(a) -> None:
+    """A message now. --answer ASK: the answer to that chat message (one answer: refused, exit 3, when another
+    came first or is under way); --correct ASK: a word after an answer that was given, kept with it; --free: the
+    operator's own word, never refused. Plain: the answer to the oldest open message from that recipient, when there
+    is one; refused when the chat model answered that recipient in the operator's place lately and the operator has
+    said nothing there since (then --correct or --free says which it is)."""
+    from diane import asks
+    led = Ledger()
+    text = " ".join(a.text)
+    target = a.answer or a.correct
+    if target is not None:
+        r = asks.get(led, target)
+        if r is None or r["kind"] != "message":
+            sys.exit(f"no message {target} (diane pending shows the open ones)")
+        if a.correct is not None and not r["done"]:
+            sys.exit(f"message {target} is not answered yet: answer it with --answer {target}")
+        a.to = a.to or r["recipient"]
+    if not a.to:
+        sys.exit("say: --to is needed")
+    try:
+        said = json.loads((config.DATA / SAID).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        said = {}
+    if a.answer is None and a.correct is None and not a.free:
+        open_ = led.q("SELECT * FROM asks WHERE kind='message' AND recipient=? AND done IS NULL AND due IS NOT NULL "
+                      "AND created > ? ORDER BY id LIMIT 1", (a.to, time.time() - asks.STALE_S))
+        if open_:
+            a.answer = open_[0]["id"]
+        else:
+            late = led.q("SELECT * FROM asks WHERE kind='message' AND recipient=? AND woke IS NOT NULL AND done > ? "
+                         "AND holder NOT LIKE 'operator:%' AND holder NOT LIKE 'take:%' ORDER BY done DESC LIMIT 1",
+                         (a.to, max(time.time() - session_answer_window(), float(said.get(a.to) or 0))))
+            if late:
+                print(asks.refuse(led, late[0]["id"], {"command": "say", "to": a.to, "text": text[:500]}) +
+                      f". A new word of your own: diane say --free --to {a.to} ...", file=sys.stderr)
+                sys.exit(asks.EXIT_ALREADY)
+    token = None
+    if a.answer is not None:
+        token = asks.claim(led, a.answer, "operator")
+        if token is None:
+            print(asks.refuse(led, a.answer, {"command": "say", "to": a.to, "text": text[:500]}), file=sys.stderr)
+            sys.exit(asks.EXIT_ALREADY)
+
+        def before_send():
+            if not asks.sending(led, a.answer, token):
+                print(asks.refuse(led, a.answer, {"command": "say", "to": a.to, "text": text[:500]}), file=sys.stderr)
+                sys.exit(asks.EXIT_ALREADY)
+        a.before_send = before_send
+    else:
+        a.before_send = None
+    try:
+        sent = _say(a)
+    except BaseException:
+        if token is not None:
+            asks.release(led, a.answer, token)          # nothing went out (a guardrail said no): the row is free
+        raise
+    print(sent)
+    said[a.to] = time.time()
+    tmp = config.DATA / (SAID + ".tmp")
+    tmp.write_text(json.dumps(said), encoding="utf-8")
+    tmp.replace(config.DATA / SAID)
+    if token is not None:
+        asks.finish(led, a.answer, token, "the operator", {"what": f"«{text[:200]}»", "to": a.to, "result": sent})
+    elif a.correct is not None:
+        r = asks.get(led, a.correct)
+        out = json.loads(r["outcome"] or "{}")
+        out.setdefault("corrections", []).append({"t": time.time(), "to": a.to, "text": text[:500], "result": sent})
+        led.update("asks", a.correct, outcome=json.dumps(out, ensure_ascii=False))
+
+
+def session_answer_window() -> float:
+    from diane import session
+    return session.ANSWER_WINDOW_S
+
+
+def _say(a) -> dict:
+    """The message itself, under the guardrails of the channels: {to: "sent" | "error: ..."}."""
     from diane import notify, session
     s = config.current()
     n = notify.Notifier({"quiet_hours": s.quiet_hours, **s.notify}, config.DATA, s.language)
@@ -477,17 +556,22 @@ def cmd_say(a) -> None:
                 sys.exit(f"--owner-asked: the owner has not written in his private chat in the last "
                          f"{session.OWNER_WINDOW_S / 60:.0f} minutes; ask him first")
             logging.getLogger("diane").warning("say: to %s on the owner's word (a channel that takes no announcement now)", a.to)
-        print({a.to: n.send_to(a.to, item)})
+        if a.before_send is not None:
+            a.before_send()
+        sent = {a.to: n.send_to(a.to, item)}
         session.typing_stop(getattr(ch, "chat", ""))
-        return
+        return sent
     uid = next((u for u, p in config.people().items() if p["handle"] == a.to), None)
     tg = next((c for c in n.channels if isinstance(c, notify.TelegramChannel)), None)
     if not uid or not tg:
         sys.exit(f"no channel or person {a.to!r} (channels: {', '.join(sorted(names)) or 'none'})")
     ch = notify.TelegramChannel("person", {**tg.cfg, "chat_id": uid, "chat_id_file": None}, s.lang)
     n.channels.append(ch)
-    print({a.to: n.send_to("person", item)})
+    if a.before_send is not None:
+        a.before_send()
+    sent = {a.to: n.send_to("person", item)}
     session.typing_stop(uid)
+    return sent
 
 
 def cmd_dev(a) -> None:
@@ -612,7 +696,11 @@ def main() -> None:
     p.add_argument("--notify-now", action="store_true"); p.add_argument("--ongoing", action="store_true")
     p.add_argument("--best", choices=["sheet", "zoom", "around", "now"], default="zoom"); p.set_defaults(f=cmd_decide)
     p = sub.add_parser("say", help="a message now from Diane's session"); p.add_argument("text", nargs="+")
-    p.add_argument("--to", required=True); p.add_argument("--picture"); p.add_argument("--video")
+    p.add_argument("--to"); p.add_argument("--picture"); p.add_argument("--video")
+    p.add_argument("--answer", type=int, metavar="ASK", help="the answer to chat message ASK (one answer: refused, "
+                   "exit 3, when another came first); --to defaults to who wrote")
+    p.add_argument("--correct", type=int, metavar="ASK", help="a correction after message ASK was answered")
+    p.add_argument("--free", action="store_true", help="your own word, not an answer: never refused")
     p.add_argument("--owner-asked", action="store_true",
                    help="the owner asked for this message in his private chat (in the last 30 "
                         "minutes): it may go to a channel that takes no announcement now; logged")
