@@ -68,6 +68,28 @@ def test_the_host_hands_lines_to_claude_code_and_keeps_its_state_and_log(tmp_pat
     assert code == [0] and not se.alive() and se.state()["claude"] is None and se.stop() == "not running"
 
 
+def test_a_long_text_from_diane_session_send_reaches_claude_code_whole(tmp_path, monkeypatch, capsys):
+    """The developer's `diane session send` is not cut (it was, past 1,500 characters, without a word)."""
+    from diane import cli, config, session
+    heard = tmp_path / "heard.txt"
+    monkeypatch.setenv("FAKE_CLAUDE_HEARD", str(heard))
+    s = settings(tmp_path)
+    monkeypatch.setattr(config, "_current", [s])
+    se = session.Session(s)
+    host = session.Host(se)
+    t = threading.Thread(target=host.run, daemon=True)
+    t.start()
+    assert until(lambda: se.alive() and not se.busy())
+    text = "[Developer] " + " ".join(f"word{i}" for i in range(1000)) + " END"       # about 9,000 characters
+    monkeypatch.setattr(sys, "argv", ["diane", "session", "send", text])
+    cli.main()
+    assert capsys.readouterr().out.strip() == "sent"
+    assert until(lambda: heard.exists() and "END" in heard.read_text(encoding="utf-8"), 10)
+    assert heard.read_text(encoding="utf-8").splitlines()[-1] == text
+    assert se.stop(wait_s=20) == "stopped"
+    t.join(10)
+
+
 def test_the_host_ends_when_claude_code_does(tmp_path):
     from diane import session
     se = session.Session(settings(tmp_path))

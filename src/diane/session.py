@@ -86,12 +86,12 @@ def command() -> str:
     return f"{py.as_posix()} -m diane"
 
 
-def one_line(text: str, limit: int = 1500) -> str:
-    """A message as one safe line: newlines and tabs to spaces, control characters out, cut."""
+def one_line(text: str, limit: int | None = 1500) -> str:
+    """A message as one safe line: newlines and tabs to spaces, control characters out, cut past limit (None: whole)."""
     s = re.sub(r"[\r\n\t]+", " ", text or "")
     s = "".join(ch for ch in s if ch.isprintable())
     s = re.sub(r" {2,}", " ", s).strip()
-    return s if len(s) <= limit else s[:limit - 1] + "…"
+    return s if limit is None or len(s) <= limit else s[:limit - 1] + "…"
 
 
 def rule_path(p: Path) -> str:
@@ -171,13 +171,13 @@ class Session:
         return int(n) if n is not None else None
 
     # -- one line in
-    def submit(self, line: str, item=None) -> bool:
+    def submit(self, line: str, item=None, limit: int | None = 1500) -> bool:
         """Hand the session one line (its inbox; the host passes it on within a moment). False when it does not
         run: the caller does it the one-shot way. item: what an outside agent would get instead (src/diane/wake.py);
-        the session reads the line alone."""
+        the session reads the line alone. limit: where the line is cut (None: whole, `diane session send`)."""
         if not self.alive():
             return False
-        self.drop(one_line(line))
+        self.drop(one_line(line, limit))
         return True
 
     def drop(self, line: str) -> Path:

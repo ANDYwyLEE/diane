@@ -515,7 +515,7 @@ def cmd_session(a) -> None:
         print(se.screen())
     elif a.action == "send":
         line = " ".join(a.text)
-        print("sent" if se.submit(line if line.startswith("[") else "[Diane] " + line) else "not running")
+        print("sent" if se.submit(line if line.startswith("[") else "[Diane] " + line, limit=None) else "not running")
 
 
 AGO = re.compile(r"-\d+(?:\.\d+)?[a-z]*")       # a time ago: -30m, -2h, -3d
