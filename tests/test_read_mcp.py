@@ -25,8 +25,6 @@ def data(tmp_path, monkeypatch, own_home):
     from diane import config
     importlib.reload(config)
     monkeypatch.setattr(config, "DATA", tmp_path / "data")
-    monkeypatch.setattr(config, "OLD_DATA", tmp_path / "checkout" / "data")
-    monkeypatch.setattr(config, "OLD_SESSION", own_home / ".local" / "share" / "diane" / "session")
     monkeypatch.setattr(config, "_current", [])
     secrets = own_home / ".config" / "diane"            # what the replies must never carry
     secrets.mkdir(parents=True)

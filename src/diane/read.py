@@ -10,8 +10,7 @@ WAL database neither waits for the writer nor holds it up) and in a data folder 
 The replies follow Sara's: {"ok": true, ...} or {"ok": false, "error": CODE, "message": a sentence, "hint": ...};
 a camera is `camera` (Sara's id), a moment is {"t": seconds since 1970, "time": local text}, and `utc_offset`
 ("+01:00") is the offset of that local time from UTC now. Picture paths are
-absolute; one written in the ledger before the data folder moved (`diane migrate`, 2026-12-19) is given where the
-file is now."""
+absolute; one written in the ledger before the data folder moved is given where the file is now (read.placed)."""
 from __future__ import annotations
 
 import functools

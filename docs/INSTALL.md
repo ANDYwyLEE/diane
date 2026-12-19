@@ -221,7 +221,7 @@ and Windows alike. Diane finds Claude Code on the `PATH` or in `~/.local/bin` (W
    On macOS and Windows: `venv/bin/diane session start` (Windows: `venv\Scripts\diane session start`), again after each login (no launchd or Task Scheduler file yet). It goes on in the background when your
    terminal or ssh session ends.
 
-   It makes the session's folder (`~/.local/share/diane/session`: `CLAUDE.md`, `journal/`, Claude Code's deny rules
+   It makes the session's folder (`DATA/session`: `CLAUDE.md`, `journal/`, Claude Code's deny rules
    in `.claude/settings.json`, the host's files in `run/`), starts Claude Code there, and the session reads its
    notes and Diane's rules. `diane session status` says whether it runs, whether a turn is under way and how
    full its context is; `diane session screen` prints its log: each line handed in, what it ran and said, each
@@ -314,7 +314,8 @@ program and its generic defaults; your site lives in Diane's data folder (`DATA/
 | `models/`, `venv/`, `venv-detect/` | downloaded weights, environments | no |
 
 `DIANE_DATA` names another data folder. The secrets stay apart from it on purpose: Diane's session writes in its
-data folder (the settings, the policy) and never reads `~/.config/diane/`. A checkout whose `data/` holds the site
-(Diane before 2026-12-19) keeps using it until `diane migrate` moves it to the data folder: stop Diane and its session
-first; `diane migrate --dry-run` shows what moves. A fork of Diane for another site needs no change in the code:
+data folder (the settings, the policy) and never reads `~/.config/diane/`. Diane before 2026-12-19 kept the site in
+the checkout's `data/` and its session in `~/.local/share/diane/session`; Diane reads neither now: with Diane and its
+session stopped, move what `data/` holds into `DATA/` (`diane status --json` names it) and, on macOS and Windows, that
+session folder to `DATA/session`. A fork of Diane for another site needs no change in the code:
 only its own `DATA/diane.toml` and files.

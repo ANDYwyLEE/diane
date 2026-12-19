@@ -8,8 +8,7 @@ where messages go) lives in the site's settings file, `diane.toml` in Diane's da
 Diane's data folder holds everything Diane and its session write, the settings file too (the session tunes it):
 ~/.local/share/diane on Linux (XDG_DATA_HOME), ~/Library/Application Support/diane on macOS, %LOCALAPPDATA%\\diane
 on Windows. Secrets (tokens, chat ids, the people list) stay apart, in ~/.config/diane, which the session never
-reads. A checkout whose data/ holds them (Diane before 2026-12-19) keeps using it until `diane migrate`; DIANE_DATA
-names a folder of one's own for both.
+reads. DIANE_DATA names a folder of one's own for both.
 """
 from __future__ import annotations
 
@@ -24,8 +23,6 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 HOME = Path(__file__).resolve().parents[2]      # the checkout (src/diane/ is the code): venv-detect, tools
-OLD_DATA = HOME / "data"                        # where Diane kept its files before 2026-12-19
-OLD_SESSION = Path.home() / ".local" / "share" / "diane" / "session"   # its session's folder, on every system
 
 
 def data_dir() -> Path:
@@ -40,39 +37,24 @@ def data_dir() -> Path:
     return Path.home() / ".local" / "share" / "diane"
 
 
-def kept_in_checkout() -> bool:
-    """Does the checkout's data/ still hold Diane's files, and the data folder none."""
-    mine = ("diane.toml", "ledger.sqlite3")
-    return any((OLD_DATA / f).is_file() for f in mine) and not any((data_dir() / f).is_file() for f in mine)
-
-
-DATA = Path(os.environ["DIANE_DATA"]) if os.environ.get("DIANE_DATA") else OLD_DATA if kept_in_checkout() else data_dir()
-
-
-def split() -> bool:
-    """Are Diane's files in two places: a `diane migrate` that stopped before its end (it is run again)."""
-    return (not os.environ.get("DIANE_DATA") and not kept_in_checkout()
-            and any((OLD_DATA / f).is_file() for f in ("diane.toml", "ledger.sqlite3")))
+DATA = Path(os.environ["DIANE_DATA"]) if os.environ.get("DIANE_DATA") else data_dir()
 
 
 def session_default() -> Path:
-    """The session's folder where none is set: session/ in the data folder; the one of Diane before 2026-12-19
-    (~/.local/share/diane/session on every system) for as long as it is there and the new one is not."""
-    new = data_dir() / "session"
-    return OLD_SESSION if OLD_SESSION.is_dir() and not new.exists() else new
+    """The session's folder where none is set: session/ in the data folder."""
+    return data_dir() / "session"
 
 
 HOLD_TRIES, HOLD_PAUSE_S = 6, 0.1      # how long a lock is asked for: see hold()
 
 
-def hold(name: str, folder: Path | None = None):
+def hold(name: str):
     """A lock file in the data folder, held for as long as the caller runs (`diane run`: run.lock, the session's
-    host: session.lock): the open file, or None while another process holds it. `diane migrate` asks for both.
+    host: session.lock): the open file, or None while another process holds it.
     Asked for half a second before it gives up: a reader that asks whether Diane runs (`diane status --json`,
     `diane mcp`) holds the lock for an instant on macOS and Windows, and that is not a running Diane."""
-    folder = DATA if folder is None else folder
-    folder.mkdir(parents=True, exist_ok=True)
-    f = open(folder / name, "a+")
+    DATA.mkdir(parents=True, exist_ok=True)
+    f = open(DATA / name, "a+")
     for left in range(HOLD_TRIES - 1, -1, -1):
         try:
             if os.name == "nt":

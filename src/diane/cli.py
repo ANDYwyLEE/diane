@@ -370,107 +370,12 @@ def cmd_prune(a) -> None:
     print(media.prune() or "nothing older than the settings keep")
 
 
-def _whole() -> None:
-    if config.split():
-        sys.exit(f"Diane's files are in two places ({config.OLD_DATA} and {config.data_dir()}): a move that stopped "
-                 f"before its end. Run `diane migrate` again")
-
-
 def cmd_run(a) -> None:
     from diane.watch import Diane
-    _whole()
     held = config.hold("run.lock")
     if held is None:
         sys.exit(f"another `diane run` works on {config.DATA} already")
     Diane(dry=a.dry).run()
-
-
-def _other_disk(e: OSError) -> bool:
-    import errno
-    return e.errno == errno.EXDEV or getattr(e, "winerror", None) == 17
-
-
-def _move(a: Path, b: Path, left: list) -> None:
-    """a to b, so that a move that stopped halfway can be run again. A rename on one disk; else file by file,
-    each copied under another name and renamed when it is whole (no half file has the final name). A folder
-    already at b takes what it lacks; the same name at both places stays where it is (-> left). A link is made
-    anew at b, pointing where it pointed."""
-    b.parent.mkdir(parents=True, exist_ok=True)
-    there = b.exists() or b.is_symlink()
-    if a.is_symlink():
-        if there:
-            left.append(a)
-            return
-        try:
-            os.symlink(os.path.realpath(a), b)
-        except OSError:                 # Windows without the right to make links
-            left.append(a)
-            return
-        a.unlink()
-    elif a.is_dir():
-        if not there:
-            try:
-                os.rename(a, b)         # one disk: at once
-                return
-            except OSError as e:
-                if not _other_disk(e):
-                    raise
-            b.mkdir()
-        elif not b.is_dir():
-            left.append(a)
-            return
-        for c in sorted(a.iterdir()):
-            _move(c, b / c.name, left)
-        try:
-            a.rmdir()
-        except OSError:
-            pass
-    elif there:
-        left.append(a)
-    else:
-        try:
-            os.rename(a, b)
-        except OSError as e:
-            if not _other_disk(e):
-                raise
-            part = b.with_name(b.name + ".moving")
-            shutil.copy2(a, part)
-            os.replace(part, b)
-            a.unlink()
-
-
-def _size(path: Path) -> int:
-    if path.is_symlink() or not path.is_dir():
-        try:
-            return path.lstat().st_size
-        except OSError:
-            return 0
-    total = 0
-    for root, _, files in os.walk(path):
-        for name in files:
-            try:
-                total += os.lstat(os.path.join(root, name)).st_size
-            except OSError:
-                pass
-    return total
-
-
-def _nearest(path: Path) -> Path:
-    while not path.exists():
-        path = path.parent
-    return path
-
-
-def free_bytes(path: Path) -> int:
-    return shutil.disk_usage(_nearest(path)).free
-
-
-def device(path: Path) -> int:
-    return _nearest(path).stat().st_dev
-
-
-LOCKS = ("run.lock", "session.lock")
-LAST = ("ledger.sqlite3", "diane.toml")     # what says where Diane's files are (config.kept_in_checkout) moves last
 
 
 def cmd_init(a) -> None:
@@ -485,88 +390,6 @@ def cmd_init(a) -> None:
         sys.exit(f"{example} is not there: Diane runs from its folder (git clone, then `pip install -e .` in it)")
     shutil.copyfile(example, p)
     print(f"wrote {p} from examples/diane.example.toml: then the site, from the owner's words")
-
-
-def cmd_migrate(a) -> None:
-    """What the checkout's data/ kept (Diane before 2026-12-19) to Diane's data folder, once. One that stopped
-    before its end is run again and goes on: what says where Diane's files are moves last."""
-    import re
-    import sqlite3
-    import tomllib
-    old, new = config.OLD_DATA, config.data_dir()
-    if os.environ.get("DIANE_DATA"):
-        sys.exit(f"DIANE_DATA names Diane's folder ({config.DATA}): nothing to move")
-    entries = [e for e in sorted(old.iterdir()) if e.name not in LOCKS] if old.is_dir() else []
-    entries.sort(key=lambda e: LAST.index(e.name) if e.name in LAST else -1)
-    if not entries:
-        print(f"nothing to move: Diane keeps its files in {new}")
-        return
-    stop = ("stop Diane first (`diane run` and its session's host: on Linux `systemctl --user stop diane "
-            "diane-session`), then run this again")
-    held = []
-    try:
-        for folder in (old, new):               # no Diane starts on either folder while things move
-            for name in LOCKS:
-                h = config.hold(name, folder)
-                if h is None:
-                    sys.exit(stop)
-                held.append(h)
-        ledger = old / "ledger.sqlite3"
-        if ledger.is_file() and not a.dry_run:  # one file to move: what waits in its -wal goes into it, and a
-            try:                                # Diane without lock files (before 2026-12-19) shows by keeping it open
-                con = sqlite3.connect(ledger, timeout=5)
-                try:
-                    busy = con.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
-                finally:
-                    con.close()
-                if busy or (old / "ledger.sqlite3-shm").exists():
-                    sys.exit("the ledger is open in another program (a Diane that still runs?): " + stop)
-            except sqlite3.Error:
-                pass
-            entries = [e for e in entries if e.exists() or e.is_symlink()]
-        if device(old) != device(new):
-            size, free = sum(_size(e) for e in entries), free_bytes(new)
-            if size + (64 << 20) > free:
-                sys.exit(f"not enough room on the disk of {new}: {size / 1e9:.1f} GB to copy there, "
-                         f"{free / 1e9:.1f} GB free. Nothing was moved (DIANE_DATA names a folder of your own)")
-        left: list = []
-        for entry in entries:
-            print(f"{'would move' if a.dry_run else 'moving'} {entry} -> {new / entry.name}", flush=True)
-            if not a.dry_run:
-                _move(entry, new / entry.name, left)
-        toml = new / "diane.toml" if (new / "diane.toml").is_file() else old / "diane.toml"
-        try:
-            named = (tomllib.loads(toml.read_text(encoding="utf-8")).get("session") or {}).get("folder")
-        except (OSError, ValueError):
-            named = None
-        folder = Path(os.path.expanduser(named)) if named else new / "session"
-        if not named and config.OLD_SESSION != folder and config.OLD_SESSION.is_dir():
-            print(f"{'would move' if a.dry_run else 'moving'} {config.OLD_SESSION} -> {folder}")
-            if not a.dry_run:
-                _move(config.OLD_SESSION, folder, left)
-    finally:
-        for h in held:
-            h.close()
-    if a.dry_run:
-        return
-    for name in LOCKS:
-        (old / name).unlink(missing_ok=True)
-    try:
-        old.rmdir()
-    except OSError:
-        pass
-    notes = folder / "CLAUDE.md"                # the session's notes name the data folder: the new one now
-    if notes.is_file():
-        text = moved = notes.read_text(encoding="utf-8")
-        for was, now in ((old.as_posix(), new.as_posix()), (str(old), str(new))):
-            moved = re.sub(re.escape(was) + r"(?![\w.-])", lambda _: now, moved)
-        if moved != text:
-            notes.write_text(moved, encoding="utf-8")
-            print(f"{notes}: names {new} now")
-    for x in left:
-        print(f"left where it is (that name is at the new place too): {x}   <- Diane no longer looks there: "
-              f"keep one of the two by hand")
-    print("done: start Diane and its session again")
 
 
 def _operator():
@@ -675,7 +498,6 @@ def cmd_session(a) -> None:
     if a.action == "start":
         print(se.start())
     elif a.action == "run":                 # the host, in the foreground: what a service runs
-        _whole()
         held = config.hold("session.lock")
         if held is None:
             sys.exit(f"another host of Diane's session works on {config.DATA} already")
@@ -765,8 +587,6 @@ def main() -> None:
     p.set_defaults(f=cmd_telegram_setup)
     sub.add_parser("prune").set_defaults(f=cmd_prune)
     sub.add_parser("init", help="a first settings file, from the example, in Diane's data folder").set_defaults(f=cmd_init)
-    p = sub.add_parser("migrate", help="move what the checkout's data/ kept (Diane before 2026-12-19) to Diane's data folder")
-    p.add_argument("--dry-run", action="store_true"); p.set_defaults(f=cmd_migrate)
     p = sub.add_parser("rules", help="how second looks and messages are weighed (for Diane's session)")
     p.add_argument("--json", action="store_true"); p.set_defaults(f=cmd_rules)
     p = sub.add_parser("case", help="a second look's case: text and pictures"); p.add_argument("look", type=int)

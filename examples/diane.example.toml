@@ -199,8 +199,8 @@ digest_at = "07:30"               # what was held in the quiet hours goes as one
 # [session]
 # enabled = true
 # routes = ["second_looks", "chat"]
-# folder = "~/.local/share/diane/session"   # its CLAUDE.md (written once from src/diane/session.md, then its own),
-#                                 # journal/, the host's files in run/: one folder per Diane on a machine
+# folder = "~/diane-session"      # default DATA/session: its CLAUDE.md (written once from src/diane/session.md, then
+#                                 # its own), journal/, the host's files in run/: one folder per Diane on a machine
 # command = "claude"              # Claude Code; found on the PATH or in ~/.local/bin, /opt/local/bin, ...
 # model = "claude-opus-5-5"
 # effort = "high"
