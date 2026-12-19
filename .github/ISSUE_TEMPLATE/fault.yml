@@ -26,7 +26,7 @@ body:
     id: setting
     attributes:
       label: The settings involved
-      description: The tables of `data/diane.toml` that matter, without ids, file paths to secrets, names or the site's description.
+      description: The tables of `diane.toml` (in Diane's data folder) that matter, without ids, file paths to secrets, names or the site's description.
       render: toml
   - type: input
     id: version

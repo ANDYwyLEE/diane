@@ -48,11 +48,25 @@ def kept_in_checkout() -> bool:
 DATA = Path(os.environ["DIANE_DATA"]) if os.environ.get("DIANE_DATA") else OLD_DATA if kept_in_checkout() else data_dir()
 
 
-def hold(name: str):
+def split() -> bool:
+    """Are Diane's files in two places: a `diane migrate` that stopped before its end (it is run again)."""
+    return (not os.environ.get("DIANE_DATA") and not kept_in_checkout()
+            and any((OLD_DATA / f).is_file() for f in ("diane.toml", "ledger.sqlite3")))
+
+
+def session_default() -> Path:
+    """The session's folder where none is set: session/ in the data folder; the one of Diane before 2026-12-19
+    (~/.local/share/diane/session on every system) for as long as it is there and the new one is not."""
+    new = data_dir() / "session"
+    return OLD_SESSION if OLD_SESSION.is_dir() and not new.exists() else new
+
+
+def hold(name: str, folder: Path | None = None):
     """A lock file in the data folder, held for as long as the caller runs (`diane run`: run.lock, the session's
     host: session.lock): the open file, or None while another process holds it. `diane migrate` asks for both."""
-    DATA.mkdir(parents=True, exist_ok=True)
-    f = open(DATA / name, "a+")
+    folder = DATA if folder is None else folder
+    folder.mkdir(parents=True, exist_ok=True)
+    f = open(folder / name, "a+")
     try:
         if os.name == "nt":
             import msvcrt
@@ -182,7 +196,7 @@ class Settings:
     voice_api_key_env: str = "OPENAI_API_KEY"
     # Diane's session (src/diane/session.py): one lasting Claude Code session that takes the second looks and the chat
     session: bool = False                   # off: the one-shot questions only
-    session_folder: str = field(default_factory=lambda: str(data_dir() / "session"))   # its CLAUDE.md, journal, Claude Code settings and the
+    session_folder: str = field(default_factory=lambda: str(session_default()))   # its CLAUDE.md, journal, Claude Code settings and the
                                             # host's files in run/ (never inside the repository)
     session_command: str | list[str] = "claude"   # Claude Code; a list for a command with its own arguments
     session_model: str = "claude-opus-5-5"
