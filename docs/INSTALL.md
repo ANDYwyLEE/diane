@@ -99,8 +99,9 @@ Ask the owner, and write their answers, in their words:
 - `vocab`: words of the site the open object model should look for (`["heron", "tractor"]`).
 - `about`: what the place is and what they want watched; every model reads it.
 - `language`: the language the owner reads (`en` by default; [LANGUAGES.md](LANGUAGES.md)).
-- `quiet_hours`, `never_touch` (cameras Diane must never restart, e.g. one that streams live), `severity` (the
-  owner's own guide; the generic one: 0 nothing real, 1 routine, 2 for the report, 3 urgent).
+- `quiet_hours`, `never_touch` (cameras Diane must never change or restart, e.g. one that streams live; she still
+  watches them: only `[watch] cameras` decides that), `severity` (the owner's own guide; the generic one: 0 nothing
+  real, 1 routine, 2 for the report, 3 urgent).
 - `persona`: how Diane speaks to people (messages, the morning message, answers in the chat), a character in the
   owner's words; empty, she is a calm, attentive colleague of the team who writes whole natural sentences, never like a
   machine.

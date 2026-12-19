@@ -70,6 +70,7 @@ def cmd_status(a) -> None:
         print(f"  {r['camera']:<20} looked {r['n']:>4}  real {r['r'] or 0:>4}")
     n = led.q("SELECT COUNT(*) FROM incidents WHERE created>?", (t0,))[0][0]
     print(f"incidents today: {n}; spent today ${led.spent_today():.4f} of ${config.current().budget_usd_per_day:.2f}")
+    print("watched:", ", ".join(config.current().cameras) or "all cameras")
     try:
         q = json.loads((config.DATA / "quota.json").read_text(encoding="utf-8"))
         print(f"Claude subscription (claude-code roles): fullest window {100 * (q.get('used') or 0):.0f}% as of "

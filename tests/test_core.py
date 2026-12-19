@@ -197,6 +197,27 @@ def test_wants_verify(tmp_path, monkeypatch):
     assert d.wants_verify(V(severity=1, escalate=True, confidence=0.8), vis, None) == "sure enough"
 
 
+def test_a_camera_never_touched_is_still_watched():
+    """An installer put its one camera in never_touch to protect it, and Diane looked at nothing for 53 minutes
+    (12-19): never_touch only keeps her from changing or restarting it; [watch] cameras alone decides what is
+    watched, and `diane status --json` says the same."""
+    from diane import config, read
+    from diane.watch import Diane
+    config.DATA.mkdir(parents=True, exist_ok=True)
+    (config.DATA / "diane.toml").write_text('[site]\nnever_touch = ["stream"]\n', encoding="utf-8")
+    d = Diane.__new__(Diane)
+    d.s = config.reload()
+    assert d.watched("stream") and d.watched("gate") and not d.watched(None)
+    assert read.status()["watched"] == "all"
+    (config.DATA / "diane.toml").write_text('[site]\nnever_touch = ["stream"]\n[watch]\ncameras = ["gate"]\n',
+                                            encoding="utf-8")
+    d.s = config.reload()
+    assert d.watched("gate") and not d.watched("stream")
+    assert read.status()["watched"] == ["gate"]
+    (config.DATA / "diane.toml").unlink()
+    config.reload()
+
+
 def test_episodes_ducks(tmp_path):
     from types import SimpleNamespace
     from diane.episodes import Episodes, plain_label

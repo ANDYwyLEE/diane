@@ -15,7 +15,8 @@ language = "en"                   # the site's language, a code (en, ko, fr, de,
                                   # the observer's model and kept in DATA/words/. Channels and people may have their own
                                   # (docs/LANGUAGES.md)
 quiet_hours = "23:00-07:00"       # only what is urgent is told at once in these hours; the rest waits for the digest
-never_touch = []                  # cameras Diane never changes or restarts (e.g. one that streams live)
+never_touch = []                  # cameras Diane never changes or restarts (e.g. one that streams live); still
+                                  # watched: [watch] cameras alone decides what is looked at
 vocab = []                        # what the open model should look for here besides people, vehicles, pets, deer,
                                   # foxes, birds, smoke and fire (English words: "wild boar", "heron", "forklift")
 # Your severity guide; empty: the generic one (0 nothing real, 1 routine, 2 for the report, 3 urgent).

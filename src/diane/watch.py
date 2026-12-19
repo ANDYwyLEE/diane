@@ -96,9 +96,9 @@ class Diane:
 
     # -- helpers
     def watched(self, cam: str | None) -> bool:
-        if not cam or cam in config.never():
-            return False
-        return not self.s.cameras or cam in self.s.cameras
+        """Whether a camera's events are looked at: [watch] cameras alone decides (empty: all). `never_touch` only
+        keeps Diane from changing or restarting a camera; she still watches it."""
+        return bool(cam) and (not self.s.cameras or cam in self.s.cameras)
 
     def info(self, cam: str) -> dict:
         if time.time() - self.cam_info_at > 3600:
@@ -896,12 +896,12 @@ class Diane:
                 log.warning("chat: %s", e)
         for t in threads:
             t.start()
-        log.info("Diane runs: %s, budget $%.2f a day, spent today $%.4f; vision %s; channels %s",
+        log.info("Diane runs: %s, watching %s, budget $%.2f a day, spent today $%.4f; vision %s; channels %s",
                  "dry (no models)" if self.dry else
                  f"{self.observer.provider}:{self.observer.name} + " +
                  (f"{self.operator.model.provider}:{self.operator.model.name}" if self.operator else "no operator model")
                  + (f"; the operator agent is woken by {self.s.session_wake!r}" if self.s.session_wake else ""),
-                 self.s.budget_usd_per_day, self.ledger.spent_today(), "on" if self.vision.enabled else "off",
+                 ", ".join(self.s.cameras) or "all cameras", self.s.budget_usd_per_day, self.ledger.spent_today(), "on" if self.vision.enabled else "off",
                  [c.name for c in self.notifier.channels] or "none (DATA/alerts.jsonl only)")
         try:
             while not self.stop.wait(1):

@@ -317,7 +317,7 @@ def test_the_text_of_the_old_commands_is_as_before(world, monkeypatch, capsys):
     out, _ = run_cli(monkeypatch, capsys, "status")
     assert out == ("events today: {'dropped by the free filter': 1, 'counted (an episode goes on)': 1, 'looked at': 3}\n"
                    f"  {'gate':<20} looked {2:>4}  real {2:>4}\n  {'pond':<20} looked {1:>4}  real {0:>4}\n"
-                   f"incidents today: 1; spent today $0.2500 of $5.00\n")
+                   f"incidents today: 1; spent today $0.2500 of $5.00\nwatched: all cameras\n")
     out, _ = run_cli(monkeypatch, capsys, "rules")
     assert out == "\n\n".join([VERIFY_SYSTEM.strip(), MESSAGE_RULE.strip(), site_orders().strip(),
                                "In Diane's session, the second look's answer is given with: " + DECIDE_SYNTAX]) + "\n"
