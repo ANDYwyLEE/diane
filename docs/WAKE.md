@@ -25,9 +25,9 @@ urgent_answer_seconds = 90  # the same for a first look of severity 3 (never lon
 ```
 
 `wake` is a list (the program and its arguments, run as they are) or one string (split as a POSIX shell splits it;
-on Windows handed to Windows whole). No shell runs it, so nothing in a wake becomes a command. The program is found
-on the `PATH` or in the folders installers use (`~/.local/bin`, `/opt/local/bin`, `/opt/homebrew/bin`,
-`/usr/local/bin`). [examples/wake.py](../examples/wake.py) appends each wake to a file for an agent that polls it,
+on Windows handed to Windows whole, which splits it by its own rules: a path with spaces goes in double quotes).
+No shell runs it, so nothing in a wake becomes a command. The program is found on the `PATH` or in the folders
+installers use (`~/.local/bin`, `/opt/local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`). [examples/wake.py](../examples/wake.py) appends each wake to a file for an agent that polls it,
 or runs a command line with the wake's fields put into its arguments (your message bus, an agent's one-shot
 command); write your own in any language.
 
@@ -63,8 +63,8 @@ A command that is not there is no agent: Diane does then what it does without on
 ## What a wake holds
 
 One JSON object. Every wake has `v` (1: fields are only ever added), `kind`, `id` (this wake's, e.g.
-`w1797648727-12`), `update_of`, `ts`, `at`, `utc_offset`, `text` (the same as one line, as the hosted session would get it),
-`skill` (the path of the skill file, when the checkout has it), `needs_answer` and `answer`.
+`w1797648727-12`), `update_of`, `ts`, `at`, `utc_offset`, `text` (the same as one line, as the hosted session would
+get it), `skill` (the path of the skill file, when the checkout has it), `needs_answer` and `answer`.
 
 | field | in | what |
 |---|---|---|

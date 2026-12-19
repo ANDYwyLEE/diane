@@ -132,7 +132,8 @@ def test_status_counts_today(world):
 def test_each_reply_carries_the_utc_offset_of_its_local_times(world):
     """The moments' `time` is local text without an offset: each reply (and so each tool) says the offset now."""
     from diane import read
-    z = time.strftime("%z")
+    from datetime import datetime
+    z = datetime.now().astimezone().strftime("%z")          # Python's own %z (time.strftime's differs on Windows)
     for r in every_question(world) + [read.episode(999), read.looks(since="soon")]:
         assert r["utc_offset"] == f"{z[:3]}:{z[3:]}", r
     assert call("diane_status")["structuredContent"]["utc_offset"] == read.utc_offset()

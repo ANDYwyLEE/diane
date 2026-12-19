@@ -336,8 +336,9 @@ def test_a_wake_command_that_is_not_there_is_not_alive(tmp_path):
     s = settings(tmp_path, session_wake=[str(tmp_path / "nowhere" / "wake")])
     w = wake.Wake(s)
     assert not w.alive() and not w.submit("[Diane] x")
-    s.session_wake = f"{sys.executable} -c pass"            # a string: split as a shell would, without one
-    assert w.alive() and w.argv()[1:] == ["-c", "pass"]
+    s.session_wake = f'"{sys.executable}" -c pass'          # a string: split as a shell would, without one;
+    assert w.alive()                                         # on Windows handed to Windows whole (its own rules)
+    assert w.argv() == (s.session_wake if os.name == "nt" else [sys.executable, "-c", "pass"])
 
 
 def test_off_by_default_the_settings_and_the_hosted_session_are_as_before(tmp_path):
