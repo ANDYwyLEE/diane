@@ -12,7 +12,8 @@ answer is refused. So this command only declines when typing would surely go wro
 non-zero, which tells Diane that nobody was reached (the fallback answers at once):
   3  the pane does not exist (no tmux server, no such target)
   4  the pane is in a mode (copy mode, a scroll back): keys would go to that mode
-  5  the input box is not empty: a person is typing (the line would be added to the half-typed text and sent with it)
+  5  the input box is not empty (a person is typing: the line would be added to the half-typed text and sent
+     with it), or no input box is seen (a dialog, another program)
   2  the item is not one Diane kept (no file)
 It reads no screen beyond that one look at the input box. Standard library only.
 """
@@ -65,8 +66,8 @@ def main() -> int:
         return 4
     if not a.anyway:
         box = box_text(tmux(a.socket, "capture-pane", "-p", "-t", pane).stdout)
-        if box:
-            print("wake-tmux: the input box holds text (somebody is typing): nothing typed", file=sys.stderr)
+        if box is None or box:              # no input box seen (a dialog, another program): no better
+            print("wake-tmux: the input box holds text or is not seen: nothing typed", file=sys.stderr)
             return 5
     line = f"[Diane] {kind} {path}"
     if tmux(a.socket, "send-keys", "-t", pane, "-l", "--", line).returncode or \
