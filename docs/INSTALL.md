@@ -203,8 +203,12 @@ minutes of motion), pictures appear under `DATA/pictures/DAY/CAMERA/`, and nothi
 empty: no model was asked). Without venv-detect every command warns that its Python is missing: set `[vision]
 enabled = false`, or install it.
 
-As a service, on Linux: `cp deploy/diane.service ~/.config/systemd/user/ && systemctl --user enable --now diane`.
-On macOS and Windows Diane runs in a terminal for now (no service file for launchd or the Task Scheduler yet).
+As a service that starts by itself, on Linux and macOS: `venv/bin/diane service install` (Linux: a systemd user
+unit; macOS: a launchd agent, its output in `~/Library/Logs/diane/diane.log`). `diane service status` shows it,
+`diane service remove` takes it away. On macOS Diane's services belong to the owner's login session: they start
+when the owner logs in at the Mac, not at boot (Claude Code's sign-in is in the login keychain, which only that
+session opens), so a Mac that should run Diane without a person logs in by itself (the owner's setting). On
+Windows Diane runs in a terminal for now (no Task Scheduler file yet).
 
 ## 7. The operator
 
@@ -221,12 +225,14 @@ venv/bin/diane operator setup                # Windows: venv\Scripts\diane opera
 
 It chooses this system's form, and says which:
 
-- **console** on Linux with tmux: an interactive session in a tmux server of its own, as a systemd user service.
-  The owner can attach to it as their console (`tmux -L diane-operator attach`), and with
-  `--remote-control NAME` reach it from the Claude app as NAME. It listens with `diane wait`.
-- **hosted** on macOS and Windows (and on Linux with `--form hosted`): Claude Code in print mode, fed one line at
-  a time by Diane; its log is `diane session screen`. On Linux it runs as a service; on macOS and Windows it starts
-  in the background, again after each login with `diane session start` (no launchd or Task Scheduler file yet).
+- **console** on Linux and macOS with tmux (macOS: `sudo port install tmux` or `brew install tmux`): an
+  interactive session in a tmux server of its own, kept running by the system (a systemd user unit; on macOS a
+  launchd agent of the owner's login session, like the watcher's). The owner can attach to it as their console
+  (`tmux -L diane-operator attach`), and with `--remote-control NAME` reach it from the Claude app as NAME. It
+  listens with `diane wait`.
+- **hosted** on Windows, where there is no tmux, and with `--form hosted`: Claude Code in print mode, fed one line
+  at a time by Diane; its log is `diane session screen`. On Linux and macOS it runs as a service; on Windows it
+  starts in the background, again after each login with `diane session start` (no Task Scheduler file yet).
   On Windows this is the form: Diane and Claude Code run natively beside Sara, not inside WSL (Sara's paths, its
   files and its command would all have to cross that boundary), so there is no tmux to hold a console.
 
@@ -235,7 +241,8 @@ folder (added, never taken away), a short `CLAUDE.md` there when there is none, 
 and waits until the operator listens. What it cannot do it says, with whose it is: the folder's trust question
 is answered once by the owner (`tmux -L diane-operator attach`; setup answers no dialog), a missing sign-in is
 theirs too. Run it again after that: it changes only what is not yet so. `diane operator status` shows the form
-and what runs; the way back is the same command with the other `--form`.
+and what runs; the way back is the same command with the other `--form` (the two never run together: setting one
+up ends the other).
 
 ## With the agent you already have
 

@@ -344,6 +344,13 @@ def setup(form: str | None = None, model: str | None = None, effort: str | None 
             elif not dry:
                 out.append(session.Session().start())
                 out.append("it does not start by itself after a login on this system yet: `diane session start` then")
+        else:                                   # another agent is the operator: Diane's own session ends
+            for own in (service.CONSOLE, service.HOSTED):
+                if service.manager() and service.file(own).exists():
+                    out += service.remove(own, dry)
+            if session.Session().alive():
+                out.append("the hosted session would be stopped" if dry else
+                           f"the hosted session: {session.Session().stop()}")
         if restart and changed:
             out.append(restart_watcher(dry))
         elif restart:

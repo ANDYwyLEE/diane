@@ -204,8 +204,12 @@ def test_what_cannot_be_done_here_is_said_and_nothing_written(op, monkeypatch):
 
 
 def test_another_agent_that_listens_or_is_woken(op):
+    op.setup("console", wait_s=1)
+    assert op.service.file("diane-operator").exists()
     lines = op.setup("listen", wait_s=1)
     assert toml(op)["session"]["listen"] is True and "diane wait" in lines[-1]
+    assert ["systemctl", "--user", "disable", "--now", "diane-operator.service"] in op.ran    # never two operators
+    assert any("diane-operator stopped" in ln for ln in lines)
     op.setup("wake", wake=["python3", "/x/wake.py", "--append", "/x/in.jsonl"])
     s = toml(op)["session"]
     assert s["wake"] == ["python3", "/x/wake.py", "--append", "/x/in.jsonl"] and s["listen"] is False
