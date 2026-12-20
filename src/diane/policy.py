@@ -161,7 +161,9 @@ class Policy:
             return Decision(False, f"shorter than {c['min_seconds']} s")
         region = parse_region(ev.get("region"))
         if region is None:
-            if c["sizes_only"] == "drop":
+            # (an end record found by pictures has a region; without one and not by sizes alone: the early look of
+            # an event that began by sizes and that a key picture showed since, watch.Diane.early)
+            if c["sizes_only"] == "drop" and ev.get("found_by") not in ("pictures", "both"):
                 return Decision(False, "found by sizes alone")
         else:
             for ig in c["ignore"]:

@@ -139,6 +139,11 @@ says what is wrong). `[watch]` says which cameras, `[site]` holds the rest:
   looked at 3 s after it began, as far as it went; one that goes on is looked at again, whole, at its end, and a
   severity that rose goes to the second look. Each event that goes on costs one more first look: name the cameras
   where it matters.
+  An event that Sara found by the pictures' sizes has no region when it begins (a car's lights, a door): where the
+  camera's rule drops what sizes alone found, its early look waits until Sara's seconds say that a key picture
+  showed it (asked 3 s after the begin and every 2 s, five times), and when that look finds nothing real while the
+  event goes on, the stretch so far is looked at once more (by night a car is a light at first). A camera with
+  ignored or watched regions gets no such look: without a region it could fall on what was left out there.
 - `[sara] recent_minutes`: the cameras' `--recent` in minutes (30 with step 1's line; the example has 10).
 - `[site] vocab`: words of the site the open object model should look for (`["heron", "tractor"]`).
 - `about`: what the place is and what they want watched; every model reads it.

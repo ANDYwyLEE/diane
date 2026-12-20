@@ -1634,6 +1634,180 @@ def test_an_event_that_goes_on_is_looked_at_before_its_end(monkeypatch):
     config.reload()
 
 
+def test_an_event_that_began_by_sizes_gets_its_early_look_once_a_key_picture_shows_it(monkeypatch):
+    """At the first site's gate 25 of the 29 events of two days that the pictures confirmed began by the pictures'
+    sizes (a car's lights), with no region in the begin record: where sizes alone are dropped their early look was
+    refused, and the verdict on a car came 40 s after its start. Sara's seconds say whether a key picture showed
+    the event since (within 3 s in 16 of the 25, 6 s in 23, 10 s in all)."""
+    import threading
+    import time
+    from diane import config, sara
+    from diane.observer import describe, merge
+    timers, asked, answers = [], [], []
+    monkeypatch.setattr(threading, "Timer", lambda wait, fn, args=(): timers.append((wait, fn, args)) or
+                        type("T", (), {"start": lambda self: None, "daemon": True})())
+
+    def shown(cam, t_from, t_to):
+        asked.append((cam, t_from))
+        a = answers.pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return a
+    monkeypatch.setattr(sara, "shown", shown)
+    d = early_diane()
+    d.policy.data["cameras"]["gate"] = {**d.policy.camera("gate"), "sizes_only": "drop"}
+
+    def moment(t):
+        return {"t": round(t, 3), "time": "x"}
+
+    def begin(t):
+        return {"kind": "motion", "state": "begin", "t": t, "from": moment(t), "found_by": "sizes", "region": None,
+                "region_at": None}
+
+    def end(t0, t1, by="both"):
+        return {"kind": "motion", "state": "end", "t": t1, "from": moment(t0), "to": moment(t1),
+                "seconds": round(t1 - t0, 1), "found_by": by, "region": "0.5,0.2,0.2,0.3" if by == "both" else None,
+                "region_at": moment(t0 + 5) if by == "both" else None, "peak_ratio": 400.0, "key_pictures": 3}
+
+    def fire():
+        wait, fn, args = timers.pop(0)
+        fn(*args)
+        return wait
+
+    def rows():
+        return d.ledger.q("SELECT COUNT(*) FROM events")[0][0]
+
+    # 1. no key picture shows it: tried at 3 s and four times 2 s later, then left to the end record, which is dropped
+    t0 = time.time() - 1
+    answers[:] = [None, RuntimeError("timeout"), None, None, None]
+    d.take("gate", begin(t0))
+    assert [fire() for _ in range(5)] == [3, 2.0, 2.0, 2.0, 2.0] and not timers and len(asked) == 5
+    assert not d.pending["gate"] and rows() == 0, "a refused early look writes nothing"
+    d.take("gate", end(t0, time.time(), by="sizes"))
+    assert not d.pending["gate"] and tuple(d.ledger.q("SELECT status, reason FROM events")[0]) == (
+        "dropped", "found by sizes alone")
+
+    # 2. the second try finds a key picture that showed it: the look goes on without a region
+    t0 = time.time() - 4
+    answers[:] = [None, float(int(t0) + 3)]
+    d.take("gate", begin(t0))
+    assert [fire(), fire()] == [3, 2.0] and not timers
+    early = d.pending["gate"].pop()
+    assert early["early"] and d.ready.get_nowait() == "gate" and early["found_by"] == "both" and not early["region"]
+    assert early["region_at"] == int(t0) + 3.5, "the still is taken at that key picture's second"
+    g = merge("gate", [early])
+    text = describe("gate", {}, g, d.policy.camera("gate"), None, None)[0]["text"]
+    assert g["region"] is None and g["region_at"] == early["region_at"] and g["going_on"]
+    assert "found by both" in text and "region not known yet." in text and "sizes alone" not in text
+    sizes = merge("gate", [{**early, "found_by": "sizes", "region_at": None}])
+    assert "region none (sizes alone)." in describe("gate", {}, sizes, d.policy.camera("gate"), None, None)[0]["text"]
+    # ... it ended within 2 s: the row takes the end record's facts, and the region Sara tells then
+    d.take("gate", end(t0, early["t_to"] + 1))
+    r = dict(d.ledger.q("SELECT * FROM events WHERE id=?", (early["id"],))[0])
+    assert r["region"] == "0.5,0.2,0.2,0.3" and r["region_at"] == round(t0 + 5, 3) and r["key_pictures"] == 3
+    assert not d.pending["gate"] and not timers
+
+    # 3. it ended before the next try: that try does nothing, the end record is judged as ever
+    t0 = time.time() - 1
+    answers[:] = [None]
+    d.take("gate", begin(t0))
+    fire()
+    d.take("gate", end(t0, time.time()))
+    assert len(d.pending["gate"]) == 1 and d.pending["gate"].pop()["early"] is False
+    assert sorted(fire() for _ in range(2)) == sorted([2.0, d.s.settle_seconds]) and not answers and not timers
+
+    # 3b. the look without a region found nothing real and the event goes on: its stretch so far is looked at once
+    #     more (a car's lights at a gate by night: a light at 5 s, a car at 12 s), whatever episode is open
+    from types import SimpleNamespace
+    t0 = time.time() - 4
+    answers[:] = [float(int(t0) + 2), float(int(t0) + 3), float(int(t0) + 3)]
+    d.take("gate", begin(t0))
+    fire()
+    first = d.pending["gate"].pop()
+    d.ready.get_nowait()
+    g = merge("gate", [first])
+    d.second("gate", g, True)
+    d.second("gate", {**g, "region": "0.1,0.1,0.2,0.2"}, False)
+    d.second("gate", {**g, "found_by": {"sizes"}}, False)
+    assert not d.pending["gate"], "a real first look, one with a region, one of sizes alone: no second look"
+    d.second("gate", g, False)
+    again = d.pending["gate"].pop()
+    assert again["early"] and again["look_now"] and again["id"] != first["id"] and not first["look_now"]
+    assert again["t_from"] == first["t_from"] and again["t_to"] >= first["t_to"] and d.ready.get_nowait() == "gate"
+    assert merge("gate", [again])["going_on"] and not timers
+    d.second("gate", g, False)
+    assert not d.pending["gate"], "one second look for an event"
+    # ... an open episode of false causes would count it unseen; the second look is judged all the same
+    vis = {"full": None, "site_in": [], "site_out": [], "general": None, "open": None, "own": None,
+           "tracks_all": [], "notes": [], "text": "", "clip": None, "best": None, "clip_from": None}
+    d.see = lambda cam, g, pc, folder, stem: dict(vis, notes=[])
+    d.pictures = lambda *a, **k: (None, None, ["no picture in this test"])
+    vid = d.ledger.insert("verdicts", event_id=first["id"], camera="gate", model="m", real=0, created=time.time())
+    d.episodes.add_look("gate", g, SimpleNamespace(real=False, severity=0, count=0, label="a light"), vis, vid,
+                        d.policy.camera("gate"))
+    def status(row):
+        return d.ledger.q("SELECT status FROM events WHERE id=?", (row["id"],))[0][0]
+    d.look("gate", [again])
+    assert status(again) == "expired", "it went on to the pictures"
+    d.look("gate", [dict(first)])
+    assert status(first) == "episode", "as any other is counted"
+    # ... and a look without a region that such an episode counted unseen gets its second look too
+    d.take("gate", end(t0, time.time() + 30))
+    d.pending["gate"].clear()
+    timers.clear()
+    t0 = time.time() - 4
+    answers[:] = [float(int(t0) + 2), float(int(t0) + 3)]
+    d.take("gate", begin(t0))
+    fire()
+    first = d.pending["gate"].pop()
+    d.look("gate", [first])
+    assert status(first) == "episode"
+    assert d.pending["gate"].pop()["look_now"], "the stretch so far is looked at once the first was counted unseen"
+    d.take("gate", end(t0, time.time() + 30))
+    d.pending["gate"].clear()
+    timers.clear()
+    while not d.ready.empty():
+        d.ready.get_nowait()
+
+    # 4. a camera with an ignored region gets no look without a region: it could fall on what is left out there
+    d.policy.data["cameras"]["door"] = {**d.policy.camera("door"), "sizes_only": "drop", "ignore": ["0,0,0.5,0.5"]}
+    n = len(asked)
+    d.take("door", begin(time.time() - 1))
+    assert fire() == 3 and not timers and len(asked) == n and not d.pending["door"]
+    # ... and where sizes alone are looked at, the early look is what it was: Sara's seconds are not asked
+    d.take("yard", begin(time.time() - 1))
+    assert fire() == 3 and len(asked) == n and d.pending["yard"][0]["found_by"] == "sizes"
+    (config.DATA / "diane.toml").unlink()
+    config.reload()
+
+
+def test_saras_seconds_say_whether_a_key_picture_showed_the_event(monkeypatch):
+    from diane import sara
+    from diane.policy import Policy
+    seen = []
+
+    def run(args, timeout=60):
+        seen.append(args)
+        return [{"ok": True, "samples": [{"t": 100, "changed_cells": None}, {"t": 101, "changed_cells": 0},
+                                         {"t": 102, "changed_cells": 4}, {"t": 103, "changed_cells": None},
+                                         {"t": 104, "changed_cells": 1}, {"t": 105, "changed_cells": 90}]}]
+    monkeypatch.setattr(sara, "run", run)
+    assert sara.shown("gate", 100.2, 105.9) == 104, "the newest second with 1 to 72 changed cells (90: the light)"
+    assert seen == [["samples", "gate", "--from", "100.200", "--to", "105.900"]]
+    monkeypatch.setattr(sara, "run", lambda args, timeout=60: [{"ok": True,
+                                                                "samples": [{"t": 100, "changed_cells": 0}]}])
+    assert sara.shown("gate", 100, 101) is None
+    monkeypatch.setattr(sara, "run", lambda args, timeout=60: [])
+    assert sara.shown("gate", 100, 101) is None
+    # the free rules: without a region a record is "sizes alone" unless it says that the pictures found it
+    p = Policy()
+    p.data["cameras"]["gate"] = {**p.camera("gate"), "sizes_only": "drop"}
+    ev = {"kind": "motion", "seconds": 4, "region": None}
+    assert p.decide("gate", {**ev, "found_by": "sizes"}, 0).reason == "found by sizes alone"
+    assert p.decide("gate", ev, 0).reason == "found by sizes alone"
+    assert p.decide("gate", {**ev, "found_by": "both"}, 0).go
+
+
 def test_a_settings_file_that_is_not_toml_is_said_in_one_line():
     import subprocess
     import sys

@@ -96,6 +96,12 @@ def take_pictures(camera: str, group: dict, stem: str) -> tuple[Path | None, Pat
     return sheet, zoom, notes
 
 
+def _no_region(group: dict) -> str:
+    """An event without a region: found by sizes alone, or (an early look, watch.Diane.early) one that began by
+    sizes and that a key picture showed since: Sara tells its region at its end."""
+    return "none (sizes alone)" if not {"pictures", "both"} & set(group["found_by"]) else "not known yet"
+
+
 def describe(camera: str, cam_info: dict, group: dict, policy_cam: dict, sheet: Path | None, zoom: Path | None) -> list:
     t0 = group["t_from"]
     when = time.strftime("%Y-%m-%d %H:%M:%S (%A)", time.localtime(t0))
@@ -105,7 +111,7 @@ def describe(camera: str, cam_info: dict, group: dict, policy_cam: dict, sheet: 
         f"Local time: {when}",
         f"Event: {group['events']} motion record(s) over {max(0.0, group['t_to'] - t0):.1f} s; found by "
         f"{', '.join(sorted(group['found_by'])) or 'unknown'}; largest size ratio {group['peak_ratio'] or 'n/a'}; "
-        f"key pictures that changed: {group['key_pictures']}; region {group.get('region') or 'none (sizes alone)'}.",
+        f"key pictures that changed: {group['key_pictures']}; region {group.get('region') or _no_region(group)}.",
         *(["The event still goes on: the pictures are of its beginning, up to now. Judge what they show so far."]
           if group.get("going_on") else []),
         "",
@@ -194,4 +200,6 @@ def merge(camera: str, rows: list[dict]) -> dict:
         last = max(with_region, key=lambda r: r["region_at"])
         g["region"] = region_text(parse_region(last["region"]))
         g["region_at"] = last["region_at"]
+    else:                           # no region yet: the key picture that showed it, for the still (Diane.early)
+        g["region_at"] = max((r["region_at"] for r in rows if r.get("region_at")), default=None)
     return g

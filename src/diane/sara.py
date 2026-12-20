@@ -89,6 +89,21 @@ def events(camera: str, t_from: float, t_to: float, kinds: str = "motion", limit
     return rows[0].get("events", []) if rows else []
 
 
+# Sara's rule of pictures (its api.PICTURE_CELLS_MIN and PICTURE_CELLS_WHOLE): a key picture shows motion when 1 to
+# 72 of its 144 cells changed; more is the light going on, not a thing.
+CELLS_SHOW = (1, 72)
+
+
+def shown(camera: str, t_from: float, t_to: float) -> float | None:
+    """The second of the newest key picture from t_from to t_to that showed motion by that rule, or None. An event
+    that began by the pictures' sizes has no region in its begin record, and Sara says `found_by` and `region`
+    again only in its end record; her seconds (`sara samples`) say meanwhile whether a key picture showed it."""
+    rows = run(["samples", camera, "--from", f"{t_from:.3f}", "--to", f"{t_to:.3f}"], timeout=20)
+    seconds = [x["t"] for x in ((rows[0].get("samples") or []) if rows else [])
+               if x.get("changed_cells") is not None and CELLS_SHOW[0] <= x["changed_cells"] <= CELLS_SHOW[1]]
+    return max(seconds) if seconds else None
+
+
 def look_sheet(camera: str, t_from: float, t_to: float, path: Path, tiles: int = 6, width: int = 1280) -> dict:
     return run(["look", camera, "--from", f"{t_from:.3f}", "--to", f"{t_to:.3f}", "--tiles", str(tiles),
                 "--width", str(width), "-o", str(path)])[0]

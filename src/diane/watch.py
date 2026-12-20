@@ -44,6 +44,7 @@ PLAYED = "cameras-played.json"    # in DATA: the watched cameras that played at 
 REPEAT_S = 3 * 3600      # a thing told from a camera is not told again from there for this long, unless urgent
 EARLY_TAIL_S = 2.0        # an event that ended within this of its early look was seen whole (Diane.ended)
 EARLY_STALE_S = 30.0      # a begin record older than this (Sara's follow started again) gets no early look
+EARLY_AGAIN_S = (2.0,) * 4  # an early look that waits for a key picture to show the event tries again after these
 LONG_CLIP_S = 30.0        # the clip of an event this long goes to the second vision server (detector.Vision): on
                           # the first, both trackers on a 3.4-minute clip took 51 s while three other cameras' looks
                           # waited. Cutting the clip instead was measured on 114 kept long clips of the first site:
@@ -358,7 +359,7 @@ class Diane:
             return None
         eid = self.ledger.add_event(cam, ev, "queued")
         row = dict(self.ledger.q("SELECT * FROM events WHERE id=?", (eid,))[0])
-        row["early"], row["after_early"] = early, ev.get("after_early")
+        row["early"], row["after_early"], row["look_now"] = early, ev.get("after_early"), ev.get("look_now")
         with self.pending_lock:
             first = not self.pending[cam]
             self.pending[cam].append(row)
@@ -387,18 +388,72 @@ class Diane:
         timer.daemon = True
         timer.start()
 
-    def early(self, cam: str, t: float) -> None:
+    def early(self, cam: str, t: float, tries: int = 0, look_now: bool = False) -> None:
         """The early look at the motion event of camera cam that began at t, if it still goes on: its stretch up
-        to now, as an end record of Diane's own (`"early": true` in the row's record)."""
-        with self.running_lock:
+        to now, as an end record of Diane's own (`"early": true` in the row's record).
+        An event that began by the pictures' sizes has no region yet, and where the camera's rule drops what sizes
+        alone found, its early look was refused: at a gate 25 of the 29 events of two days that the pictures
+        confirmed began so (a car's lights, a door), and their verdict came 40 s and more after the start. Sara
+        tells an open event's region only at its end, but her seconds say whether a key picture showed it
+        (sara.shown; within 3 s of the begin in 16 of those 25, within 6 s in 23, within 10 s in all): then the look
+        goes on without a region, else it is tried again after EARLY_AGAIN_S. Not on a camera with ignored or
+        watched regions: a look without a region could fall on what the owner had left out there.
+        look_now: the second such look of the event (Diane.second), judged whatever episode is open."""
+        def running():
             run = self.running.get(cam)
-            if run is None or run["from"] != t or self.stop.is_set():
+            return None if run is None or run["from"] != t or self.stop.is_set() else run
+
+        with self.running_lock:
+            run = running()
+            if run is None:
                 return                                # ended meanwhile: its end record is judged, as ever
+            begin = run["ev"]
+        shown = None
+        with self.policy_lock:
+            pc = self.policy.camera(cam)
+        if not begin.get("region") and pc["sizes_only"] == "drop":
+            if pc["ignore"] or pc["watch"]:
+                return
+            try:
+                shown = sara.shown(cam, t, time.time())
+            except Exception as e:
+                log.info("early look %s: Sara's seconds were not read (%s)", cam, str(e)[:120])
+            if shown is None:
+                if tries < len(EARLY_AGAIN_S):
+                    timer = threading.Timer(EARLY_AGAIN_S[tries], self.early, (cam, t, tries + 1))
+                    timer.daemon = True
+                    timer.start()
+                return
+        with self.running_lock:
+            run = running()
+            if run is None:
+                return
             now = time.time()
             ev = {**run["ev"], "state": "end", "t": round(now, 3), "seconds": round(now - t, 1), "early": True,
                   "to": {"t": round(now, 3), "time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now))}}
+            if shown is not None:                     # the middle of that key picture's second, for the still
+                at = min(shown + 0.5, now)
+                ev.update(found_by="both", region_at={
+                    "t": round(at, 3), "time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(at))})
+                if look_now:
+                    ev["look_now"] = True
             run["to"] = now
             run["row"] = self.queue(cam, ev, 0, early=True)
+
+    def second(self, cam: str, g: dict, real: bool) -> None:
+        """After the verdict of an early look without a region (Diane.early) that found nothing real: when the
+        event still goes on, its stretch up to now is looked at once more. What begins by sizes shows little at
+        first: of a gate's five night arrivals the four that were looked at 4.5 to 6.5 s after their start were a
+        light and no vehicle to the observer, 12.5 s after it all five were a vehicle; by day the first look had
+        every car."""
+        if real or not g.get("going_on") or g.get("region") or "both" not in g["found_by"]:
+            return
+        with self.running_lock:
+            run = self.running.get(cam)
+            if run is None or abs(run["from"] - g["t_from"]) > 0.01 or run.get("second"):
+                return
+            run["second"], t = True, run["from"]
+        self.early(cam, t, len(EARLY_AGAIN_S), look_now=True)
 
     def ended(self, cam: str, ev: dict) -> bool:
         """The end record of a motion event. True when its early look saw all of it (it ended within EARLY_TAIL_S
@@ -418,7 +473,10 @@ class Diane:
         self.ledger.update(
             "events", run["row"], t_to=_moment(ev.get("to")), seconds=ev.get("seconds"),
             found_by=ev.get("found_by"), peak_ratio=ev.get("peak_ratio"), key_pictures=ev.get("key_pictures"),
-            raw=json.dumps({**ev, "early": True, "early_to": round(run["to"], 3)}, ensure_ascii=False))
+            raw=json.dumps({**ev, "early": True, "early_to": round(run["to"], 3)}, ensure_ascii=False),
+            # (an early look without a region, Diane.early: the row gets the one Sara tells at the end)
+            **({} if run["ev"].get("region") or not ev.get("region") else
+               {"region": ev["region"], "region_at": _moment(ev.get("region_at"))}))
         return True
 
     def again(self, rows: list[dict]) -> bool:
@@ -492,10 +550,12 @@ class Diane:
             self._record(None, lead, vis, "vision gate")
             return
         ep = self.episodes.current(cam, g["t_from"], pc)
-        if ep and not self.again(rows) and self.episodes.skip(ep, g["t_from"], vis, pc):
+        if (ep and not self.again(rows) and not any(r.get("look_now") for r in rows)
+                and self.episodes.skip(ep, g["t_from"], vis, pc)):
             self.episodes.roll(ep, g, vis)
             self.ledger.update("events", lead, status="episode", reason=f"episode {ep['id']}")
             self._record(None, lead, vis, f"episode {ep['id']}")
+            self.second(cam, g, ep["family"] == "real")     # counted unseen among false causes: as if not real
             return
         sheet, zoom, more = self.pictures(cam, g, stem, vis["full"], track_zoom(vis["tracks_all"], g["region"]),
                                           zoom_moment(zoom_track(vis["tracks_all"], g["region"]), vis.get("clip_from")))
@@ -529,6 +589,7 @@ class Diane:
         log.info("%s %s: %s s%d c%.2f %s (%d ms, $%.4f)", cam, time.strftime("%H:%M:%S", time.localtime(g["t_from"])),
                  v.label, v.severity, v.confidence, "real" if v.real else "false", ms, cost)
         ep, new_ep = self.episodes.add_look(cam, g, v, vis, vid, pc)
+        self.second(cam, g, bool(v.real))
         rose = new_ep or v.severity > ep.get("prev_severity", 0)
         if v.real and v.severity >= 1 and rose:
             try:
