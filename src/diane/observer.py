@@ -141,7 +141,8 @@ def merge(camera: str, rows: list[dict]) -> dict:
          "found_by": {r["found_by"] for r in rows if r.get("found_by")},
          "peak_ratio": max((r["peak_ratio"] for r in rows if r.get("peak_ratio")), default=None),
          "key_pictures": sum(r.get("key_pictures") or 0 for r in rows), "region": None, "region_at": None,
-         "going_on": any(r.get("early") for r in rows)}      # an early look (watch.Diane.early)
+         # an early look (watch.Diane.early), unless the whole event waits in the same group
+         "going_on": any(r.get("early") for r in rows) and not any(r.get("after_early") for r in rows)}
     with_region = [r for r in rows if r.get("region") and r.get("region_at")]
     if with_region:
         last = max(with_region, key=lambda r: r["region_at"])

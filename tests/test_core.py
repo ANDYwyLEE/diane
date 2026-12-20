@@ -1181,6 +1181,8 @@ def test_an_event_that_goes_on_is_looked_at_before_its_end(monkeypatch):
     assert g["going_on"] and "still goes on" in describe("gate", {}, g, d.policy.camera("gate"), None, None)[0]["text"]
     assert "still goes on" not in describe("gate", {}, {**g, "going_on": False}, d.policy.camera("gate"), None,
                                            None)[0]["text"]
+    assert not merge("gate", [early, {**early, "early": False, "after_early": early["id"]}])["going_on"], \
+        "the whole event waits in the same group: the look is at all of it"
     d.pending["gate"].clear()
     # ... it ended within 2 s of that look: the look's row takes the end record's facts, nothing is looked at again
     d.take("gate", end(t0, early["t_to"] + 1.5))
