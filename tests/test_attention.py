@@ -178,9 +178,15 @@ def test_a_sites_own_tools_live_outside_the_repository_and_run_through_diane_sit
     folder on its machine with site.toml, never in Diane's repository. `diane site` lists and runs its tools, and
     every run is kept in a line."""
     from diane import config
-    assert "no tools of its own" in diane_cmd("site").stdout
+    assert "no tools of its own (no site.toml in " in diane_cmd("site").stdout
     site = tmp_path / "my-site"
     site.mkdir()
+    (site / "site.toml").write_text("[tools]\n", encoding="utf-8")
+    (config.DATA / "diane.toml").write_text(f"[site]\ntools = {json.dumps(str(site))}\n", encoding="utf-8")
+    assert f"no tools of its own ({site / 'site.toml'} names none yet)" in diane_cmd("site").stdout
+    none = diane_cmd("site", "lamp", "on")
+    assert none.returncode == 1 and "this site has no tool 'lamp' (" in none.stderr and "names none yet" in none.stderr
+    assert not (config.DATA / "site-tools.jsonl").exists(), "nothing ran, nothing is logged"
     (site / "lamp.py").write_text("import sys\nprint('lamp', *sys.argv[1:])\nsys.exit(3 if 'fail' in sys.argv else 0)\n",
                                   encoding="utf-8")
     (site / "site.toml").write_text(

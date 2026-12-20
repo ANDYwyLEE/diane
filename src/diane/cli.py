@@ -808,7 +808,7 @@ def cmd_site(a) -> None:
                 return _print_json({"ok": True, "folder": str(sitetools.folder()),
                                     "tools": [{"name": n, "about": t["about"]} for n, t in sorted(known.items())]})
             print(f"this site's own tools ({sitetools.folder()}):" if known else
-                  f"this site has no tools of its own (no site.toml in {sitetools.folder()})")
+                  f"this site has no tools of its own ({sitetools.none_because()})")
             for n, t in sorted(known.items()):
                 print(f"  diane site {n}: {t['about']}")
             return

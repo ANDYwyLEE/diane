@@ -54,13 +54,19 @@ def tools() -> dict[str, dict]:
     return out
 
 
+def none_because() -> str:
+    """Why the site has no tools, in a few words: no file, or a file that names none yet."""
+    f = folder() / "site.toml"
+    return f"{f} names none yet" if f.is_file() else f"no site.toml in {folder()}"
+
+
 def run(name: str, args: list[str]) -> int:
     """One tool with these arguments, in the site's folder; its output goes where ours goes. The exit code (124: it
     did not end in its time; 127: its program is not there)."""
     known = tools()
     if name not in known:
         raise ValueError(f"this site has no tool {name!r}" + (f": it has {', '.join(sorted(known))}" if known
-                                                               else " (no site.toml in " + str(folder()) + ")"))
+                                                               else f" ({none_because()})"))
     t, t0 = known[name], time.time()
     try:
         code = subprocess.run([*t["run"], *args], cwd=folder(), timeout=t["timeout"]).returncode
