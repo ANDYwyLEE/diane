@@ -2,6 +2,8 @@
 pictures; what matters goes on to the operator (src/diane/operator.py)."""
 from __future__ import annotations
 
+import logging
+import re
 import time
 from pathlib import Path
 from typing import Literal
@@ -10,6 +12,8 @@ from pydantic import BaseModel
 
 from . import config, llm, sara
 from .policy import owner_text, parse_region, region_text, severity_guide, site_orders
+
+log = logging.getLogger("diane")
 
 WHAT = Literal["person", "vehicle", "animal", "bird", "cat_or_dog", "light_change", "shadow", "weather",
                "insect_or_spider", "plants_wind", "screen_or_lamp", "camera_problem", "nothing_visible", "other"]
@@ -122,14 +126,47 @@ def describe(camera: str, cam_info: dict, group: dict, policy_cam: dict, sheet: 
                 "Picture 2: the region where the key pictures changed, cut out of the camera's picture at that moment "
                 "(a thing that moved would be inside; a light or shadow change also shows here).")
         content += [{"type": "text", "text": text}, _image(zoom)]
-    content.append({"type": "text", "text": "What happened in this event, and how much does it matter?"})
+    # The language once more, as the last words before the answer: named only in the site's notes far above, the
+    # reason came in English beside a label in the site's language in 3.6 % of the first site's looks (79 of 2,198).
+    content.append({"type": "text", "text": "What happened in this event, and how much does it matter? Write label "
+                                            f"and reason in {config.current().language_name}."})
     return content
 
 
+# Languages written in a script of their own: a text with no letter of it is not in the language.
+SCRIPTS = {"ko": "\uac00-\ud7a3", "ja": "\u3040-\u30ff\u4e00-\u9fff", "zh": "\u4e00-\u9fff",
+           "ru": "\u0400-\u04ff", "uk": "\u0400-\u04ff", "el": "\u0370-\u03ff", "ar": "\u0600-\u06ff",
+           "he": "\u0590-\u05ff", "hi": "\u0900-\u097f", "th": "\u0e00-\u0e7f"}
+
+
+def in_language(text: str, code: str) -> bool:
+    """False when the language has a script of its own and the text has no letter of it. A language in Latin
+    letters cannot be told this way: True."""
+    chars = SCRIPTS.get(code)
+    return not chars or not text.strip() or bool(re.search(f"[{chars}]", text))
+
+
 def judge(model: llm.Model, content: list) -> tuple[Verdict, llm.Reply]:
-    """The observer's verdict on one event (any provider: src/diane/llm.py)."""
+    """The observer's verdict on one event (any provider: src/diane/llm.py). What the observer reads is English
+    (the rules, the local models' lines, often the camera's notes), and its reason came in English beside a label
+    in the site's language: in 23 of 326 looks of the first site's midday, in 3 with the language named as the
+    last words of the question (describe). For those the same answer is asked for once more in the language: its
+    label and reason are taken, the judgement stays the first one's."""
     reply = model.ask(SYSTEM + "\n" + site_orders(), content, Verdict)
     v = reply.parsed
+    s = config.current()
+    if not in_language(v.reason, s.language):
+        try:
+            again = model.ask(SYSTEM + "\n" + site_orders(), content + [llm.text(
+                f"Your answer was: {v.model_dump_json()}\nIts reason is not in {s.language_name}. Give the same "
+                f"answer again, every field as it is, with label and reason written in {s.language_name}.")], Verdict)
+            if in_language(again.parsed.reason, s.language):
+                v.label, v.reason = again.parsed.label, again.parsed.reason
+            reply.cost += again.cost
+            reply.ms += again.ms
+            reply.usage = reply.usage + again.usage
+        except Exception as e:          # the first answer stands
+            log.info("observer: no second answer in %s (%s)", s.language_name, str(e)[:120])
     v.severity = max(0, min(3, int(v.severity)))
     v.confidence = max(0.0, min(1.0, float(v.confidence)))
     if not v.real:

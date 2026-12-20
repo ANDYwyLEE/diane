@@ -1321,6 +1321,50 @@ cameras = ["gate"]
         in vis["text"]
 
 
+def test_a_reason_in_another_script_is_asked_for_once_more_in_the_sites_language():
+    """What the observer reads is English, and its reason came in English beside a Korean label in 23 of 326 looks
+    of the first site's midday (in 3 with the language named as the question's last words). A language with a
+    script of its own shows it: the same answer is asked for once more in the language; its label and reason are
+    taken, the judgement stays the first one's."""
+    from diane import llm
+    from diane.observer import Verdict, describe, in_language, judge
+    assert in_language("빛 변화", "ko") and not in_language("Only the light band moved.", "ko")
+    assert in_language("Only the light band moved.", "fr") and in_language("", "ko")
+    assert in_language("Свет", "ru") and not in_language("light", "ja") and in_language("光の変化", "ja")
+
+    def verdict(reason, label="빛 변화", real=False, what="light_change"):
+        return Verdict(real=real, what=what, label=label, count=0, severity=0, confidence=0.8, reason=reason,
+                       escalate=False)
+
+    class Model:
+        def __init__(self, *answers):
+            self.answers, self.asked = list(answers), []
+
+        def ask(self, system, content, schema):
+            self.asked.append(content)
+            return llm.Reply(self.answers.pop(0), llm.Usage(100, 20), 0.01, 3000, "m")
+
+    skip_diane('[site]\nlanguage = "ko"\n')
+    m = Model(verdict("Only the light band moved."), verdict("빛 띠만 움직였습니다.", "조명 변화", True, "person"))
+    v, r = judge(m, [llm.text("q")])
+    assert len(m.asked) == 2 and "not in Korean" in m.asked[1][-1]["text"] and "light band" in m.asked[1][-1]["text"]
+    assert (v.reason, v.label) == ("빛 띠만 움직였습니다.", "조명 변화") and (v.real, v.what) == (False, "light_change")
+    assert round(r.cost, 2) == 0.02 and r.ms == 6000 and r.usage.input_tokens == 200
+    m = Model(verdict("빛 띠만 움직였습니다."))
+    assert judge(m, [llm.text("q")])[0].reason.startswith("빛") and len(m.asked) == 1
+    m = Model(verdict("English."), verdict("English again."))          # the first answer stands; no third try
+    assert judge(m, [llm.text("q")])[0].reason == "English." and len(m.asked) == 2
+    skip_diane('[site]\nlanguage = "fr"\n')
+    m = Model(verdict("Only the light band moved."))
+    assert judge(m, [llm.text("q")])[0].reason.startswith("Only") and len(m.asked) == 1
+    # and the question ends with the language
+    g = {"t_from": 1e9, "t_to": 1e9 + 4, "region": None, "events": 1, "found_by": {"sizes"}, "peak_ratio": None,
+         "key_pictures": 0}
+    from diane.policy import Policy
+    assert describe("gate", {}, g, Policy().camera("gate"), None, None)[-1]["text"].endswith(
+        "Write label and reason in French.")
+
+
 def test_long_clips_have_a_vision_server_of_their_own(monkeypatch, caplog):
     """The vision server takes one request at a time. Both trackers on the clip of a 3.4-minute event held it for
     51 s, and three other cameras' looks, begun 3 s after their events, waited 50 s for their first word. Cutting
