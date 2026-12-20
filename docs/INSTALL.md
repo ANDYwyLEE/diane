@@ -143,7 +143,10 @@ says what is wrong). `[watch]` says which cameras, `[site]` holds the rest:
   camera's rule drops what sizes alone found, its early look waits until Sara's seconds say that a key picture
   showed it (asked 3 s after the begin and every 2 s, five times), and when that look finds nothing real while the
   event goes on, the stretch so far is looked at once more (by night a car is a light at first). A camera with
-  ignored or watched regions gets no such look: without a region it could fall on what was left out there.
+  ignored or watched regions gets no look without a region (it could fall on what was left out there): its early
+  look waits until Sara says where the event is so far (`so_far` in the answer of `sara events`, asked at the same
+  moments) and is then judged by that region like any other. That needs a Sara of 2026-12-20 or later, and cameras
+  started with it; with an older one such an event is judged at its end, as before.
 - `[sara] recent_minutes`: the cameras' `--recent` in minutes (30 with step 1's line; the example has 10).
 - `[site] vocab`: words of the site the open object model should look for (`["heron", "tractor"]`).
 - `about`: what the place is and what they want watched; every model reads it.

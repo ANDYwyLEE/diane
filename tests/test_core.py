@@ -1770,15 +1770,116 @@ def test_an_event_that_began_by_sizes_gets_its_early_look_once_a_key_picture_sho
         d.ready.get_nowait()
 
     # 4. a camera with an ignored region gets no look without a region: it could fall on what is left out there
+    #    (Sara is asked where the event is so far instead: the test after this one)
     d.policy.data["cameras"]["door"] = {**d.policy.camera("door"), "sizes_only": "drop", "ignore": ["0,0,0.5,0.5"]}
+    monkeypatch.setattr(sara, "so_far", lambda cam, t: None)
     n = len(asked)
     d.take("door", begin(time.time() - 1))
-    assert fire() == 3 and not timers and len(asked) == n and not d.pending["door"]
+    assert fire() == 3 and len(asked) == n and not d.pending["door"]
+    assert [w for w, _, _ in timers] == [2.0]
+    timers.clear()
     # ... and where sizes alone are looked at, the early look is what it was: Sara's seconds are not asked
     d.take("yard", begin(time.time() - 1))
     assert fire() == 3 and len(asked) == n and d.pending["yard"][0]["found_by"] == "sizes"
     (config.DATA / "diane.toml").unlink()
     config.reload()
+
+
+def test_on_a_camera_with_ignored_regions_the_early_look_waits_for_the_region_sara_knows_so_far(monkeypatch):
+    """A reception with an ignored region (a screen, a shelf's lights): 74 of the 133 events of two days that the
+    pictures confirmed began by sizes, and none of them had an early look, since a look without a region could fall
+    on what the owner left out. Sara says in the begin record of an event that goes on what is known of it so far
+    (`so_far`, since 2026-12-20): with its region the look goes on like that of an event the pictures began."""
+    import threading
+    import time
+    from diane import sara
+    from diane.observer import merge
+    timers, asked, answers = [], [], []
+    monkeypatch.setattr(threading, "Timer", lambda wait, fn, args=(): timers.append((wait, fn, args)) or
+                        type("T", (), {"start": lambda self: None, "daemon": True})())
+
+    def so_far(cam, t_from):
+        asked.append((cam, t_from))
+        a = answers.pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return a
+    monkeypatch.setattr(sara, "so_far", so_far)
+    monkeypatch.setattr(sara, "shown", lambda *a: pytest.fail("Sara's seconds say not where"))
+    d = early_diane()
+    d.policy.data["cameras"]["gate"] = {**d.policy.camera("gate"), "sizes_only": "drop",
+                                        "ignore": ["0,0,0.3,0.3"]}
+
+    def moment(t):
+        return {"t": round(t, 3), "time": "x"}
+
+    def begin(t):
+        return {"kind": "motion", "state": "begin", "t": t, "from": moment(t), "found_by": "sizes", "region": None,
+                "region_at": None}
+
+    def known(t, region, by="both"):
+        return {"to": moment(t + 4), "seconds": 4.0, "found_by": by, "region": region,
+                "region_at": moment(t + 3.2) if region else None, "peak_ratio": 30.0, "key_pictures": 1 if region else 0}
+
+    def fire():
+        wait, fn, args = timers.pop(0)
+        fn(*args)
+        return wait
+
+    # 1. a Sara of before (no `so_far`), one that cannot be read, a region not known yet: asked five times, no look
+    t0 = time.time() - 1
+    answers[:] = [None, RuntimeError("timeout"), known(t0, None, "sizes"), None, None]
+    d.take("gate", begin(t0))
+    assert [fire() for _ in range(5)] == [3, 2.0, 2.0, 2.0, 2.0] and not timers and len(asked) == 5
+    assert not d.pending["gate"] and d.ledger.q("SELECT COUNT(*) FROM events")[0][0] == 0
+
+    # 2. the region so far lies in what the owner left out: asked again; then it is elsewhere and the look goes on
+    #    with that region and its key picture's moment
+    t0 = time.time() - 4
+    answers[:] = [known(t0, "0.05,0.05,0.2,0.2"), known(t0, "0.5,0.4,0.2,0.3")]
+    d.take("gate", begin(t0))
+    assert fire() == 3 and not d.pending["gate"] and d.ledger.q("SELECT COUNT(*) FROM events")[0][0] == 0
+    assert fire() == 2.0 and not timers
+    early = d.pending["gate"].pop()
+    assert early["early"] and d.ready.get_nowait() == "gate" and not early["look_now"]
+    assert (early["found_by"], early["region"], early["region_at"]) == ("both", "0.5,0.4,0.2,0.3", round(t0 + 3.2, 3))
+    import json
+    raw = json.loads(early["raw"])
+    assert raw["early"] and raw["so_far"]["key_pictures"] == 1 and raw["so_far"]["region"] == early["region"]
+    g = merge("gate", [early])
+    assert g["region"] == "0.5,0.4,0.2,0.3" and g["going_on"]
+    d.second("gate", g, False)
+    assert not d.pending["gate"], "a look with a region has no second look of that kind"
+
+    # 3. the region stays in the ignored one at every try: nothing is written, the end record is judged as ever
+    t0 = time.time() - 1
+    answers[:] = [known(t0, "0.05,0.05,0.2,0.2")] * 5
+    d.take("gate", begin(t0))
+    assert [fire() for _ in range(5)] == [3, 2.0, 2.0, 2.0, 2.0] and not timers and not answers
+    assert not d.pending["gate"]
+
+
+def test_sara_says_what_it_knows_so_far_of_an_event_that_goes_on(monkeypatch):
+    from diane import sara
+    seen = []
+    so_far = {"to": {"t": 106.0}, "seconds": 6.0, "found_by": "both", "region": "0.5,0.2,0.2,0.3",
+              "region_at": {"t": 105.0}, "peak_ratio": 40.0, "key_pictures": 1}
+    events = [{"kind": "motion", "state": "end", "from": {"t": 80.0}, "to": {"t": 90.0}},
+              {"kind": "motion", "state": "begin", "from": {"t": 100.2}, "found_by": "sizes", "region": None,
+               "so_far": so_far}]
+
+    def run(args, timeout=60):
+        seen.append(args)
+        return [{"ok": True, "events": events}]
+    monkeypatch.setattr(sara, "run", run)
+    assert sara.so_far("gate", 100.2) == so_far
+    assert seen == [["events", "gate", "--from", "99.200", "--kind", "motion"]]
+    assert sara.so_far("gate", 80.0) is None, "that event has ended"
+    assert sara.so_far("gate", 101.0) is None, "another event"
+    events[1] = {k: v for k, v in events[1].items() if k != "so_far"}
+    assert sara.so_far("gate", 100.2) is None, "a camera of a Sara of before"
+    monkeypatch.setattr(sara, "run", lambda args, timeout=60: [])
+    assert sara.so_far("gate", 100.2) is None
 
 
 def test_saras_seconds_say_whether_a_key_picture_showed_the_event(monkeypatch):

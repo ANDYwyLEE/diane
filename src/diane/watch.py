@@ -393,12 +393,15 @@ class Diane:
         to now, as an end record of Diane's own (`"early": true` in the row's record).
         An event that began by the pictures' sizes has no region yet, and where the camera's rule drops what sizes
         alone found, its early look was refused: at a gate 25 of the 29 events of two days that the pictures
-        confirmed began so (a car's lights, a door), and their verdict came 40 s and more after the start. Sara
-        tells an open event's region only at its end, but her seconds say whether a key picture showed it
-        (sara.shown; within 3 s of the begin in 16 of those 25, within 6 s in 23, within 10 s in all): then the look
-        goes on without a region, else it is tried again after EARLY_AGAIN_S. Not on a camera with ignored or
-        watched regions: a look without a region could fall on what the owner had left out there.
-        look_now: the second such look of the event (Diane.second), judged whatever episode is open."""
+        confirmed began so (a car's lights, a door), and their verdict came 40 s and more after the start. Sara's
+        seconds say whether a key picture showed it since (sara.shown; within 3 s of the begin in 16 of those 25,
+        within 6 s in 23, within 10 s in all): then the look goes on without a region, else it is tried again
+        after EARLY_AGAIN_S.
+        On a camera with ignored or watched regions a look without a region could fall on what the owner left out
+        there: it waits until Sara says where the event is so far (sara.so_far), and then goes on with that
+        region as the look of an event that the pictures began does, the free rules judging the region; a region
+        they refuse is asked again after EARLY_AGAIN_S (a later key picture can show the thing elsewhere).
+        look_now: the second look without a region of the event (Diane.second), judged whatever episode is open."""
         def running():
             run = self.running.get(cam)
             return None if run is None or run["from"] != t or self.stop.is_set() else run
@@ -408,22 +411,26 @@ class Diane:
             if run is None:
                 return                                # ended meanwhile: its end record is judged, as ever
             begin = run["ev"]
-        shown = None
+        def later():
+            if tries < len(EARLY_AGAIN_S):
+                timer = threading.Timer(EARLY_AGAIN_S[tries], self.early, (cam, t, tries + 1))
+                timer.daemon = True
+                timer.start()
+
+        shown = known = None
         with self.policy_lock:
             pc = self.policy.camera(cam)
         if not begin.get("region") and pc["sizes_only"] == "drop":
-            if pc["ignore"] or pc["watch"]:
-                return
             try:
-                shown = sara.shown(cam, t, time.time())
+                if pc["ignore"] or pc["watch"]:
+                    known = sara.so_far(cam, t)
+                    known = known if known and known.get("region") else None
+                else:
+                    shown = sara.shown(cam, t, time.time())
             except Exception as e:
-                log.info("early look %s: Sara's seconds were not read (%s)", cam, str(e)[:120])
-            if shown is None:
-                if tries < len(EARLY_AGAIN_S):
-                    timer = threading.Timer(EARLY_AGAIN_S[tries], self.early, (cam, t, tries + 1))
-                    timer.daemon = True
-                    timer.start()
-                return
+                log.info("early look %s: Sara was not read (%s)", cam, str(e)[:120])
+            if shown is None and known is None:
+                return later()
         with self.running_lock:
             run = running()
             if run is None:
@@ -437,8 +444,14 @@ class Diane:
                     "t": round(at, 3), "time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(at))})
                 if look_now:
                     ev["look_now"] = True
+            if known is not None:             # (kept in the row's record: what Sara said at that moment)
+                ev.update(found_by=known.get("found_by") or "both", region=known["region"],
+                          region_at=known.get("region_at"), so_far=known)
             run["to"] = now
             run["row"] = self.queue(cam, ev, 0, early=True)
+            refused = known is not None and run["row"] is None
+        if refused:
+            later()
 
     def second(self, cam: str, g: dict, real: bool) -> None:
         """After the verdict of an early look without a region (Diane.early) that found nothing real: when the

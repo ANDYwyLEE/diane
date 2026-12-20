@@ -104,6 +104,19 @@ def shown(camera: str, t_from: float, t_to: float) -> float | None:
     return max(seconds) if seconds else None
 
 
+def so_far(camera: str, t_from: float) -> dict | None:
+    """What Sara knows now of the motion event of camera that began at t_from and still goes on: the `so_far` of
+    its begin record in a search (`to`, `seconds`, `found_by`, `region`, `region_at`, `peak_ratio`,
+    `key_pictures`: what its end record would say if it ended now). None when the event has ended, or when the
+    camera runs a Sara of before 2026-12-20, which told an open event's region only at its end."""
+    rows = run(["events", camera, "--from", f"{t_from - 1:.3f}", "--kind", "motion"], timeout=20)
+    for ev in reversed((rows[0].get("events") or []) if rows else []):
+        begin = (ev.get("from") or {}).get("t")
+        if ev.get("state") == "begin" and begin is not None and abs(begin - t_from) < 0.01:
+            return ev["so_far"] if isinstance(ev.get("so_far"), dict) else None
+    return None
+
+
 def look_sheet(camera: str, t_from: float, t_to: float, path: Path, tiles: int = 6, width: int = 1280) -> dict:
     return run(["look", camera, "--from", f"{t_from:.3f}", "--to", f"{t_to:.3f}", "--tiles", str(tiles),
                 "--width", str(width), "-o", str(path)])[0]
