@@ -102,7 +102,9 @@ The model that sees each event's full still is YOLO26x (COCO's 80 classes) unles
 (any Ultralytics detector): `[vision] site_model` gives one to every camera, `[vision.models.NAME]` gives one to
 the cameras it lists and leaves the rest as they were. A model trained for one view is for that view: one
 trained on a gate at night called a couch "car" in a lounge, and over every camera of its site it found the animal
-on a fifth as many stills as the general model.
+on a fifth as many stills as the general model. A model given to cameras by name also follows the clips of their
+events, beside the two general trackers (by night that gate's model followed headlights down the drive where the
+other two had no track).
 
 ```
 [vision.models.gate]
