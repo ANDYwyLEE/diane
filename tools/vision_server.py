@@ -45,7 +45,7 @@ MODELS = {"site": None, "general": "yolo26x.pt", "open": "yoloe-26x-seg.pt"}
 MOVED = 0.02   # as src/diane/detector.py: a track whose centre travels less stayed where it was
 WHOLE = 0.8    # a box over more of the picture is the picture itself (night noise)
 # A thing that stays is alive when the picture changed under its box. Measured on 1,414 kept clips of a site
-# (2026-12): furniture's boxes change in none of their frames, an animal's that stays in most of them.
+# (2026-12): by the numbers below 63 % of the tracks of living things that stay are alive, 2 % of the furniture's.
 STIR_WIDTH = 320      # the grey picture the change is measured on
 STIR_BACK = 3         # against the picture this many steps earlier (0.3 s at 10 pictures a second)
 STIR_LEVEL = 10.0     # grey levels (of 255) a pixel must change by; more where the picture is grainy
