@@ -15,7 +15,7 @@ import threading
 import time
 from collections import Counter
 
-from .detector import MOVED, whole
+from .detector import travelled, whole
 
 GAP_S = 300            # quiet that closes an episode (policy: episode_gap_s)
 REAL_SAMPLE_S = 60     # one first look a minute inside a real episode (policy: episode_sample_s)
@@ -28,7 +28,7 @@ def seen_names(vis: dict, min_conf: float = 0.35) -> set[str]:
     region (fixed things a model names at night, a planter or a "toilet", do not move and are left out)."""
     names = set()
     for t in vis.get("tracks_all") or []:
-        if t["conf"] >= min_conf and t["moved"] >= MOVED and not whole(t["first"]):
+        if t["conf"] >= min_conf and travelled(t) and not whole(t["first"]):
             names.add(t["name"])
     for d in vis.get("site_in") or []:
         if d["conf"] >= max(min_conf, 0.5) and not whole(d["box"]):

@@ -182,6 +182,84 @@ def test_track_zoom():
     assert x + w <= 1.0 and y + h <= 1.0
 
 
+def test_tracks_that_stay_and_stir():
+    """A cat at its bowl travels nowhere, and the picture changes under its box: the vision server calls it alive.
+    The observer reads it before the furniture, and the zoom goes to it when nothing travelled."""
+    from diane.detector import alive, anything_found, track_summary, track_zoom
+    T = lambda i, name, frames, moved, stir, n, live, box: {
+        "id": i, "name": name, "frames": frames, "conf": 0.6, "first": box, "last": box, "moved": moved,
+        "stir": stir, "stir_frames": n, "alive": live, "path": [[0.3, 0.3], [0.3, 0.3]], "t0": 0, "t1": 6}
+    things = [T(i, n, 60, 0.0002, 0.0, 0, False, [0.1 * i, 0.1, 0.08, 0.1])
+              for i, n in enumerate(["tv", "clock", "couch", "clock", "refrigerator", "bowl", "chair", "vase"])]
+    cat = T(20, "cat", 58, 0.004, 0.62, 36, True, [0.10, 0.52, 0.05, 0.07])
+    duck = T(21, "bird", 30, 0.001, 0.0, 0, False, [0.6, 0.6, 0.03, 0.03])                 # asleep: not alive
+    text = track_summary(things + [duck, cat], None, 60)
+    assert text.startswith("cat #20 in 58/60 frames") and "stirred (the picture changed under it in 36" in text
+    assert "stood still with nothing changing under them" in text and "clock x2" in text and "bird" in text
+    assert "tv #0" not in text                      # furniture by name alone
+    assert alive(cat) and not alive(duck) and not alive(things[0])
+    x, y, w, h = track_zoom(things + [duck, cat])
+    assert x <= 0.10 and x + w >= 0.15 and y <= 0.52 and y + h >= 0.59 and w < 0.3
+    walker = dict(T(22, "person", 12, 0.2, 0.9, 10, True, [0.5, 0.3, 0.1, 0.4]), last=[0.8, 0.3, 0.1, 0.4])
+    x, y, w, h = track_zoom([cat, walker])          # what travelled comes before what stirred, however short
+    assert x <= 0.5 and x + w >= 0.9
+    assert track_zoom(things + [duck]) is None
+    # with a region from Sara: the stirring thing takes the zoom only when it lies in it; a traveller always does
+    assert track_zoom([cat], "0,0.4,0.3,0.4") is not None and track_zoom([cat], "0.5,0,0.5,0.5") is None
+    assert track_zoom([cat, walker], "0,0,0.2,0.2") is not None
+    assert not anything_found([], [cat], None, 0.35)    # the gate and the second look count what travelled
+    drift = dict(T(23, "couch", 80, 0.04, 0.0, 0, False, [0.5, 0.6, 0.3, 0.3]), last=[0.54, 0.6, 0.3, 0.3])
+    assert not anything_found([], [drift], None, 0.35) and track_zoom([drift]) is None
+    assert "couch #23" not in track_summary([drift, cat], None, 80)      # a box drifting on furniture: furniture
+    # tracks kept before the server measured the change: their travel alone, the old words
+    old = {k: v for k, v in cat.items() if k not in ("stir", "stir_frames", "alive")}
+    assert not alive(old) and "stood still" in track_summary([old], None, 60)
+
+
+def test_vision_server_change_under_a_box():
+    """The picture's change under a box: a thing that stirs, furniture, and a light that changes everything."""
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("vision_server", Path(__file__).parent.parent / "tools" /
+                                                  "vision_server.py")
+    vs = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(vs)
+    rng = np.random.default_rng(1)
+    base = rng.integers(60, 70, (360, 640, 3), dtype=np.uint8)
+    cat, couch = [0.10, 0.50, 0.10, 0.20], [0.50, 0.50, 0.30, 0.30]
+
+    def clip(light=False):
+        change, seen = vs.Change(), {"cat": 0, "couch": 0, "n": 0}
+        for i in range(20):
+            img = base.copy()
+            x = 70 + (i % 4) * 6                               # a dark thing shifting inside the cat's box
+            img[190:240, x:x + 30] = 10
+            if light and i >= 10:                              # a lamp goes on over the right of the room
+                img[:, 384:] = (img[:, 384:].astype(int) + 60).clip(0, 255).astype(np.uint8)
+            mask, wide = change.step(img)
+            if mask is None:
+                continue
+            seen["n"] += 1
+            seen["cat"] += vs.Change.under(mask, wide, cat)[1]
+            seen["couch"] += vs.Change.under(mask, wide, couch)[1]
+            seen["couch changed"] = seen.get("couch changed", 0) + vs.Change.under(mask, wide, couch)[0]
+        return seen
+
+    seen = clip()
+    assert seen["n"] == 17 and seen["cat"] >= 12 and seen["couch"] == 0 and seen["couch changed"] == 0
+    lit = clip(light=True)
+    assert lit["couch changed"] == 3 and lit["couch"] == 0     # all around it changed as well: it did not stir
+    assert lit["cat"] >= 12
+    big = [0.0, 0.2, 0.6, 0.7]                                 # a thing over much of the picture stirs too
+    mask = np.zeros((180, 320), bool)
+    mask[60:150, 20:180] = True
+    assert vs.Change.under(mask, float(mask.mean()), big) == (True, True)
+    assert vs.inside([0.6, 0.1, 0.1, 0.1], [0.5, 0.0, 0.5, 0.5]) == pytest.approx(1.0)
+    assert vs.inside([0.45, 0.1, 0.1, 0.1], [0.5, 0.0, 0.5, 0.5]) == pytest.approx(0.5)
+    assert vs.inside([0.1, 0.6, 0.1, 0.1], [0.5, 0.0, 0.5, 0.5]) == 0.0
+
+
 def test_wants_verify(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from diane import config

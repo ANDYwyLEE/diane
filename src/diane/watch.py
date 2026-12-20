@@ -396,7 +396,7 @@ class Diane:
             self.ledger.update("events", lead, status="episode", reason=f"episode {ep['id']}")
             self._record(None, lead, vis, f"episode {ep['id']}")
             return
-        sheet, zoom, more = self.pictures(cam, g, stem, vis["full"], track_zoom(vis["tracks_all"]))
+        sheet, zoom, more = self.pictures(cam, g, stem, vis["full"], track_zoom(vis["tracks_all"], g["region"]))
         vis["notes"] += more
         if sheet is None and zoom is None:
             self.ledger.update("events", lead, status="expired", reason="; ".join(vis["notes"])[:300])
@@ -472,8 +472,11 @@ class Diane:
             vis["clip"] = clip
             if self.vision.enabled:
                 vocab = pc.get("vocab") or default_vocab()
-                vis["general"] = self.vision.track(clip, "general", best_image=d / f"{stem}-best-g.jpg")
-                vis["open"] = self.vision.track(clip, "open", vocab, best_image=d / f"{stem}-best-o.jpg")
+                quiet = [r for r in map(parse_region, self.info(cam).get("motion_ignore") or []) if r]
+                vis["general"] = self.vision.track(clip, "general", best_image=d / f"{stem}-best-g.jpg",
+                                                   ignore=quiet)
+                vis["open"] = self.vision.track(clip, "open", vocab, best_image=d / f"{stem}-best-o.jpg",
+                                                ignore=quiet)
                 vis["tracks_all"] = vis["general"]["tracks"] + vis["open"]["tracks"]
                 vis["best"] = self._best(vis)
         except sara.SaraError as e:

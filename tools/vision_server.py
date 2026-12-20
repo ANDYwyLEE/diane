@@ -11,13 +11,22 @@ Requests:
   {"op": "transcribe", "audio": PATH, "language": "" or a code, "fallback": a code}
       -> {"ok", "text", "language", "probability", "seconds", "ms"}: speech to text with faster-whisper (loaded on
       the first request; the language detected, or the fallback when the detection is unsure)
-  {"op": "track", "model": M, "video": PATH, "vocab": [...], "best_image": PATH (optional)}
-                                                                    -> {"ok", "tracks": [...], "frames", "best", "ms"}
+  {"op": "track", "model": M, "video": PATH, "vocab": [...], "best_image": PATH (optional),
+   "ignore": [[x, y, w, h], ...] (optional)}                        -> {"ok", "tracks": [...], "frames", "best", "ms"}
 A detection: {"name", "conf", "box": [x, y, w, h] as fractions}. A track: {"id", "name", "frames", "conf" (mean),
-"first", "last" (boxes), "moved" (centre's travel as a fraction of the picture's diagonal), "path" (up to 6
-centres), "t0", "t1" (seconds into the video), "best": {"t", "box", "conf"} (where it is largest and surest)}.
-With best_image the clip's best picture of its main thing (the longest track that moves, else the surest) is
-written there with every track's box drawn, and "best" says which: {"path", "track", "name", "t", "box", "conf"}.
+"first", "last" (boxes), "moved" (centre's travel as a fraction of the picture's diagonal), "stir" (the part of its
+frames in which the picture changed under its box), "stir_frames" (how many), "alive", "path" (up to 6 centres),
+"t0", "t1" (seconds into the video), "best": {"t", "box", "conf"} (where it is largest and surest)}.
+
+A thing is alive when its centre travelled (and the picture changed under its box at all: a box that drifts on a
+couch travels too), or when it stayed where it was while the picture changed under its box (a cat at its bowl, a
+duck preening, a person at a desk: to a tracker they stand as still as the couch). A light going on changes the
+picture everywhere and counts for nobody; lamps that twinkle do change under their boxes, so a thing that stays
+inside one of the "ignore" regions (where the camera's owner said that what changes is no motion) is alive only
+when it travels.
+With best_image the clip's best picture of its main thing (the longest track that travels, else the longest that
+is alive) is written there with every track's box drawn, and "best" says which: {"path", "track", "name", "t",
+"box", "conf"}.
 
     vision_server.py [--device auto|cpu|0|1] [--conf C] [--imgsz N] [--site-model PATH] [--general-model PATH]
                      [--open-model PATH]
@@ -33,8 +42,62 @@ from pathlib import Path
 
 HOME = Path(__file__).resolve().parent.parent
 MODELS = {"site": None, "general": "yolo26x.pt", "open": "yoloe-26x-seg.pt"}
-MOVED = 0.02   # as src/diane/detector.py: a track whose centre travels less stood still
+MOVED = 0.02   # as src/diane/detector.py: a track whose centre travels less stayed where it was
 WHOLE = 0.8    # a box over more of the picture is the picture itself (night noise)
+# A thing that stays is alive when the picture changed under its box. Measured on 1,414 kept clips of a site
+# (2026-12): furniture's boxes change in none of their frames, an animal's that stays in most of them.
+STIR_WIDTH = 320      # the grey picture the change is measured on
+STIR_BACK = 3         # against the picture this many steps earlier (0.3 s at 10 pictures a second)
+STIR_LEVEL = 10.0     # grey levels (of 255) a pixel must change by; more where the picture is grainy
+STIR_PART = 0.05      # the picture changed under a box when this part of the box did; the box stirred when
+STIR_OVER = 4.0       # that is also this many times the part that changed outside it (a light changes both)
+STIR = 0.2            # a track that stays is alive when this part of its frames stirred,
+STIR_FRAMES = 3       # and at least this many
+DRIFT_FRAMES = 5      # a track that travels over this many frames and the picture never changed under it: a box
+                      # drifting on a fixed thing
+
+
+class Change:
+    """Which pixels of the clip's pictures changed against the picture STIR_BACK steps earlier."""
+
+    def __init__(self):
+        self.past = []
+
+    def step(self, img):
+        """(mask of changed pixels, the part of the picture that changed); (None, 0) for the first pictures. The
+        bar rises with the picture's own grain, and with it when most of the picture changes at once (a lamp, the
+        infrared switching): then nothing counts as changed."""
+        import cv2
+        import numpy as np
+        h, w = img.shape[:2]
+        small = cv2.resize(img, (STIR_WIDTH, max(1, round(STIR_WIDTH * h / w))), interpolation=cv2.INTER_AREA)
+        grey = cv2.GaussianBlur(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY) if small.ndim == 3 else small, (3, 3), 0)
+        self.past.append(grey)
+        if len(self.past) <= STIR_BACK:
+            return None, 0.0
+        diff = cv2.absdiff(grey, self.past.pop(0))
+        mask = diff > max(STIR_LEVEL, 3.0 * float(np.median(diff)) + 4.0)
+        return mask, float(mask.mean())
+
+    @staticmethod
+    def under(mask, wide: float, box) -> tuple[bool, bool]:
+        """(the picture changed under this box, it stirred: changed there and not as much around it); the box as
+        fractions, wide the part of the whole picture that changed."""
+        h, w = mask.shape
+        x0, y0 = min(w - 1, max(0, int(box[0] * w))), min(h - 1, max(0, int(box[1] * h)))
+        x1 = max(x0 + 1, min(w, math.ceil((box[0] + box[2]) * w)))
+        y1 = max(y0 + 1, min(h, math.ceil((box[1] + box[3]) * h)))
+        area = (x1 - x0) * (y1 - y0)
+        part = float(mask[y0:y1, x0:x1].mean())
+        outside = max(0.0, wide * w * h - part * area) / max(1, w * h - area)
+        return part >= STIR_PART, part >= STIR_PART and part >= STIR_OVER * outside
+
+
+def inside(box, region) -> float:
+    """The part of the box that lies in the region (both [x, y, w, h] as fractions)."""
+    w = min(box[0] + box[2], region[0] + region[2]) - max(box[0], region[0])
+    h = min(box[1] + box[3], region[1] + region[3]) - max(box[1], region[1])
+    return max(0.0, w) * max(0.0, h) / max(box[2] * box[3], 1e-9)
 
 
 class Eyes:
@@ -88,16 +151,24 @@ class Eyes:
     def track(self, req):
         m = self.model(req["model"], req.get("vocab"))
         tracks, frames, fps = {}, 0, req.get("fps") or 10
+        change, ignore = Change(), req.get("ignore") or []
         for r in m.track(req["video"], stream=True, persist=False, tracker=req.get("tracker", "bytetrack.yaml"),
                          conf=self.conf, device=self.device, verbose=False,
                          **({"imgsz": self.imgsz} if self.imgsz else {})):
+            mask, wide = change.step(r.orig_img)
             for d in self._boxes(r):
                 if d["id"] is None:
                     continue
                 t = tracks.setdefault(d["id"], {"id": d["id"], "names": {}, "frames": 0, "confs": [],
-                                                "boxes": [], "t": [], "fi": [], "best": None})
+                                                "boxes": [], "t": [], "fi": [], "best": None, "seen": 0,
+                                                "changed": 0, "stirred": 0})
                 t["names"][d["name"]] = t["names"].get(d["name"], 0) + 1
                 t["frames"] += 1
+                if mask is not None:
+                    changed, stirred = Change.under(mask, wide, d["box"])
+                    t["seen"] += 1
+                    t["changed"] += changed
+                    t["stirred"] += stirred
                 t["confs"].append(d["conf"])
                 t["boxes"].append(d["box"])
                 t["t"].append(frames / fps)
@@ -111,11 +182,19 @@ class Eyes:
             b0, b1 = t["boxes"][0], t["boxes"][-1]
             c = [(b[0] + b[2] / 2, b[1] + b[3] / 2) for b in t["boxes"]]
             t["moved"] = moved = math.dist(c[0], c[-1]) / math.sqrt(2)
+            stir = t["stirred"] / t["seen"] if t["seen"] else 0.0
+            if moved >= MOVED:
+                alive = t["changed"] > 0 or t["seen"] < DRIFT_FRAMES
+            else:
+                alive = t["stirred"] >= STIR_FRAMES and stir >= STIR and \
+                    not any(inside(b0, q) >= 0.5 for q in ignore)
             step = max(1, len(c) // 6)
             best = t["best"]
             out.append({"id": t["id"], "name": max(t["names"], key=t["names"].get), "frames": t["frames"],
                         "conf": round(sum(t["confs"]) / len(t["confs"]), 3), "first": b0, "last": b1,
-                        "moved": round(moved, 4), "path": [[round(x, 3), round(y, 3)] for x, y in c[::step][:6]],
+                        "moved": round(moved, 4), "stir": round(stir, 3), "stir_frames": t["stirred"],
+                        "alive": alive,
+                        "path": [[round(x, 3), round(y, 3)] for x, y in c[::step][:6]],
                         "t0": round(t["t"][0], 2), "t1": round(t["t"][-1], 2),
                         "best": {"t": round(best[1] / fps, 2), "box": best[2], "conf": best[3]} if best else None})
         out.sort(key=lambda t: (-t["frames"], -t["conf"]))
@@ -140,15 +219,17 @@ class Eyes:
             cap.release()
 
     def _best_picture(self, video, path, tracks, out, fps):
-        """The best picture of what moved in the clip. One or a few things: the main one (the longest track that
-        moves) where it is largest and surest, its box bright, the others' thin (no names: a local model's name can
-        be wrong, the caption says what it is), and an enlarged inset of it when it is small. Many things (a flock):
-        the moment the most are in sight, as it is. None when nothing moved (furniture, a parked car)."""
+        """The best picture of what was alive in the clip. One or a few things: the main one (the longest track
+        that travels, else the longest that stirs where it stays) where it is largest and surest, its box bright,
+        the others' thin (no names: a local model's name can be wrong, the caption says what it is), and an
+        enlarged inset of it when it is small. Many things (a flock): the moment the most are in sight, as it is.
+        None when nothing was alive (furniture, a parked car)."""
         import cv2
-        moving = [t for t in out if t["best"] and t["frames"] >= 3 and t["moved"] >= MOVED
+        moving = [t for t in out if t["best"] and t["frames"] >= 3 and t["alive"]
                   and t["first"][2] * t["first"][3] <= WHOLE]
         if not moving:
             return None
+        moving.sort(key=lambda t: t["moved"] < MOVED)       # those that travel first; each kind longest first
         ids = {t["id"] for t in moving}
         if len(moving) >= 4:
             counts = {}
