@@ -1,2 +1,6 @@
 # the tests, after `pip install -e .`
 pytest
+# the vision server's own measure (tools/vision_server.py: whether the picture changed under a box) is tested with
+# these; without them that one test is skipped
+numpy
+opencv-python-headless
