@@ -549,7 +549,7 @@ class Diane:
         Settings.still_model) on the full picture of the moment, both trackers on
         a clip of the event, and the clip's best picture of its main thing. Free (a local GPU); what it found goes
         to the observer as evidence and to the vision gate; the clip and the best picture are kept to show."""
-        vis = {"full": None, "site_in": [], "site_out": [], "general": None, "open": None, "tracks_all": [],
+        vis = {"full": None, "site_in": [], "site_out": [], "general": None, "open": None, "own": None, "tracks_all": [],
                "notes": [], "text": "", "clip": None, "best": None, "clip_from": None}
         at = g["region_at"] or (g["t_from"] + g["t_to"]) / 2
         full = d / f"{stem}-full.jpg"
@@ -580,6 +580,11 @@ class Diane:
                 vis["open"] = self.vision.track(clip, "open", vocab, best_image=d / f"{stem}-best-o.jpg",
                                                 ignore=quiet)
                 vis["tracks_all"] = vis["general"]["tracks"] + vis["open"]["tracks"]
+                own = self.s.still_model(cam)[0]
+                if own not in ("site", "general"):      # a model of this camera's own follows the clip too: by
+                    # night a gate's model followed the headlights down the drive where the other two had no track
+                    vis["own"] = self.vision.track(clip, own, best_image=d / f"{stem}-best-s.jpg", ignore=quiet)
+                    vis["tracks_all"] = vis["tracks_all"] + vis["own"]["tracks"]
                 vis["best"] = self._best(vis)
         except sara.SaraError as e:
             vis["notes"].append(f"clip: {e.code}")
@@ -588,7 +593,8 @@ class Diane:
         if not self.vision.enabled:
             vis["text"] = "Local object models: not on this computer."
             return vis
-        lines = ["Local object models (free, on this computer; good by day, weaker on small things in night pictures):"]
+        lines = ["Local object models (free, on this computer; good by day, weaker on small things in night pictures; "
+                 "places are (x,y) from the picture's top left, as parts of its width and height):"]
         if vis["full"] is not None:
             name = self.s.still_model(cam)[1]
             fixed = fixed_names(vis["site_in"] + vis["site_out"])
@@ -597,7 +603,8 @@ class Diane:
                          + (f"; always there, no evidence of this event (the same name at the same place in most "
                             f"of this camera's looks for hours: a fixed thing or a false box): {fixed}"
                             if fixed else ""))
-        for key, name in (("general", "YOLO26x (COCO)"), ("open", "YOLOE-26x looking for this camera's words")):
+        for key, name in (("general", "YOLO26x (COCO)"), ("open", "YOLOE-26x looking for this camera's words"),
+                          ("own", self.s.still_model(cam)[1])):
             if vis[key] is not None:
                 before = g["t_from"] - vis["clip_from"] if vis["clip_from"] else 2
                 lines.append(f"- {name}, tracking a clip from {max(0.0, before):.0f} s before "
@@ -610,9 +617,9 @@ class Diane:
 
     @staticmethod
     def _best(vis: dict) -> dict | None:
-        """Of the two trackers' best pictures, the one of a thing that moved (a flock, else the surer), the other
+        """Of the trackers' best pictures, the one of a thing that moved (a flock, else the surer), the others
         deleted."""
-        cands = [b for b in ((vis["general"] or {}).get("best"), (vis["open"] or {}).get("best")) if b]
+        cands = [b for b in ((vis.get(k) or {}).get("best") for k in ("general", "open", "own")) if b]
         if not cands:
             return None
         best = max(cands, key=lambda b: (b.get("crowd") or 0, b.get("conf") or 0))
@@ -667,7 +674,8 @@ class Diane:
             media.drop_clip(vis.get("clip"))
         self.ledger.insert("detections", verdict_id=vid, event_id=event_id, full=str(vis["full"] or ""),
                            inside=json.dumps(vis["site_in"]), outside=json.dumps(vis["site_out"]),
-                           tracks=json.dumps({"general": vis["general"], "open": vis["open"]}),
+                           tracks=json.dumps({"general": vis["general"], "open": vis["open"],
+                                              **({"own": vis["own"]} if vis.get("own") else {})}),
                            best=json.dumps(vis["best"]) if vis.get("best") else None,
                            clip=str(vis["clip"]) if keep_clip and vis.get("clip") else None,
                            note=note or None, created=time.time())

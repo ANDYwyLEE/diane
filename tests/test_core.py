@@ -1251,6 +1251,63 @@ def test_the_zoom_is_cut_at_the_moment_the_thing_was_seen_best(monkeypatch):
     assert not asked and g["zoom_from"] == "region" and g["zoom_at"] is None and zoom.exists()
 
 
+def test_a_cameras_own_model_follows_the_clip_and_a_track_says_where_it_went(monkeypatch):
+    """A look at a gate before dawn read headlights that came down the drive as a car leaving (the owner corrected
+    it): the two general trackers had no track in the clip's 211 pictures, and nine small pictures of lights read
+    either way. The gate's own model, run on the same clip, followed the car from the upper right to the lower
+    left, its box growing 16 times. So a model of a camera's own follows the clip too, and a travelling track is
+    told from its first box to its last, with whether the box grew or shrank."""
+    import time
+    from pathlib import Path
+    from diane import sara
+    from diane.detector import track_summary
+    coming = {"id": 6, "name": "car", "frames": 26, "conf": 0.82, "first": [0.70, 0.20, 0.10, 0.10],
+              "last": [0.0, 0.30, 0.40, 0.60], "moved": 0.46, "alive": True, "stir": 0.9, "stir_frames": 20,
+              "path": [[0.75, 0.25], [0.49, 0.47]], "t0": 13.7, "t1": 16.3, "best": None}
+    leaving = {**coming, "id": 7, "first": [0.10, 0.40, 0.40, 0.50], "last": [0.72, 0.20, 0.10, 0.125]}
+    across = {**coming, "id": 8, "name": "person", "first": [0.10, 0.50, 0.10, 0.20], "last": [0.60, 0.50, 0.10, 0.22]}
+    text = track_summary([coming, leaving, across], None, 211)
+    assert "car #6 in 26/211 frames, conf 0.82, moved 0.46 from (0.75,0.25) to (0.20,0.60), its box grew 24x" in text
+    assert "from (0.30,0.65) to (0.77,0.26), its box shrank 16x" in text
+    assert "from (0.15,0.60) to (0.65,0.61), inside" in text, "about the same size: nothing said of it"
+
+    (Path.home() / "gate.pt").write_bytes(b"")
+    d = early_diane('''
+[vision.models.gate]
+path = "~/gate.pt"
+about = "vehicles at a gate, day and night"
+cameras = ["gate"]
+''')
+    asked = []
+
+    class Vision:
+        enabled = True
+
+        def detect(self, image, model="site", vocab=None):
+            asked.append(("detect", model))
+            return []
+
+        def track(self, video, model="general", vocab=None, fps=10, best_image=None, ignore=None):
+            asked.append(("track", model))
+            return {"tracks": [dict(coming)] if model == "gate" else [], "frames": 211, "best": None}
+    d.vision = Vision()
+    d.info = lambda cam: {}
+    monkeypatch.setattr(sara, "look_still", lambda cam, at, path, zoom=None, width=1280: {})
+    monkeypatch.setattr(sara, "clip", lambda cam, a, b, path, fps=10, width=1280: {})
+    t0 = time.time() - 60
+    g = {"t_from": t0, "t_to": t0 + 17, "region": "0.6,0.2,0.2,0.3", "region_at": t0 + 1}
+    vis = d.see("gate", g, d.policy.camera("gate"), Path.home(), "s1")
+    assert asked == [("detect", "gate"), ("track", "general"), ("track", "open"), ("track", "gate")]
+    assert vis["tracks_all"] == [coming] and vis["own"]["frames"] == 211
+    assert "this camera's own model (vehicles at a gate, day and night), tracking a clip" in vis["text"]
+    assert "its box grew 24x" in vis["text"] and "from the picture's top left" in vis["text"]
+    assert vis["text"].count("no track in 211 frames") == 2, "the two general trackers had nothing"
+    asked.clear()
+    vis = d.see("lounge", g, d.policy.camera("lounge"), Path.home(), "s2")
+    assert asked == [("detect", "general"), ("track", "general"), ("track", "open")] and vis["own"] is None
+    assert "this camera's own model" not in vis["text"]
+
+
 def early_diane(toml: str = '[watch]\nearly_look_seconds = 3\n'):
     import queue
     import threading

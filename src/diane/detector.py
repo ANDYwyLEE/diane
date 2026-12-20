@@ -198,10 +198,26 @@ def fixed_names(dets: list[dict]) -> str:
     return ", ".join(n if c == 1 else f"{n} x{c}" for n, c in names.items())
 
 
+GREW = 1.5                       # a box whose area changed this many times is said to have grown or shrunk
+
+
+def _centre(box) -> tuple[float, float]:
+    return box[0] + box[2] / 2, box[1] + box[3] / 2
+
+
+def _grew(t: dict) -> float:
+    """How many times the area of a track's box grew from its first picture to its last (under 1: it shrank)."""
+    a0, a1 = t["first"][2] * t["first"][3], t["last"][2] * t["last"][3]
+    return a1 / a0 if a0 > 0 and a1 > 0 else 0.0
+
+
 def track_summary(tracks: list[dict], region: str | None, frames: int) -> str:
     """The tracks in words for the observer: those that travelled first, then those that stayed and stirred, each
     with where and when; what stood still with nothing changing under it (furniture, a parked car, a false box on
-    a fixed thing) only by name, so that eight couches and clocks do not push the cat out of the list."""
+    a fixed thing) only by name, so that eight couches and clocks do not push the cat out of the list. One that
+    travelled is told from the centre of its first box to that of its last, and whether its box grew or shrank:
+    a car coming towards the camera and one driving away read alike on a sheet of small pictures at night (a look
+    at a gate said "leaving" of headlights that came down the drive; the track's box grew 16 times)."""
     if not tracks:
         return f"no track in {frames} frames"
     measured = any("stir" in t for t in tracks)
@@ -212,8 +228,10 @@ def track_summary(tracks: list[dict], region: str | None, frames: int) -> str:
     told = (moving + staying + ([] if measured else still))[:8]
     parts = []
     for t in told:
-        how = (f"moved {t['moved']:.2f} from ({t['path'][0][0]:.2f},{t['path'][0][1]:.2f}) to "
-               f"({t['path'][-1][0]:.2f},{t['path'][-1][1]:.2f})") if travelled(t) else \
+        (x0, y0), (x1, y1), g = _centre(t["first"]), _centre(t["last"]), _grew(t)
+        how = (f"moved {t['moved']:.2f} from ({x0:.2f},{y0:.2f}) to ({x1:.2f},{y1:.2f})"
+               + (f", its box {'grew' if g > 1 else 'shrank'} {max(g, 1 / g):.{0 if max(g, 1 / g) >= 10 else 1}f}x"
+                  if g and max(g, 1 / g) >= GREW else "")) if travelled(t) else \
             (f"stayed where it was and stirred (the picture changed under it in {t['stir_frames']} of its "
              f"frames)") if alive(t) else "stood still"
         parts.append(f"{t['name']} #{t['id']} in {t['frames']}/{frames} frames, conf {t['conf']:.2f}, {how}, "
