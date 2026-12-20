@@ -132,9 +132,52 @@ def track_in_region(t: dict, region: str | None) -> bool:
 
 
 def summary(dets: list[dict]) -> str:
+    dets = [d for d in dets if not d.get("fixed")]
     if not dets:
         return "nothing"
     return ", ".join(f"{d['name']} {d['conf']:.2f}" for d in sorted(dets, key=lambda d: -d["conf"])[:8])
+
+
+# A detection that is always there. A detector names fixed things, rightly (a parked car, a statue) or wrongly (a
+# model trained for a gate called a couch "car" and a sideboard "tractor" in 1,636 of 2,574 detections in five
+# rooms of the first site, in the region of the event in a fifth of those rooms' false looks): the same name at the
+# same place look after look. Such a box is no evidence of this event: it is named apart for the observer and does
+# not count for the vision gate, the episodes or the second look. On the first site's three days the rule marked
+# no detection of the kind a real look was about (234 of them, 154 at a pond, 48 at a gate).
+FIXED_WINDOW_S = 72 * 3600.0     # the camera's looks this far back are compared
+FIXED_LOOKS = 8                  # with fewer of them nothing is called fixed
+FIXED_SHARE = 0.5                # the same name at the same place in this part of them ...
+FIXED_SPAN_S = 6 * 3600.0        # ... and the first of those this long ago (a car parked for a visit is not fixed)
+FIXED_IOU = 0.5                  # the same place: the boxes overlap this much (intersection over union)
+
+
+def iou(a, b) -> float:
+    x0, y0 = max(a[0], b[0]), max(a[1], b[1])
+    x1, y1 = min(a[0] + a[2], b[0] + b[2]), min(a[1] + a[3], b[1] + b[3])
+    both = max(0.0, x1 - x0) * max(0.0, y1 - y0)
+    return both / max(1e-9, a[2] * a[3] + b[2] * b[3] - both)
+
+
+def mark_fixed(dets: list[dict], earlier: list[tuple[float, list[dict]]], now: float) -> list[dict]:
+    """Sets "fixed" on the detections of a look that were always there: earlier holds the camera's earlier looks
+    of the last FIXED_WINDOW_S as (when, detections), with their fixed ones. The same list is returned."""
+    if len(earlier) < FIXED_LOOKS:
+        return dets
+    for d in dets:
+        seen = [t for t, old in earlier if any(o["name"] == d["name"] and iou(o["box"], d["box"]) >= FIXED_IOU
+                                               for o in old)]
+        if len(seen) >= FIXED_SHARE * len(earlier) and now - min(seen) >= FIXED_SPAN_S:
+            d["fixed"] = True
+    return dets
+
+
+def fixed_names(dets: list[dict]) -> str:
+    """The detections that are always there, by name: "car x2, tractor" ("" when none)."""
+    names: dict[str, int] = {}
+    for d in dets:
+        if d.get("fixed"):
+            names[d["name"]] = names.get(d["name"], 0) + 1
+    return ", ".join(n if c == 1 else f"{n} x{c}" for n, c in names.items())
 
 
 def track_summary(tracks: list[dict], region: str | None, frames: int) -> str:
@@ -172,8 +215,9 @@ def track_summary(tracks: list[dict], region: str | None, frames: int) -> str:
 
 
 def anything_found(site_in: list[dict], tracks: list[dict], region: str | None, min_conf: float) -> bool:
-    """For the vision gate: a site detection in the region, or a moving track there, at min_conf."""
-    if any(d["conf"] >= min_conf and not whole(d["box"]) for d in site_in):
+    """For the vision gate: a site detection in the region that is not always there (mark_fixed), or a moving
+    track there, at min_conf."""
+    if any(d["conf"] >= min_conf and not whole(d["box"]) and not d.get("fixed") for d in site_in):
         return True
     return any(t["conf"] >= min_conf and travelled(t) and not whole(t["first"]) and track_in_region(t, region)
                for t in tracks)

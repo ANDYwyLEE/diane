@@ -119,6 +119,23 @@ class Ledger:
             key_pictures=ev.get("key_pictures"), raw=json.dumps(ev, ensure_ascii=False), received=time.time(),
             status=status, reason=reason)
 
+    def earlier_detections(self, camera: str, since: float) -> list[tuple[float, list[dict]]]:
+        """What the still's detector found at the camera's looks since then, as (when, detections): every look
+        counts, also one with nothing (detector.mark_fixed)."""
+        out = []
+        for created, inside, outside in self.q(
+                "SELECT d.created, d.inside, d.outside FROM detections d JOIN events e ON e.id=d.event_id "
+                "WHERE e.camera=? AND d.created>? AND d.full<>''", (camera, since)):
+            dets = []
+            for text in (inside, outside):
+                if text and text != "[]":
+                    try:
+                        dets += json.loads(text)
+                    except ValueError:
+                        pass
+            out.append((created, dets))
+        return out
+
     def looked_recently(self, camera: str, seconds: float = 600) -> int:
         return self.q("SELECT COUNT(*) FROM verdicts WHERE camera=? AND created>?",
                       (camera, time.time() - seconds))[0][0]

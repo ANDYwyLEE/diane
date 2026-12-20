@@ -15,7 +15,8 @@ from pathlib import Path
 
 from . import asks, chat, config, llm, media, notify, report, sara, saracfg, session, translate, wake, words
 from .episodes import Episodes, plain_label
-from .detector import Vision, anything_found, default_vocab, split_by_region, summary, track_summary, track_zoom
+from .detector import (FIXED_WINDOW_S, Vision, anything_found, default_vocab, fixed_names, mark_fixed,
+                       split_by_region, summary, track_summary, track_zoom)
 from .ledger import Ledger
 from .policy import Policy, parse_region
 from .operator import Operator
@@ -547,7 +548,10 @@ class Diane:
             sara.look_still(cam, at, full, width=1920)
             vis["full"] = full
             if self.vision.enabled:
-                vis["site_in"], vis["site_out"] = split_by_region(self.vision.detect(full, "site"), g["region"])
+                now = time.time()
+                found = mark_fixed(self.vision.detect(full, "site"),
+                                   self.ledger.earlier_detections(cam, now - FIXED_WINDOW_S), now)
+                vis["site_in"], vis["site_out"] = split_by_region(found, g["region"])
         except sara.SaraError as e:
             vis["notes"].append(f"full still: {e.code}")
         except Exception as e:
@@ -576,8 +580,12 @@ class Diane:
         if vis["full"] is not None:
             name = (f"site model ({self.s.site_model_about or 'trained for this site'})" if self.s.site_model
                     else "YOLO26x (COCO)")
+            fixed = fixed_names(vis["site_in"] + vis["site_out"])
             lines.append(f"- {name}, full picture at the moment the motion was found: inside the region: "
-                         f"{summary(vis['site_in'])}; elsewhere: {summary(vis['site_out'])}")
+                         f"{summary(vis['site_in'])}; elsewhere: {summary(vis['site_out'])}"
+                         + (f"; always there, no evidence of this event (the same name at the same place in most "
+                            f"of this camera's looks for hours: a fixed thing or a false box): {fixed}"
+                            if fixed else ""))
         for key, name in (("general", "YOLO26x (COCO)"), ("open", "YOLOE-26x looking for this camera's words")):
             if vis[key] is not None:
                 lines.append(f"- {name}, tracking a clip from 2 s before "

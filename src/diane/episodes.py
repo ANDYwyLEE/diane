@@ -25,13 +25,15 @@ LONGEST_S = 7200       # an episode is closed after two hours even when it goes 
 
 def seen_names(vis: dict, min_conf: float = 0.35) -> set[str]:
     """The things the local models saw: names of tracks that moved, and of the site model's detections in the
-    region (fixed things a model names at night, a planter or a "toilet", do not move and are left out)."""
+    region that are not always there (fixed things a model names at night, a planter or a "toilet", do not move
+    and are left out; so is a still detection that the camera's earlier looks had at the same place:
+    detector.mark_fixed)."""
     names = set()
     for t in vis.get("tracks_all") or []:
         if t["conf"] >= min_conf and travelled(t) and not whole(t["first"]):
             names.add(t["name"])
     for d in vis.get("site_in") or []:
-        if d["conf"] >= max(min_conf, 0.5) and not whole(d["box"]):
+        if d["conf"] >= max(min_conf, 0.5) and not whole(d["box"]) and not d.get("fixed"):
             names.add(d["name"])
     return names
 

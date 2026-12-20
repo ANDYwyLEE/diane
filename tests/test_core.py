@@ -182,6 +182,53 @@ def test_track_zoom():
     assert x + w <= 1.0 and y + h <= 1.0
 
 
+def test_still_detections_that_are_always_there():
+    """A model trained for a gate named a couch "car" and a sideboard "tractor" in most looks of five rooms (first
+    site: 1,636 of 2,574 detections there, in the event's region in a fifth of the false looks): evidence in every
+    look, a look forced in every false episode. The same name at the same place in most of the camera's looks for
+    hours is a fixed thing or a false box: named apart, no evidence."""
+    import json
+    import time
+    from diane.detector import anything_found, fixed_names, mark_fixed, split_by_region, summary
+    from diane.episodes import seen_names
+    from diane.ledger import Ledger
+    now = time.time()
+    couch = {"name": "car", "conf": 0.62, "box": [0.2, 0.5, 0.3, 0.3]}
+    board = {"name": "tractor", "conf": 0.55, "box": [0.7, 0.4, 0.2, 0.2]}
+
+    def look(*dets):
+        return [dict(d) for d in dets]
+    hours = [70, 30, 20, 9, 8, 7, 5, 3, 2, 1]
+    earlier = [(now - h * 3600, look(couch, board) if i % 3 else look(board)) for i, h in enumerate(hours)]
+    cat = {"name": "cat", "conf": 0.7, "box": [0.25, 0.55, 0.1, 0.1]}
+    shifted = {"name": "car", "conf": 0.8, "box": [0.6, 0.1, 0.3, 0.3]}                 # a car, elsewhere
+    dets = mark_fixed(look(couch, board, cat, shifted), earlier, now)
+    assert [d.get("fixed", False) for d in dets] == [True, True, False, False]
+    assert summary(dets) == "car 0.80, cat 0.70" and fixed_names(dets) == "car, tractor"
+    assert fixed_names(look(couch, cat)) == "" and summary(mark_fixed(look(couch), earlier, now)) == "nothing"
+    inside, outside = split_by_region(dets, "0.1,0.4,0.5,0.5")
+    assert [d["name"] for d in inside] == ["car", "cat"] and inside[0]["fixed"]
+    assert anything_found(inside, [], None, 0.35) and not anything_found(inside[:1], [], None, 0.35)
+    assert seen_names({"site_in": inside}) == {"cat"} and seen_names({"site_in": look(couch)}) == {"car"}
+    # too few looks, a thing there only since two hours, a share under a half: not fixed
+    assert not any(d.get("fixed") for d in mark_fixed(look(couch, board), earlier[:7], now))
+    recent = [(now - m * 60, look(couch)) for m in range(10, 130, 10)]
+    assert not any(d.get("fixed") for d in mark_fixed(look(couch), recent, now)), "a car parked for a visit"
+    rare = [(now - h * 3600, look(couch) if i < 4 else look()) for i, h in enumerate(hours)]
+    assert not any(d.get("fixed") for d in mark_fixed(look(couch), rare, now))
+    # the ledger gives the camera's earlier looks, also those with nothing, and their fixed ones
+    led = Ledger()
+    for i, (cam, ago, ins, outs, full) in enumerate([
+            ("room", 3600, [dict(couch, fixed=True)], [board], "f.jpg"), ("room", 1800, [], [], "f.jpg"),
+            ("room", 900, [couch], [], ""), ("gate", 600, [cat], [], "f.jpg"), ("room", 90 * 3600, [couch], [], "f.jpg")]):
+        eid = led.add_event(cam, {"kind": "motion", "from": {"t": now - ago}, "to": {"t": now - ago}}, "triaged")
+        led.insert("detections", event_id=eid, full=full, inside=json.dumps(ins), outside=json.dumps(outs),
+                   created=now - ago)
+    got = led.earlier_detections("room", now - 72 * 3600)
+    assert [[d["name"] for d in dets] for _, dets in got] == [["car", "tractor"], []], "no still: no look of the detector"
+    assert abs(got[0][0] - (now - 3600)) < 1
+
+
 def test_tracks_that_stay_and_stir():
     """A cat at its bowl travels nowhere, and the picture changes under its box: the vision server calls it alive.
     The observer reads it before the furniture, and the zoom goes to it when nothing travelled."""
