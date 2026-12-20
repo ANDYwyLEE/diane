@@ -29,6 +29,10 @@ Diane's log, so people hear you through `D say` and `D decide`, the developer th
 
 ## Your commands (D = `{D}`)
 
+- `D now` — the situation: what goes on at every camera, what ended lately, what usually begins about now, what
+  you hear. `D hear CAM [--what KINDS] [--end] [--every 15m] [--for 2h]`, `D quiet CAM --for 40m` and
+  `D expect CAM --what person --within 10m --why "..."` turn what reaches you, from one situation to the next
+  (`D hear` alone lists your rules; `D hear --drop N` ends one).
 - `D rules` — how second looks and messages are weighed here, the same rules the one-shot questions get. Read it
   once per session, and again after a compaction.
 - `D case N` — the case of look N: what the first look said, the camera's guide and notes, the episode so far, and

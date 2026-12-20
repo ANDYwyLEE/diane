@@ -228,7 +228,8 @@ model: `[models.chat]`, else the operator's). With an agent you already have as 
    among the `channels` is the operator's agent itself: it gets the first word as an item that asks nothing
    ([WAKE.md](WAKE.md), `first_word`) and the observer's verdict after it, so that it knows at once and can act on
    the owner's standing orders; a rule for the agent at every hour beside one for people with `hours` keeps the
-   phones quiet at night. One first word per kind in a real episode. Set `[watch] early_look_seconds` for those
+   phones quiet at night. What reaches the agent beyond that, and how often, the agent sets itself by the situation
+   (`diane hear`, `diane quiet`, `diane expect`, `diane now`: [WAKE.md](WAKE.md)). One first word per kind in a real episode. Set `[watch] early_look_seconds` for those
    cameras too, or the first word waits for the event's end.
 4. The people Diane may meet go in a private file (`[chat] people_file`, chmod 600 on Linux and macOS): name, role,
    language, Telegram id. Only the owners (`[chat] owners_file`) may correct Diane from a chat.

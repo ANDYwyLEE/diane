@@ -1511,6 +1511,8 @@ def early_diane(toml: str = '[watch]\nearly_look_seconds = 3\n'):
     d.running, d.running_lock = {}, threading.Lock()
     from diane import config, notify
     d.notifier = notify.Notifier(None, config.DATA)       # no channel, no first word
+    from diane.attention import Attention
+    d.attention = Attention(d.ledger)
     return d
 
 
@@ -2110,6 +2112,136 @@ def test_a_first_word_reaches_the_operators_agent_and_the_observer_says_it_when_
     first = d.first_word("door", g, {"tracks_all": [person], "best": None, "full": full}, 57, None)
     first["thread"].join(5)
     assert first["agent"] is None and first["out"] == {"owner": "sent"} and len(items) == 1
+
+
+def test_the_operators_own_rules_turn_what_reaches_it(tmp_path):
+    """The owner (2026-12-21): when first words reach Diane's operator too often, it sets the pace itself by the
+    situation; and it must know the situation: what goes on, what will come of it. Its own rules (diane hear, quiet,
+    expect) add to the site's rule, hold back, or wait for something; the people's channels are not touched."""
+    import threading
+    from types import SimpleNamespace
+    from diane import attention, notify
+    d = early_diane()
+    sent, items = [], []
+
+    class Chat(notify.Channel):
+        chat = "c1"
+
+        def deliver(self, item):
+            sent.append(item.text)
+            return [len(sent)]
+
+    class Agent:
+        def submit(self, line, item=None, limit=1500):
+            item["id"] = f"w{len(items) + 1}"
+            items.append((line, item))
+            return True
+    notify.CHANNELS["chat-test"] = Chat
+    try:
+        d.notifier = notify.Notifier({"channels": [{"type": "chat-test", "name": "owner"}], "first_word": [
+            {"cameras": ["door"], "what": ["person"], "channels": ["owner", "operator"]}]}, tmp_path, "en")
+    finally:
+        del notify.CHANNELS["chat-test"]
+    d.s.language, d.first_last, d.first_denied, d.first_lock = "en", {}, {}, threading.Lock()
+    d.info, d.over_budget, d.session = lambda cam: {"name": cam.title()}, lambda: False, Agent()
+    d.say_in = lambda lines, lang: lines
+    person = {"name": "person", "frames": 30, "conf": 0.9, "first": [0.1, 0.2, 0.1, 0.4], "last": [0.5, 0.2, 0.1, 0.4],
+              "moved": 0.4, "alive": True}
+    vis = {"tracks_all": [person], "best": None, "full": None}
+    unsure = {"tracks_all": [], "best": None, "full": None}
+    g = {"t_from": time.time() - 6, "t_to": time.time()}
+
+    def verdict(real, label, what="person"):
+        return SimpleNamespace(real=real, label=label, what=what, severity=1 if real else 0, reason="")
+
+    def first(cam, lead):
+        d.first_last.clear()
+        f = d.first_word(cam, g, vis, lead, None)
+        if f is not None:
+            f["thread"].join(5)
+        return f
+
+    def look(cam, what, ep):
+        return d.ledger.insert("verdicts", event_id=1, camera=cam, model="m", real=1, what=what, episode_id=ep,
+                               created=time.time())
+
+    # 1. a camera the settings do not name: its own rule brings the first word, and says why it asked
+    assert first("yard", 60) is None
+    rule = attention.add(d.ledger, "hear", ["yard"], ["person"], follow="changes", why="the children play outside")
+    f = first("yard", 61)
+    assert not sent and len(items) == 1
+    line, item = items[0]
+    assert "You asked: the children play outside." in line and item["why"]["rule"] == "asked"
+    assert item["asked"] == [{"id": rule["id"], "mode": "hear", "why": "the children play outside"}]
+    assert item["expected"] is False and item["held"] == 0
+    # ... the observer's verdict follows only when it changes something (follow = changes)
+    d.first_follow(f, "yard", g, verdict(True, "two children"), look("yard", "person", 20), {"id": 20})
+    assert len(items) == 1
+    d.first_denied.clear()
+    f = first("yard", 62)
+    d.first_follow(f, "yard", g, verdict(False, "a shadow", "shadow"), 1, {"id": 21})
+    assert len(items) == 3 and items[2][1]["verdict"]["real"] is False and items[2][1]["update_of"] == "w2"
+    attention.drop(d.ledger, rule["id"])
+    d.first_denied.clear()
+
+    # ... and every first word says how usual such a thing is here at this hour: a person on none of three days
+    assert items[1][1]["usual"] is None and "usual" not in items[1][0].lower(), "no earlier day in the ledger"
+    t = time.time()
+    for days in (1, 2, 3):
+        e = d.ledger.insert("episodes", camera="yard", family="real", status="closed", t_start=t - days * 86400,
+                            t_last=t - days * 86400 + 600, created=t)
+        d.ledger.insert("verdicts", event_id=1, camera="yard", model="m", real=1, what="cat_or_dog", episode_id=e,
+                        created=t)
+    rule = attention.add(d.ledger, "hear", ["yard"], ["person"], why="the children play outside")
+    first("yard", 69)
+    assert items[3][1]["usual"] == {"days": 0, "of_days": 3}
+    assert "Not usual here at this hour: on none of the last 3 days." in items[3][0]
+    from diane import read
+    assert read.usual_here("yard", "cat_or_dog") == {"days": 3, "of_days": 3, "usually_at": read.usual_here(
+        "yard", "cat_or_dog")["usually_at"], "usually_seconds": 600.0}
+
+    # 2. quiet: the agent hears nothing of the door for a while; the owner's channel has its line as ever
+    attention.drop(d.ledger, rule["id"])
+    del items[:]
+    quiet = attention.add(d.ledger, "quiet", ["door"], t_until=time.time() + 600, why="guests at table")
+    f = first("door", 63)
+    assert f["agent"] is None and sent == ["Door: a person, just now. More in a moment."] and not items
+    d.first_follow(f, "door", g, verdict(True, "a guest"), look("door", "person", 22), {"id": 22})
+    assert len(sent) == 2 and not items
+    # ... but what it expects comes through, with its reason, once
+    attention.add(d.ledger, "expect", ["door"], ["person"], t_until=time.time() + 600, why="the car that came in")
+    f = first("door", 64)
+    assert len(items) == 1 and items[0][1]["expected"] is True
+    assert "You expected it: the car that came in." in items[0][0]
+    first("door", 65)
+    assert len(items) == 1
+    assert attention.row(d.ledger.q("SELECT * FROM attention WHERE id=?", (quiet["id"],))[0])["held"] == 2
+
+    # 3. a kind only the observer names (the mallards): its first real verdict in the episode is the first word
+    del items[:], sent[:]
+    attention.add(d.ledger, "hear", ["pond"], ["bird"], ["start", "end"], why="the mallards' hour")
+    vid = look("pond", "bird", 30)
+    d.first_follow(None, "pond", g, verdict(True, "six mallards land", "bird"), vid, {"id": 30}, unsure, 66)
+    assert not sent and len(items) == 1 and items[0][1]["by"] == "observer" and items[0][1]["what"] == "bird"
+    assert "You asked: the mallards' hour." in items[0][0]
+    d.first_follow(None, "pond", g, verdict(True, "a heron", "bird"), look("pond", "bird", 30), {"id": 30}, unsure, 67)
+    d.first_follow(None, "pond", g, verdict(True, "a walker"), look("pond", "person", 30), {"id": 30}, unsure, 68)
+    assert len(items) == 1, "once for the kind in the episode; a kind nobody asked for is not said"
+
+    # 4. by the clock: the quiet that held something back, an expectation that did not happen
+    del items[:]
+    attention.add(d.ledger, "expect", ["gate"], ["vehicle"], t_until=time.time() + 300, why="the delivery van")
+    d.attention_over(time.time() + 1000)
+    lines = sorted(x[0] for x in items)
+    assert len(items) == 2
+    assert lines[0].startswith("[Diane] expected and it did not happen: no vehicle at gate (appearing) between ")
+    assert "(the delivery van)" in lines[0]
+    assert lines[1].startswith("[Diane] your quiet at door (anything real) is over: 2 held back since ")
+    notes = {x[1]["attention"]["outcome"]: x[1] for x in items}
+    assert notes["missed"]["kind"] == "note" and notes["missed"]["attention"]["why"] == "the delivery van"
+    assert notes["over"]["attention"]["held"] == 2 and notes["over"]["camera"] == "door"
+    d.attention_over(time.time() + 1000)
+    assert len(items) == 2
 
 
 def test_a_look_says_its_first_word_before_the_observer_is_asked(tmp_path, monkeypatch):

@@ -104,6 +104,8 @@ def world(tmp_path, s, operator=None):
     d.info = lambda cam: {"camera": cam, "name": "Gate", "description": "the drive by the gate", "running": True}
     d.notifier = SimpleNamespace(quiet_at=lambda t: True)
     d.stop, d.verify_q = threading.Event(), queue.Queue()
+    from diane.attention import Attention
+    d.attention = Attention(led)
     return d, led, ep, looks
 
 
@@ -314,6 +316,27 @@ def test_an_episode_is_told_once_and_again_only_when_something_changed(tmp_path)
     assert update["kind"] == "episode_update" and update["update_of"] == first["id"]
     assert update["why"]["rule"] == "changed" and "severity 2 → 3" in update["why"]["text"]
     assert "now urgent" in update["why"]["text"]
+
+
+def test_an_episode_the_operator_asked_to_hear_the_end_of_is_told_whatever_it_weighs(tmp_path):
+    """diane hear CAMERA --end ("guests at table: tell me when they have left"): the episode's end comes although
+    a routine episode (severity 1) is otherwise not told, and without the route `episodes`."""
+    from diane import attention
+    s = settings(tmp_path, session_routes=["second_looks", "chat"])
+    d, led, ep, (v1, _) = world(tmp_path, s)
+    e = ep_row(led, ep)
+    kept = {"look": v1, "sheet": jpeg(tmp_path / "data" / "media" / "x" / f"ep{ep}" / "sheet.jpg", (1600, 900))}
+    d.wake_episode(e, "guests at table", "Two guests ate and left.", "", 1, False, kept, None)
+    d.session.flush()
+    assert heard(tmp_path) == []
+    rule = attention.add(led, "hear", ["gate"], ["person"], ["end"], why="tell me when they have left")
+    d.wake_episode(e, "guests at table", "Two guests ate and left.", "", 1, False, kept, None)
+    d.session.flush()
+    (item,) = heard(tmp_path)
+    assert item["kind"] == "episode" and item["episode_id"] == ep and item["severity"] == 1
+    assert item["asked"] == [{"id": rule["id"], "mode": "hear", "why": "tell me when they have left"}]
+    assert item["why"]["rule"] == "asked" and item["why"]["also"][0]["rule"] == "episode_end"
+    assert "You asked: tell me when they have left." in item["text"] and item["expected"] is False
 
 
 def test_an_episode_whose_second_look_was_told_is_not_told_again_unchanged(tmp_path):

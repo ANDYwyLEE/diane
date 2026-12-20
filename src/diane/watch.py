@@ -13,7 +13,8 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-from . import asks, chat, config, llm, media, notify, report, sara, saracfg, session, translate, wake, words
+from . import (asks, attention, chat, config, llm, media, notify, report, sara, saracfg, session, translate, wake,
+               words)
 from .episodes import Episodes, plain_label
 from .detector import (FIXED_WINDOW_S, Vision, anything_found, default_vocab, fixed_names, mark_fixed,
                        split_by_region, summary, sure_of, track_summary, track_zoom, zoom_moment, zoom_track)
@@ -112,6 +113,7 @@ class Diane:
         self.first_last: dict[str, float] = {}      # camera -> when its last first word went
         self.first_denied: dict[str, float] = {}    # camera -> when the observer took one back or could not check it
         self.first_lock = threading.Lock()
+        self.attention = attention.Attention(self.ledger)   # what the operator set itself to hear (diane hear)
         self.started = time.time()
         self.pending_lock = threading.Lock()
         self.ready: queue.Queue[str] = queue.Queue()               # cameras with something waiting
@@ -648,24 +650,26 @@ class Diane:
         episode (not when the episode had that kind already), none within FIRST_GAP_S of the last from the
         camera, none for FIRST_AGAIN_S after one that the observer took back or could not check. Sent from a
         thread of its own: the observer is not kept waiting. What comes back goes to Diane.first_follow."""
-        if not self.notifier.first or self.dry:
+        now = time.time()
+        if self.dry or not (self.notifier.first or self.attention.any(now)):
             return None
-        kinds, now = sure_of(vis["tracks_all"]), time.time()
+        kinds = sure_of(vis["tracks_all"])
         if kinds and ep is not None and ep["family"] == "real":
             had = self.what_of(ep["id"])
             kinds = [k for k in kinds if k not in had]
-        if not kinds or self.over_budget():
-            return None
-        want = self.notifier.first_word(cam, kinds, now)
-        if want is None:
+        kind = next((k for k in kinds if self.notifier.first_word(cam, [k], now)
+                     or self.attention.wants(cam, k, "start", now)), None)
+        if kind is None or self.over_budget():
             return None
         with self.first_lock:
             if (now - self.first_denied.get(cam, 0.0) < FIRST_AGAIN_S
                     or now - self.first_last.get(cam, 0.0) < FIRST_GAP_S):
                 return None
+            people, att = self.first_for(cam, kind, now)
+            if not people and not att["tell"]:
+                return None
             self.first_last[cam] = now
-        kind, names = want
-        people, agent = self.first_targets(names)
+        agent = att["tell"]
         place = self.place(cam)
         langs = {ch.language for ch in map(self.notifier.channel, people) if ch is not None} | {self.s.language}
         said = {lang: words.w(f"first_{kind}", lang, camera=place) for lang in langs}
@@ -675,16 +679,18 @@ class Diane:
                            said=True, t_start=g["t_from"], t_end=g["t_to"], what=[kind], picture=picture,
                            texts={lang: {"title": t, "text": t} for lang, t in said.items()},
                            ref={"first": lead, "camera": cam})
-        first = {"kind": kind, "names": people, "lead": lead, "out": {}, "agent": None}
+        first = {"kind": kind, "names": people, "lead": lead, "out": {}, "agent": None, "att": att}
 
         def send():
             after = time.time() - g["t_from"]
             if agent:
+                usual = self.usual_here(cam, kind)
                 first["agent"] = self.first_to_agent(
                     f"first word: {cam}: a {kind}, just now ({after:.0f} s after the event's start), by the local "
                     f"object models; the observer's word follows." + (f" Picture: {picture}." if picture else "")
-                    + " Nothing is asked.",
-                    wake.first_item(cam, self.info(cam), g["t_from"], kind, "local models", after, picture, lead))
+                    + self.usual_words(usual) + self.att_words(att) + " Nothing is asked.",
+                    wake.first_item(cam, self.info(cam), g["t_from"], kind, "local models", after, picture, lead,
+                                    att=att, usual=usual))
             if people:
                 first["out"] = self.notifier.send_only(people, item)
             log.info("first word %s: %s, %.1f s after the start: %s%s", cam, kind, after, first["out"] or "",
@@ -692,6 +698,41 @@ class Diane:
         first["thread"] = threading.Thread(target=send, name="first-word", daemon=True)
         first["thread"].start()
         return first
+
+    def first_for(self, cam: str, kind: str, now: float) -> tuple[list[str], dict]:
+        """Who hears of this kind at this camera now: the people's channels by the site's rules, and what the
+        operator's own rules make of it for the agent (attention.Attention.decide: counted there, so asked once
+        per occurrence)."""
+        want = self.notifier.first_word(cam, [kind], now) if kind in notify.FIRST_KINDS else None
+        people, base = self.first_targets(want[1]) if want else ([], False)
+        return people, self.attention.decide(cam, kind, "start", base, now)
+
+    @staticmethod
+    def usual_here(cam: str, kind: str) -> dict | None:
+        """How usual such a thing is at this camera at this time of day (read.usual_here); None when it cannot be
+        said."""
+        try:
+            from . import read
+            return read.usual_here(cam, kind)
+        except Exception as e:
+            log.info("usual %s %s: %s", cam, kind, e)
+            return None
+
+    @staticmethod
+    def usual_words(usual: dict | None) -> str:
+        if not usual:
+            return ""
+        if not usual["days"]:
+            return f" Not usual here at this hour: on none of the last {usual['of_days']} days."
+        return f" Usual here at this hour: on {usual['days']} of the last {usual['of_days']} days."
+
+    @staticmethod
+    def att_words(att: dict) -> str:
+        """What the operator's own rules add to an item's line."""
+        why = "; ".join(a["why"] for a in att.get("asked") or [] if a.get("why"))
+        return ((" You expected it" + (f": {why}." if why else ".") if att.get("expected") else
+                 f" You asked: {why}." if why else "")
+                + (f" {att['held']} like it were held back by your pace before it." if att.get("held") else ""))
 
     def first_targets(self, names: list[str]) -> tuple[list[str], bool]:
         """A first word's channels, and whether the operator's agent hears it (the name `operator` where no channel
@@ -734,7 +775,9 @@ class Diane:
             self.first_denied[cam] = time.time()
         first["thread"].join(60)
         names = [n for n, out in first["out"].items() if out == "sent"]
-        if first["agent"] is not None:
+        follow = (first.get("att") or {}).get("follow", "always")
+        if first["agent"] is not None and (follow == "always" or (
+                follow == "changes" and (v is None or not v.real or v.what != first["kind"]))):
             verdict = None if v is None else {"real": bool(v.real), "what": v.what, "label": v.label,
                                               "reason": getattr(v, "reason", ""), "severity": int(v.severity)}
             line = ("the observer could not look." if v is None else
@@ -777,29 +820,33 @@ class Diane:
         site's early clips, 10 of 60 person events and 9 of 17 vehicles), the verdict is real and of a kind a rule
         names for the camera, and no earlier look of the episode had that kind. One line with the picture to the
         rule's channels ("Reception: two guests come down the stairs"), the item to the agent."""
-        if not self.notifier.first or self.dry or not v.real or v.what not in notify.FIRST_KINDS:
+        now = time.time()
+        if self.dry or not v.real or not (self.notifier.first or self.attention.any(now)):
+            return
+        if not (v.what in notify.FIRST_KINDS and self.notifier.first_word(cam, [v.what], now)) \
+                and not self.attention.wants(cam, v.what, "start", now):
             return
         if self.ledger.q("SELECT COUNT(*) FROM verdicts WHERE episode_id=? AND real=1 AND what=?",
                          (ep["id"], v.what))[0][0] != 1:
             return
-        now = time.time()
-        want = self.notifier.first_word(cam, [v.what], now)
-        if want is None:
-            return
         with self.first_lock:
+            people, att = self.first_for(cam, v.what, now)
+            if not people and not att["tell"]:
+                return
             self.first_last[cam] = now
-        people, agent = self.first_targets(want[1])
+        agent = att["tell"]
         best = (vis.get("best") or {}).get("path")
         picture = best if best and Path(best).exists() else str(vis["full"]) if vis.get("full") else None
         after = now - g["t_from"]
         if agent:
+            usual = self.usual_here(cam, v.what)
             self.first_to_agent(
                 f"first word: {cam}: {v.what}, by the observer ({after:.0f} s after the event's start): {v.label} "
                 f"(look {vid}, episode {ep['id']})." + (f" Picture: {picture}." if picture else "")
-                + " Nothing is asked.",
+                + self.usual_words(usual) + self.att_words(att) + " Nothing is asked.",
                 wake.first_item(cam, self.info(cam), g["t_from"], v.what, "observer", after, picture, lead,
                                 {"real": True, "what": v.what, "label": v.label, "reason": getattr(v, "reason", ""),
-                                 "severity": int(v.severity)}, vid, ep["id"]))
+                                 "severity": int(v.severity)}, vid, ep["id"], att=att, usual=usual))
         out = {}
         if people:
             place, site = self.place(cam), self.s.language
@@ -1137,17 +1184,29 @@ class Diane:
         """An episode that is over, told to the outside agent: the first word on it when it weighs enough, a later
         one only when something changed since the last."""
         w = self.session
-        if not getattr(w, "wants_episodes", False) or not self.session_takes("episodes"):
+        if w is None:
             return
         what = self.what_of(ep["id"])
+        att = None                    # the operator asked to hear when such an episode is over (diane hear --end)
+        if self.attention.any():
+            att = next((a for a in (self.attention.decide(ep["camera"], k, "end", False) for k in what or ["other"])
+                        if a["tell"]), None)
+        if not getattr(w, "wants_episodes", False):
+            if att is not None:       # the hosted session reads a line
+                t0, t1 = (time.strftime("%H:%M", time.localtime(x)) for x in (ep["t_start"], ep["t_last"]))
+                w.submit(f"[Episode {ep['id']} {ep['camera']} {t0}-{t1}] over: {label}, s{sev}."
+                         + self.att_words(att) + " Nothing is asked.")
+            return
+        if att is None and not self.session_takes("episodes"):
+            return
         prev = w.previous(ep["id"])
         lasted = ep["t_last"] - ep["t_start"]
         also = ["urgent" if urgent else None, "dwell" if lasted >= 60 else None,
                 "night" if self.notifier.quiet_at(ep["t_start"]) else None]
         facts = dict(severity=sev, least=self.s.session_wake_min_severity, minutes=lasted / 60,
                      quiet=self.s.quiet_hours)
-        if prev is None:
-            if sev < self.s.session_wake_min_severity and not urgent:
+        if prev is None or att is not None:
+            if att is None and sev < self.s.session_wake_min_severity and not urgent:
                 return
             kind, why = "episode", wake.why("episode_end", [a for a in also if a], **facts)
         else:
@@ -1165,10 +1224,11 @@ class Diane:
             except sara.SaraError as e:
                 log.info("episode %s: no sheet for the agent (%s)", ep["id"], e.code)
         t0, t1 = (time.strftime("%H:%M", time.localtime(x)) for x in (ep["t_start"], ep["t_last"]))
-        line = f"[Episode {ep['id']} {ep['camera']} {t0}-{t1}] {label}, s{sev}{', urgent' if urgent else ''}"
-        self.session.submit(line, lambda: wake.episode_item(
+        line = f"[Episode {ep['id']} {ep['camera']} {t0}-{t1}] {label}, s{sev}{', urgent' if urgent else ''}" \
+            + (self.att_words(att) if att else "")
+        self.session.submit(line, lambda: wake.asked(wake.episode_item(
             kind, ep, self.info(ep["camera"]), label, rep, msg, sev, urgent, what, kept, sheet, why,
-            self.suppressed(ep["camera"]), prev and prev["id"]))
+            self.suppressed(ep["camera"]), prev and prev["id"]), att))
 
     def first_look_stands(self, row, why: str) -> None:
         """No second look can be had (no agent answered, no operator model): the first look's judgement under the
@@ -1381,6 +1441,7 @@ class Diane:
                     log.exception("episode %s: %s", ep["id"], e)
             self.storms()
             try:
+                self.attention_over()
                 if self.session is not None:
                     self.session.maybe_compact()                # every turn re-reads the whole context
                 self.notifier.tick()                         # the morning digest of what was held overnight
@@ -1391,6 +1452,25 @@ class Diane:
                     media.prune()
             except Exception as e:
                 log.exception("closer: %s", e)
+
+    def attention_over(self, now: float | None = None) -> None:
+        """The operator's rules whose time is over: one line for a quiet or a pace that held something back, one
+        for an expectation that did not happen."""
+        now = time.time() if now is None else now
+        hm = lambda t: time.strftime("%H:%M", time.localtime(t))      # noqa: E731
+        for it in self.attention.due(now):
+            r = it["rule"]
+            what, cams = ", ".join(r["what"]) or "anything real", ", ".join(r["cameras"])
+            why = f" ({r['why']})" if r["why"] else ""
+            if it["outcome"] == "missed":
+                line = (f"expected and it did not happen: no {what} at {cams} "
+                        f"({'its end' if r['moments'] == ['end'] else 'appearing'}) between {hm(r['t_from'])} and "
+                        f"{hm(r['t_until'])}{why}.")
+            else:
+                line = (f"your {'quiet' if r['mode'] == 'quiet' else 'pace'} at {cams} ({what}) is over: {r['held']} "
+                        f"held back since {hm(r['t_from'])}" + (f", the last at {hm(r['last'])}" if r["last"] else "")
+                        + f"{why}.")
+            self.first_to_agent(line + " Nothing is asked.", wake.attention_item(r, it["outcome"], now))
 
     def talk_since(self, eid) -> list[str]:
         """What was said in the chats that were told of this episode, from then on: the people's messages there,

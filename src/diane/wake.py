@@ -175,6 +175,7 @@ WHY = {
     "no_answer": "No second look came in time: {how}.",
     "chat": "A message in Diane's chat.",
     "first_word": "A first-word rule of the site names this camera, this kind of thing and you.",
+    "asked": "You asked to hear of this (diane hear, diane expect).",
 }
 
 
@@ -278,22 +279,49 @@ def episode_item(kind: str, ep: dict, info: dict | None, label: str, report: str
 
 def first_item(camera: str, info: dict | None, t_from: float, what: str, by: str, after_s: float, picture,
                event: int | None, verdict: dict | None = None, look: int | None = None, episode: int | None = None,
-               update_of: str | None = None) -> dict:
+               update_of: str | None = None, att: dict | None = None, usual: dict | None = None) -> dict:
     """A first word for the agent (a [[notify.first_word]] rule with the channel `operator`): a person or a vehicle
     at a camera, now. by "local models": the object models followed it in the event's clip and the observer has not
     looked yet (`verdict` null); by "observer": the observer's verdict, either as the first word itself (the local
     models were not sure) or, with `update_of`, on what the local models said (`verdict.real` false: it was not
-    so). Nothing is asked: what to do with it is the agent's, by the owner's standing orders."""
+    so). `usual`: on how many of the days the ledger knows such a thing began at this camera within half an hour
+    of this time of day (days 0: never). Nothing is asked: what to do with it is the agent's, by the owner's
+    standing orders."""
     item = _base("first_word", camera, info, t_from)
     item.update({
         "update_of": update_of, "event": event, "look_id": look, "episode_id": episode,
         "what": what, "by": by, "seconds_after_start": round(float(after_s), 1), "verdict": verdict,
-        "why": why("first_word"),
+        "why": why("first_word"), "usual": usual,
         "picture": existing(picture), "picture_small": small(existing(picture)),
         "needs_answer": False, "answer": [],
         "more": [f"{sara()} look {quote(camera)}", *([f"{diane()} case {int(look)}"] if look else []),
                  *([f"{diane()} episode {int(episode)} --json"] if episode else [])],
     })
+    return asked(item, att)
+
+
+def asked(item: dict, att: dict | None) -> dict:
+    """The operator's own rules in an item (src/diane/attention.py): `asked` (the rules that asked for it: id, mode,
+    why), `expected` (it had said this would happen), `held` (how many like it the pace held back before it)."""
+    if att:
+        item.update({"asked": att.get("asked") or [], "expected": bool(att.get("expected")),
+                     "held": int(att.get("held") or 0)})
+        if att.get("asked"):
+            item["why"] = why("asked", [item["why"]["rule"]] if item.get("why") else None)
+    return item
+
+
+def attention_item(rule: dict, outcome: str, now: float) -> dict:
+    """A rule of the operator's whose time is over: a quiet or a pace that held something back (`over`), an
+    expectation that did not happen (`missed`). A note; nothing is asked."""
+    cams = rule["cameras"]
+    item = _base("note", cams[0] if len(cams) == 1 and cams[0] != "*" else None, None, now)
+    item.update({"needs_answer": False, "answer": [],
+                 "attention": {"id": rule["id"], "mode": rule["mode"], "outcome": outcome, "cameras": cams,
+                               "what": rule["what"], "moments": rule["moments"], "held": int(rule["held"] or 0),
+                               "last": moment(rule["last"]), "from": moment(rule["t_from"]),
+                               "until": moment(rule["t_until"]), "why": rule["why"] or ""},
+                 "more": [f"{diane()} now", f"{diane()} hear"]})
     return item
 
 

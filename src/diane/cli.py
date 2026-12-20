@@ -19,6 +19,13 @@
                                   [chat] people_file in private (they must have pressed Start on the bot once)
   diane ask TEXT [--owner] [--picture P]   what Diane would answer in the chat (calls the chat model; prints the
                                   answer and the files it would send)
+  diane now [--minutes N] [--json]   the situation: what goes on at every camera, what ended lately, what usually
+                                  begins about now, what the operator hears
+  diane hear [CAMERA[,..]|*] [--what KINDS] [--end|--only-end] [--every SPAN] [--follow always|changes|never]
+             [--for SPAN|--until HH:MM] [--from HH:MM] [--why TEXT] | --drop N
+                                  the operator's own rules on what reaches it (alone: the list); diane quiet CAMERA
+                                  [--for SPAN] holds back and counts; diane expect CAMERA --within SPAN tells when
+                                  it happened and when it did not
   diane telegram-setup [--wait S] after writing to your bot once (or while waiting S s for it): saves the chat
                                   id (never shown) for [notify]
   diane prune                     deletes pictures and media older than the settings keep
@@ -701,6 +708,91 @@ def cmd_pending(a) -> None:
         print("nothing open")
 
 
+def _attend(a, mode: str) -> None:
+    """diane hear / quiet / expect: a rule of the operator's own on what reaches it (src/diane/attention.py)."""
+    from diane import attention
+    led = Ledger()
+    now = time.time()
+    try:
+        if mode == "hear" and a.drop is not None:
+            r = attention.drop(led, a.drop, now)
+            if r is None:
+                sys.exit(f"no open rule {a.drop}: diane hear lists them")
+            reply = {"ok": True, "dropped": r["id"], "held": r["held"], "words": attention.words(r)}
+        elif not a.cameras:
+            if mode != "hear":
+                sys.exit(f"diane {mode} CAMERA[,CAMERA|*] ...: name the camera")
+            return cmd_now(a, only_hearing=True)
+        else:
+            until = (attention.moment(a.until, now) if getattr(a, "until", None) else
+                     now + attention.span(a.span) if getattr(a, "span", None) else None)
+            if mode == "expect":
+                until = now + attention.span(a.within)
+            moments = (["end"] if a.end else ["start"]) if mode == "expect" else \
+                (["start"] if a.keep_end else ["start", "end"]) if mode == "quiet" else \
+                ["end"] if a.only_end else ["start", "end"] if a.end else ["start"]
+            r = attention.add(led, mode, a.cameras.split(","), (a.what or "").split(","), moments,
+                              attention.span(a.every) if getattr(a, "every", None) else None,
+                              getattr(a, "follow", None),
+                              attention.moment(a.start, now) if getattr(a, "start", None) else None, until,
+                              " ".join(a.why or []), now)
+            reply = {"ok": True, "rule": r["id"], "words": attention.words(r)}
+    except ValueError as e:
+        sys.exit(str(e))
+    if a.json:
+        return _print_json(reply)
+    print(("dropped " if "dropped" in reply else "") + f"{reply.get('rule', reply.get('dropped'))}. {reply['words']}")
+
+
+def cmd_hear(a) -> None:
+    _attend(a, "hear")
+
+
+def cmd_quiet(a) -> None:
+    _attend(a, "quiet")
+
+
+def cmd_expect(a) -> None:
+    _attend(a, "expect")
+
+
+def cmd_now(a, only_hearing: bool = False) -> None:
+    """The situation in one reply: what goes on, what just ended, what usually begins about now, what I hear."""
+    from diane import read
+    reply = read.now(getattr(a, "minutes", None))
+    if a.json or not reply.get("ok"):
+        return _print_json(reply) if a.json else sys.exit(reply["message"])
+    hm = lambda m: m["time"][11:16] if m else "?"                      # noqa: E731
+    if not only_hearing:
+        print(f"now {reply['now']['time'][:16]}")
+        print("going on:" if reply["going_on"] else "going on: nothing real")
+        for e in reply["going_on"]:
+            print(f"  ep{e['id']} {e['camera']}: since {hm(e['since'])} ({e['minutes']:.0f} min), last motion "
+                  f"{e['last_motion_s']} s ago: {', '.join(e['what']) or '?'}: {e['label'] or '?'} "
+                  f"({e['looks']} looks)")
+        if reply["ended"]:
+            print("ended lately:")
+        for e in reply["ended"]:
+            print(f"  ep{e['id']} {e['camera']}: {hm(e['from'])}-{hm(e['to'])} ({e['ago_minutes']:.0f} min ago): "
+                  f"{', '.join(e['what']) or '?'}: {e['label'] or '?'}")
+        if reply["usual"]:
+            print("usual within the next hour at this time of day:")
+        for u in reply["usual"]:
+            print(f"  {u['camera']} {u['what']}: on {u['days']} of {u['of_days']} days, about {u['usually_at']} for "
+                  f"{u['usually_seconds'] / 60:.0f} min")
+    h = reply["hearing"]
+    print("you hear:" if h["site"] or h["own"] else "you hear: nothing but second looks and the chat")
+    for r in h["site"]:
+        cams = r["cameras"] if isinstance(r["cameras"], list) else [r["cameras"]]
+        what = r.get("what") or ["person", "vehicle"]
+        what = ", ".join([what] if isinstance(what, str) else what)
+        print(f"  the site's rule: first words of {', '.join(cams)} ({what}{'; ' + r['hours'] if r.get('hours') else ''})")
+    for r in h["own"]:
+        print(f"  {r['id']}. {r['words']}")
+    for n in reply.get("notes") or []:
+        print(n)
+
+
 def cmd_wait(a) -> None:
     """Block until an item for the operator is there; print it and end. The operator's agent runs it as a
     background command: its end wakes the agent, which handles the item and runs diane wait again. While it runs,
@@ -988,6 +1080,35 @@ def main() -> None:
     p.add_argument("ask", type=int); p.add_argument("--why", default="no answer needed"); p.set_defaults(f=cmd_close)
     p = sub.add_parser("pending", help="what is open for the operator, and what was answered without it")
     p.add_argument("--json", action="store_true"); p.set_defaults(f=cmd_pending)
+    p = sub.add_parser("now", help="the situation: what goes on, what just ended, what is usual about now, "
+                                   "what you hear")
+    p.add_argument("--minutes", type=int); p.add_argument("--json", action="store_true"); p.set_defaults(f=cmd_now)
+    for name, f, text in (
+            ("hear", cmd_hear, "the operator's own rule: hear of this camera and these kinds; alone: the list"),
+            ("quiet", cmd_quiet, "the operator's own rule: nothing of that from that camera for a while"),
+            ("expect", cmd_expect, "the operator's own rule: this will happen within a time; told either way")):
+        p = sub.add_parser(name, help=text)
+        p.add_argument("cameras", nargs="?", help="Sara's camera id, several with commas, * for all")
+        p.add_argument("--what", help="person,vehicle,animal,bird,cat_or_dog,other (none: anything real)")
+        p.add_argument("--why", nargs="+", help="in your words: it comes back with every item")
+        p.add_argument("--json", action="store_true")
+        if name == "expect":
+            p.add_argument("--within", required=True, help="90s, 10m, 2h")
+            p.add_argument("--end", action="store_true", help="its episode's end, not its appearing")
+        else:
+            p.add_argument("--for", dest="span", help="how long: 40m, 2h, 1d (none: until dropped)")
+            p.add_argument("--until", help="or until HH:MM (the next time the clock shows it)")
+        if name == "quiet":
+            p.add_argument("--keep-end", action="store_true", help="episodes' ends that you asked for still come")
+        if name == "hear":
+            p.add_argument("--end", action="store_true", help="also when its episode is over")
+            p.add_argument("--only-end", action="store_true", help="only when its episode is over")
+            p.add_argument("--every", help="at most one item per 5m, 15m, 1h from a camera; the rest are counted")
+            p.add_argument("--follow", choices=["always", "changes", "never"],
+                           help="the observer's verdict after a first word: always, only when it was not so, never")
+            p.add_argument("--from", dest="start", help="from HH:MM on (none: now)")
+            p.add_argument("--drop", type=int, metavar="N", help="end rule N now")
+        p.set_defaults(f=f)
     p = sub.add_parser("wait", help="block until an item for the operator is there, print it, end")
     p.add_argument("--timeout", type=float, default=6600); p.add_argument("--json", action="store_true")
     p.set_defaults(f=cmd_wait)

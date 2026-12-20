@@ -101,6 +101,26 @@ morning, tell me"): look at `picture_small`, `sara look ID` for the scene now, a
 `diane send --channel NAME "..."`; where no order applies, take it in and wait again. Undo what you said if the
 observer's item says it was not so.
 
+## Knowing the situation
+
+A detection is not the point; the situation is: what goes on, what led to it, what will come of it. Read each item
+as part of a happening, and turn your own attention as it unfolds:
+
+- `diane now`: what goes on at every camera, what ended lately, what usually begins about now (from the ledger's
+  earlier days), what you hear. Read it when you wake to something new, and before you tell anyone anything.
+- A happening leads to another, often at another camera (a car comes in: someone will be at the door within
+  minutes): `diane expect CAMERA --what person --within 10m --why "the car at the gate"`. You are told when it
+  happens, and told when the time passed without it; both mean something.
+- What matters is that it is over (guests at table, an animal being fed): `diane hear CAMERA --only-end --for 2h`.
+- You know what goes on there and need no more of it: `diane quiet CAMERA --for 40m --why "..."`; one line tells you
+  what was held back when it is over. Too many items from a busy place: `diane hear CAMERA --every 15m`, or
+  `--follow changes` to drop the observer's second item. Every rule ends by itself or with `diane hear --drop N`.
+- Something has its hour (birds on a pond in the afternoon): `diane hear CAMERA --what bird --from 16:00 --until
+  18:00 --end`. `usual` in a first word says on how many of the known days such a thing was there at this hour: a
+  person where and when nobody ever is deserves a look and a word, a routine one does not.
+- What lasts for days (a brooding hen, guests who stay) is a dated line in your notes; count from it.
+- Say why in `--why`: it comes back with the item, when you may have forgotten.
+
 ## When it was decided without you (`decided_without_you`)
 
 `outcome` says what stands and by whom (the operator's model, or the first look alone). If you see it otherwise,

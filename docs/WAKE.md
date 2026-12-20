@@ -117,6 +117,9 @@ get it), `skill` (the path of the skill file, when the checkout has it), `needs_
 | `answer_within_s`, `if_no_answer` | `second_look` | how long Diane waits for this look (`answer_seconds`, 240 s; `urgent_answer_seconds`, 90 s, for severity 3); what happens then, in a sentence |
 | `outcome`, `waited_s`, `if_you_disagree` | `decided_without_you` | what stands (`by`: the operator's model or the first look; `confirmed`, `severity`, `label`, `notify_now`); how long Diane waited; the commands to say otherwise |
 | `teach`, `more` | episodes; all | commands to teach Diane (`diane label`, `diane note`) and to look further (`diane case N`, `diane episode N --json`, `sara look ID`) |
+| `asked`, `expected`, `held` | `first_word`, `episode` | the agent's own rules that asked for this item (`[{"id", "mode", "why"}]`: `diane hear`, `diane expect`); whether it had said this would happen; how many like it its pace held back before this one |
+| `usual` | `first_word` | `{"days", "of_days", "usually_at", "usually_seconds"}`: on how many of the days the ledger knows (at most 14) such a thing began at this camera within half an hour of this time of day; `days` 0: never; null: no earlier day is known |
+| `attention` | `note` | a rule of the agent's own whose time is over: `{"id", "mode", "outcome", "cameras", "what", "moments", "held", "last", "from", "until", "why"}`; `outcome` `over` (a quiet or a pace that held `held` items back) or `missed` (an expectation that did not happen) |
 | `by`, `seconds_after_start`, `event`, `verdict` | `first_word` | who says it (`local models`, `observer`); how long after the event's start; Diane's number of the event; the observer's `real`, `what`, `label`, `reason`, `severity` (null until it has looked) |
 | `from`, `where`, `mention`, `voice`, `files` | `message` | who wrote (as Diane's people list names them), the channel or `private`, whether Diane was addressed, a transcribed voice message, the pictures' paths |
 
@@ -129,7 +132,8 @@ region), `escalate` (the first look asked for a second one at a low severity), `
 episode), `first_after_quiet` (a new episode), `night` (in the quiet hours), `watch_region` (the camera has watched
 regions, and this is inside one), `episode_end`, `dwell` (it went on a minute or more), `urgent`, `changed` (what
 changed since the last word on the episode), `no_answer`, `chat`, `first_word` (a first-word rule names the camera,
-the kind and the agent). The first is the rule that made the wake; `also` holds the others that were true.
+the kind and the agent), `asked` (the agent's own rule asked for it). The first is the rule that made the wake;
+`also` holds the others that were true.
 
 ## The kinds
 
@@ -154,6 +158,30 @@ the kind and the agent). The first is the rule that made the wake; `also` holds 
 - **`note`**: any other word of Diane's. A camera without a picture (`camera_state`: `gone`) or giving pictures
   again (`back`) is a note with `camera_state`, `since` and `cameras` (`[{"camera", "place", "since", "minutes"}]`;
   several gone within two minutes of each other come in one); `camera` is set when there is one.
+
+## What the agent sets itself to hear
+
+The site's settings say where a first word goes at all. From one situation to the next the agent turns its own
+attention, without a restart (the rules live in the ledger; `diane hear` alone lists them, `diane now` shows them
+with the situation):
+
+- `diane hear CAMERA[,CAMERA|*] [--what person,vehicle,animal,bird,cat_or_dog,other] [--end | --only-end]
+  [--every 10m] [--follow always|changes|never] [--for 2h | --until 18:00] [--from 16:00] [--why "..."]`: hear of
+  that kind at that camera when it appears (a first word; for kinds only the observer names, its first real verdict
+  in the episode) and, with `--end`, when its episode is over (an `episode` item, whatever it weighs). `--every`: at
+  most one item per that long from a camera; the others are counted and the next item says how many (`held`).
+  `--follow`: whether the observer's verdict comes after a first word. On a camera the site's rule names already,
+  such a rule sets the pace. `diane hear --drop N` ends rule N.
+- `diane quiet CAMERA [--what ...] [--for 40m | --until 10:00] [--keep-end] [--why "..."]`: nothing of that from
+  that camera reaches the agent for that long (people's channels are not touched); what was held back is counted,
+  and a `note` says the count when the quiet is over.
+- `diane expect CAMERA [--what ...] [--end] --within 10m [--why "..."]`: something the agent thinks will happen. It
+  is told when it happens (`expected: true`, with its `why`), whatever is quiet or paced, once; and a `note` with
+  `attention.outcome: "missed"` tells when the time passed without it.
+- `diane now [--minutes 30] [--json]`: the situation in one reply. `going_on` (the open real episodes of every
+  camera: since when, what kinds of thing, the newest look's label, seconds since its last motion), `ended` (lately),
+  `usual` (what usually begins within the next hour at this time of day: camera, kind, on how many of the known
+  days, about when and for how long), `hearing` (the site's rules that name the agent, and its own).
 
 ## How answers come back
 

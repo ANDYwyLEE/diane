@@ -466,6 +466,132 @@ def episode(episode_id) -> dict:
 
 # ---------------------------------------------------------------------- status
 
+NOW_MINUTES = (30, 720)       # what ended lately: default, most
+USUAL_DAYS = 14               # how far back "usual at this hour" looks
+USUAL_AHEAD_S = 3600.0        # and how far ahead of now's time of day
+
+
+def _kinds(rd: Reader, eid) -> list[str]:
+    if "episode_id" not in rd.cols("verdicts"):
+        return []
+    return [r[0] for r in rd.q("SELECT DISTINCT what FROM verdicts WHERE episode_id=? AND real=1 AND what IS NOT NULL",
+                               (eid,))]
+
+
+def _newest_label(rd: Reader, r: dict) -> str | None:
+    """An open episode's line: its newest real look's label (the episode's own label comes at its end)."""
+    if r.get("label"):
+        return r["label"]
+    if "episode_id" in rd.cols("verdicts"):
+        v = rd.q("SELECT label FROM verdicts WHERE episode_id=? AND real=1 ORDER BY id DESC LIMIT 1", (r["id"],))
+        if v:
+            return v[0][0]
+    return next(iter(Counter(_json(r.get("labels"), {})).most_common(1)), (None,))[0]
+
+
+def usual(rd: Reader, now: float, ahead: float = USUAL_AHEAD_S, days: int = USUAL_DAYS, back: float = 0.0,
+          camera: str | None = None) -> list[dict]:
+    """What usually begins in the time of day from `back` before now to `ahead` after: for each camera and kind of
+    thing, on how many of the last `days` days (that the ledger has) a real episode with it began in that window,
+    when (the middle one's time of day) and for how long (the middle one). Today is left out: it is what is being
+    foretold. With `camera`, that camera alone and a first entry {"of_days": N} that says how many days are known
+    even when nothing was ever seen."""
+    lt = time.localtime(now)
+    today = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1))
+    since = today - days * 86400
+    first = rd.q("SELECT MIN(t_start) FROM episodes WHERE t_start>=?", (since,))[0][0]
+    if first is None or "episode_id" not in rd.cols("verdicts"):
+        return []
+    known = max(1, min(days, int((today - first) // 86400) + (1 if first < today else 0)))
+    lo, hi = now - today - back, now - today + ahead
+    seen: dict[tuple[str, str], dict] = {}
+    for eid, cam, t0, t1 in rd.q("SELECT id, camera, t_start, t_last FROM episodes WHERE family='real' AND t_start>=? "
+                                 "AND t_start<?" + (" AND camera=?" if camera else ""),
+                                 (since, today, camera) if camera else (since, today)):
+        d0 = time.localtime(t0)
+        at = t0 - time.mktime((d0.tm_year, d0.tm_mon, d0.tm_mday, 0, 0, 0, 0, 0, -1))
+        if not (lo <= at < hi or lo <= at + 86400 < hi or lo <= at - 86400 < hi):
+            continue
+        for kind in _kinds(rd, eid):
+            s = seen.setdefault((cam, kind), {"days": set(), "at": [], "seconds": []})
+            s["days"].add((d0.tm_year, d0.tm_yday))
+            s["at"].append(at)
+            s["seconds"].append(max(0.0, (t1 or t0) - t0))
+    out = []
+    for (cam, kind), s in seen.items():
+        at = sorted(s["at"])[len(s["at"]) // 2]
+        out.append({"camera": cam, "what": kind, "days": len(s["days"]), "of_days": known, "episodes": len(s["at"]),
+                    "usually_at": f"{int(at // 3600):02d}:{int(at % 3600 // 60):02d}",
+                    "usually_seconds": round(sorted(s["seconds"])[len(s["seconds"]) // 2], 1)})
+    out = sorted(out, key=lambda u: (-u["days"], u["usually_at"], u["camera"]))
+    return [{"of_days": known}, *out] if camera else out
+
+
+def usual_here(camera: str, what: str, now: float | None = None, around: float = 1800.0) -> dict | None:
+    """How usual this kind of thing is at this camera at this time of day (half an hour either side): {"days",
+    "of_days", "usually_at", "usually_seconds"}; days 0 when it was never seen then. None when the ledger knows no
+    earlier day."""
+    with Reader() as rd:
+        if rd.db is None:
+            return None
+        got = usual(rd, time.time() if now is None else now, around, back=around, camera=camera)
+    if not got:
+        return None
+    return next(({k: u[k] for k in ("days", "of_days", "usually_at", "usually_seconds")} for u in got[1:]
+                 if u["what"] == what), {"days": 0, "of_days": got[0]["of_days"]})
+
+
+@answer
+def now(minutes=None) -> dict:
+    """The situation now, in one reply: what goes on (`going_on`: the open real episodes of every camera: since
+    when, what kinds of thing, the newest look's label, how long ago its last motion), what ended in the last
+    `minutes` (`ended`, default 30), what usually begins within the next hour at this time of day (`usual`, from the
+    ledger's last 14 days), and what the operator's agent hears (`hearing`: the site's first-word rules that name
+    it, and the rules it set itself with diane hear, quiet and expect)."""
+    from . import attention
+    try:
+        n = bounded(minutes, "minutes", *NOW_MINUTES)
+    except Failed as f:
+        return f.reply
+    t = time.time()
+    out = {"ok": True, "now": moment(t), "going_on": [], "ended": [], "usual": [], "hearing": {"site": [], "own": []}}
+    try:
+        for r in config.current().notify.get("first_word") or []:
+            ch = r.get("channels")
+            if isinstance(r, dict) and ch and "operator" in ([ch] if isinstance(ch, str) else ch):
+                out["hearing"]["site"].append({k: r[k] for k in ("cameras", "what", "hours") if r.get(k)})
+    except Exception:
+        pass
+    with Reader() as rd:
+        if rd.db is None:
+            return {**out, "notes": [NO_LEDGER]}
+        for r in rd.q("SELECT * FROM episodes WHERE family='real' AND status='open' ORDER BY t_start"):
+            r = dict(r)
+            out["going_on"].append({
+                "id": r["id"], "camera": r["camera"], "since": moment(r["t_start"]),
+                "minutes": round((t - r["t_start"]) / 60, 1), "last_motion_s": round(max(0.0, t - r["t_last"])),
+                "what": _kinds(rd, r["id"]), "label": _newest_label(rd, r), "events": r.get("events"),
+                "looks": r.get("looks"), "severity": r.get("severity")})
+        for r in rd.q("SELECT * FROM episodes WHERE family='real' AND status='closed' AND t_last>=? ORDER BY t_last",
+                      (t - n * 60,)):
+            r = dict(r)
+            out["ended"].append({
+                "id": r["id"], "camera": r["camera"], "from": moment(r["t_start"]), "to": moment(r["t_last"]),
+                "minutes": round((r["t_last"] - r["t_start"]) / 60, 1), "ago_minutes": round((t - r["t_last"]) / 60, 1),
+                "what": _kinds(rd, r["id"]), "label": _newest_label(rd, r), "severity": r.get("severity")})
+        out["usual"] = usual(rd, t)
+        if rd.cols("attention"):
+            for r in rd.q("SELECT * FROM attention WHERE ended IS NULL AND (t_until IS NULL OR t_until>?) ORDER BY id",
+                          (t,)):
+                a = attention.row(r)
+                out["hearing"]["own"].append({
+                    "id": a["id"], "mode": a["mode"], "cameras": a["cameras"], "what": a["what"],
+                    "moments": a["moments"], "every_s": a["every"], "follow": a["follow"], "from": moment(a["t_from"]),
+                    "until": moment(a["t_until"]), "held": a["held"], "why": a["why"] or "",
+                    "words": attention.words(a)})
+    return out
+
+
 @answer
 def status() -> dict:
     """Today: is Diane running, events by status, looks and real ones per camera, episodes, second looks, money,
