@@ -14,8 +14,9 @@ stills and clips to agents) and uses it like any agent does, through its command
 Sara's motion and sound events (--events)
   -> free filter: each camera's policy (ignored and watched regions, shortest motion, a cap per 10 minutes)
   -> local object models (free, on your GPU; optional): a detector on the still of the moment, two trackers on a
-     clip of the event (YOLO26x for COCO's classes, YOLOE-26x for the camera's own words); the clip's best picture
-     of what moved
+     clip of the event (YOLO26x for COCO's classes, YOLOE-26x for the camera's own words), which tell what
+     travelled, what stayed and stirred (a cat at its bowl: the picture changed under it) and what is furniture;
+     the clip's best picture of what was alive
   -> first look: the observer, a small, fast model, judges the pictures and the trackers' findings: real or false,
      what, how many, severity 0-3
   -> episodes: while one thing goes on, the first look is sampled and the rest only counted; something new (a fox
