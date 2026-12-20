@@ -112,7 +112,11 @@ def describe(camera: str, cam_info: dict, group: dict, policy_cam: dict, sheet: 
         content += [{"type": "text", "text": "Picture 1: stills across the event, each with its time in its corner, "
                                              "row by row."}, _image(sheet)]
     if zoom:
-        text = ("Picture 2: cut out of the camera's picture at the moment the motion was found, around the thing a "
+        text = (f"Picture 2: cut out of the camera's picture at "
+                f"{time.strftime('%H:%M:%S', time.localtime(group['zoom_at']))}, the moment a local tracker saw "
+                f"the thing it followed best, around that thing (its path, or the place where it stayed and stirred)."
+                if group.get("zoom_from") == "track" and group.get("zoom_at") else
+                "Picture 2: cut out of the camera's picture at the moment the motion was found, around the thing a "
                 "local tracker followed (its path, or the place where it stayed and stirred)."
                 if group.get("zoom_from") == "track" else
                 "Picture 2: the region where the key pictures changed, cut out of the camera's picture at that moment "

@@ -17,8 +17,9 @@ Sara's motion and sound events (--events)
      clip of the event (YOLO26x for COCO's classes, YOLOE-26x for the camera's own words), which tell what
      travelled, what stayed and stirred (a cat at its bowl: the picture changed under it) and what is furniture;
      the clip's best picture of what was alive
-  -> first look: the observer, a small, fast model, judges the pictures and the trackers' findings: real or false,
-     what, how many, severity 0-3
+  -> first look: the observer, a small, fast model, judges the pictures (a sheet across the event, and a zoom on
+     the thing at the moment a tracker saw it best) and the trackers' findings: real or false, what, how many,
+     severity 0-3
   -> episodes: while one thing goes on, the first look is sampled and the rest only counted; something new (a fox
      among the hens) is looked at at once
   -> second look: the operator, Diane's big model, checks what matters (severity 2-3), and tells each real

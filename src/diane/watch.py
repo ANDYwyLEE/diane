@@ -16,7 +16,7 @@ from pathlib import Path
 from . import asks, chat, config, llm, media, notify, report, sara, saracfg, session, translate, wake, words
 from .episodes import Episodes, plain_label
 from .detector import (FIXED_WINDOW_S, Vision, anything_found, default_vocab, fixed_names, mark_fixed,
-                       split_by_region, summary, track_summary, track_zoom)
+                       split_by_region, summary, track_summary, track_zoom, zoom_moment, zoom_track)
 from .ledger import Ledger
 from .policy import Policy, parse_region
 from .operator import Operator
@@ -490,7 +490,8 @@ class Diane:
             self.ledger.update("events", lead, status="episode", reason=f"episode {ep['id']}")
             self._record(None, lead, vis, f"episode {ep['id']}")
             return
-        sheet, zoom, more = self.pictures(cam, g, stem, vis["full"], track_zoom(vis["tracks_all"], g["region"]))
+        sheet, zoom, more = self.pictures(cam, g, stem, vis["full"], track_zoom(vis["tracks_all"], g["region"]),
+                                          zoom_moment(zoom_track(vis["tracks_all"], g["region"]), vis.get("clip_from")))
         vis["notes"] += more
         if sheet is None and zoom is None:
             self.ledger.update("events", lead, status="expired", reason="; ".join(vis["notes"])[:300])
@@ -548,7 +549,7 @@ class Diane:
         a clip of the event, and the clip's best picture of its main thing. Free (a local GPU); what it found goes
         to the observer as evidence and to the vision gate; the clip and the best picture are kept to show."""
         vis = {"full": None, "site_in": [], "site_out": [], "general": None, "open": None, "tracks_all": [],
-               "notes": [], "text": "", "clip": None, "best": None}
+               "notes": [], "text": "", "clip": None, "best": None, "clip_from": None}
         at = g["region_at"] or (g["t_from"] + g["t_to"]) / 2
         full = d / f"{stem}-full.jpg"
         try:
@@ -565,8 +566,11 @@ class Diane:
             vis["notes"].append(f"site model: {e}")
         clip = d / f"{stem}-clip.mp4"
         try:
-            sara.clip(cam, g["t_from"] - 2, g["t_to"] + 2, clip, fps=10, width=1280)
+            made = sara.clip(cam, g["t_from"] - 2, g["t_to"] + 2, clip, fps=10, width=1280)
             vis["clip"] = clip
+            # Sara begins a clip at the key picture before the moment asked for: 0 to 2 s earlier on most cameras,
+            # 8 s on those with a key picture every 10 s; the tracks' times count from there
+            vis["clip_from"] = _moment((made or {}).get("from")) or g["t_from"] - 2
             if self.vision.enabled:
                 vocab = pc.get("vocab") or default_vocab()
                 quiet = [r for r in map(parse_region, self.info(cam).get("motion_ignore") or []) if r]
@@ -595,7 +599,8 @@ class Diane:
                             if fixed else ""))
         for key, name in (("general", "YOLO26x (COCO)"), ("open", "YOLOE-26x looking for this camera's words")):
             if vis[key] is not None:
-                lines.append(f"- {name}, tracking a clip from 2 s before "
+                before = g["t_from"] - vis["clip_from"] if vis["clip_from"] else 2
+                lines.append(f"- {name}, tracking a clip from {max(0.0, before):.0f} s before "
                              f"{'the event to now' if g.get('going_on') else 'to 2 s after the event'}: "
                              f"{track_summary(vis[key]['tracks'], g['region'], vis[key]['frames'])}")
         if vis["notes"]:
@@ -616,10 +621,11 @@ class Diane:
                 Path(b["path"]).unlink(missing_ok=True)
         return best
 
-    def pictures(self, cam: str, g: dict, stem: str, full: Path | None,
-                 around: tuple | None = None) -> tuple[Path | None, Path | None, list[str]]:
-        """The sheet across the event from Sara, and the zoom cut locally out of the full still: around the thing a
-        tracker followed when there is one, else Sara's region."""
+    def pictures(self, cam: str, g: dict, stem: str, full: Path | None, around: tuple | None = None,
+                 when: float | None = None) -> tuple[Path | None, Path | None, list[str]]:
+        """The sheet across the event from Sara, and the zoom: around the thing a tracker followed when there is
+        one, cut out of the camera's picture of the moment the tracker saw it best (when; g["zoom_at"] says so),
+        else Sara's region out of the full still of the moment the motion was found."""
         d = pictures_dir(cam, g["t_from"])
         notes = []
         sheet = d / f"{stem}-sheet.jpg"
@@ -633,7 +639,19 @@ class Diane:
         zoom = None
         where = around or (parse_region(g["region"]) if g["region"] else None)
         g["zoom_from"] = "track" if around else "region"
-        if where and full is not None:
+        g["zoom_at"] = None
+        if around and when is not None:
+            thing = d / f"{stem}-thing.jpg"                 # the camera's picture of that moment: only cut from
+            try:
+                sara.look_still(cam, when, thing, width=1920)
+                zoom = d / f"{stem}-zoom.jpg"
+                crop(thing, where, zoom)
+                g["zoom_at"] = when
+            except Exception as e:                          # Sara has it no more, or no answer: the full still
+                log.info("%s: no picture of the thing's moment (%s): the zoom is cut out of the full still", cam, e)
+                zoom = None
+            thing.unlink(missing_ok=True)
+        if zoom is None and where and full is not None:
             zoom = d / f"{stem}-zoom.jpg"
             try:
                 crop(full, where, zoom)

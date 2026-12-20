@@ -1112,6 +1112,66 @@ def test_events_left_waiting_by_a_stopped_watcher_are_looked_at_or_closed_at_the
     config.reload()
 
 
+def test_the_zoom_is_cut_at_the_moment_the_thing_was_seen_best(monkeypatch):
+    """The zoom was cut out of the still of the moment Sara found the motion; in a third of the first site's kept
+    clips the thing the trackers followed was not in view then (a person crossing a doorway two seconds later: the
+    zoom showed the empty doorway and the first look called a cat). It is cut out of the camera's picture of the
+    moment the tracker saw the thing best, counted from the clip's real start, and the caption names the moment."""
+    import time
+    from PIL import Image
+    from diane import sara
+    from diane.detector import track_zoom, zoom_moment, zoom_track
+    from diane.observer import describe, pictures_dir
+    walker = {"id": 3, "name": "person", "frames": 12, "conf": 0.7, "first": [0.10, 0.40, 0.05, 0.20],
+              "last": [0.30, 0.40, 0.05, 0.20], "moved": 0.14, "alive": True, "path": [], "t0": 5.0, "t1": 6.2,
+              "best": {"t": 5.6, "box": [0.20, 0.30, 0.06, 0.34], "conf": 0.8}}
+    couch = {"id": 1, "name": "couch", "frames": 80, "conf": 0.6, "first": [0.5, 0.5, 0.3, 0.3],
+             "last": [0.5, 0.5, 0.3, 0.3], "moved": 0.0, "alive": False, "path": [], "t0": 0, "t1": 8,
+             "best": {"t": 1.0, "box": [0.5, 0.5, 0.3, 0.3], "conf": 0.6}}
+    assert zoom_track([couch, walker])["id"] == 3 and zoom_track([couch]) is None
+    x, y, w, h = track_zoom([couch, walker])
+    assert y <= 0.30 and y + h >= 0.64, "the box where it was seen best is inside the zoom"
+    t0 = time.time() - 60
+    assert zoom_moment(walker, t0 - 3.5) == t0 - 3.5 + 5.6, "from the clip's real start, not 2 s before the event"
+    assert zoom_moment(None, t0) is None and zoom_moment(walker, None) is None
+    assert zoom_moment({**walker, "best": None}, t0) is None
+
+    d = early_diane("")
+    asked = []
+
+    def look_still(cam, at, path, zoom=None, width=1280):
+        asked.append((cam, at, width))
+        Image.new("RGB", (1920, 1080), (40, 40, 40)).save(path)
+        return {}
+    monkeypatch.setattr(sara, "look_still", look_still)
+    monkeypatch.setattr(sara, "look_sheet", lambda *a, **k: (_ for _ in ()).throw(sara.SaraError("x", "no sheet")))
+    full = pictures_dir("gate", t0) / "full.jpg"
+    Image.new("RGB", (1920, 1080), (90, 90, 90)).save(full)
+    g = {"t_from": t0, "t_to": t0 + 4, "region": "0.5,0.5,0.2,0.2", "events": 1, "found_by": {"pictures"},
+         "peak_ratio": None, "key_pictures": 2, "region_at": t0 + 1}
+    when = zoom_moment(walker, t0 - 3.5)
+    sheet, zoom, notes = d.pictures("gate", g, "s1", full, track_zoom([couch, walker]), when)
+    assert asked == [("gate", when, 1920)] and zoom.exists() and g["zoom_at"] == when and g["zoom_from"] == "track"
+    assert not (zoom.parent / "s1-thing.jpg").exists(), "the picture of that moment is only cut from"
+    with Image.open(zoom) as im:
+        assert im.getpixel((5, 5)) == (40, 40, 40), "cut out of the picture of the thing's moment"
+    text = "\n".join(c["text"] for c in describe("gate", {}, g, d.policy.camera("gate"), None, zoom)
+                     if c.get("type") == "text")
+    assert time.strftime("%H:%M:%S", time.localtime(when)) in text and "saw the thing it followed best" in text
+    # Sara has that moment no more: the full still, and the caption of before
+    monkeypatch.setattr(sara, "look_still", lambda *a, **k: (_ for _ in ()).throw(sara.SaraError("gone", "no")))
+    sheet, zoom, notes = d.pictures("gate", g, "s2", full, track_zoom([couch, walker]), when)
+    with Image.open(zoom) as im:
+        assert im.getpixel((5, 5)) == (90, 90, 90) and g["zoom_at"] is None
+    assert "at the moment the motion was found, around the thing" in "\n".join(
+        c["text"] for c in describe("gate", {}, g, d.policy.camera("gate"), None, zoom) if c.get("type") == "text")
+    # no track: Sara's region out of the full still, no second picture asked for
+    asked.clear()
+    monkeypatch.setattr(sara, "look_still", look_still)
+    sheet, zoom, notes = d.pictures("gate", g, "s3", full, None, None)
+    assert not asked and g["zoom_from"] == "region" and g["zoom_at"] is None and zoom.exists()
+
+
 def early_diane(toml: str = '[watch]\nearly_look_seconds = 3\n'):
     import queue
     import threading

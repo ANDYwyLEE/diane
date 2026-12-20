@@ -10,6 +10,10 @@ or when it stayed where it was while the picture changed under its box (a cat at
 tracker they stand as still as the couch). The zoom the observer gets and the words it reads go by that; the vision
 gate, the episodes and the second look count what travelled.
 
+The zoom is cut out of the camera's picture of the moment the tracker saw that thing best (zoom_moment): the still
+of the moment Sara found the motion had the thing in it in two of three looks only (first site: in 186 of 561 kept
+clips the tracked thing was not in view then, 2 s away for the median one).
+
 Without venv-detect (or with [vision] enabled = false) Diane goes on without it: the models judge from pictures alone.
 """
 from __future__ import annotations
@@ -216,6 +220,15 @@ def track_summary(tracks: list[dict], region: str | None, frames: int) -> str:
     return "; ".join(parts)
 
 
+def zoom_moment(track: dict | None, clip_from: float | None) -> float | None:
+    """The moment the tracker saw the zoom's track best (largest and surest), as a time of day: the clip's real
+    start (Sara begins a clip at the key picture before the moment asked for, up to seconds earlier, and says so)
+    plus the track's best moment in the clip. None without a track, its best moment or the clip's start."""
+    if not track or clip_from is None or (track.get("best") or {}).get("t") is None:
+        return None
+    return clip_from + track["best"]["t"]
+
+
 def anything_found(site_in: list[dict], tracks: list[dict], region: str | None, min_conf: float) -> bool:
     """For the vision gate: a site detection in the region that is not always there (mark_fixed), or a moving
     track there, at min_conf."""
@@ -225,13 +238,10 @@ def anything_found(site_in: list[dict], tracks: list[dict], region: str | None, 
                for t in tracks)
 
 
-def track_zoom(tracks: list[dict], region: str | None = None,
-               min_conf: float = 0.3) -> tuple[float, float, float, float] | None:
-    """Where the thing was: the first and last boxes of the longest track that travelled together, with a margin,
-    as a region for the zoom picture (Sara's region is where the key pictures changed, which can be a light, not
-    the thing). When nothing travelled: the track that stayed and stirred the longest, where Sara gave no region
-    (motion found by sizes) or the track lies in it; a thing stirring elsewhere does not take the zoom away from
-    where the pictures changed."""
+def zoom_track(tracks: list[dict], region: str | None = None, min_conf: float = 0.3) -> dict | None:
+    """The track the zoom picture is about: the longest one that travelled; when nothing travelled, the one that
+    stayed and stirred the longest, where Sara gave no region (motion found by sizes) or the track lies in it (a
+    thing stirring elsewhere does not take the zoom away from where the pictures changed)."""
     best, rank = None, None
     for t in tracks:
         if not alive(t) or t["conf"] < min_conf or whole(t["first"]) or whole(t["last"]):
@@ -244,11 +254,20 @@ def track_zoom(tracks: list[dict], region: str | None = None,
             continue
         if rank is None or r > rank:
             best, rank = t, r
+    return best
+
+
+def track_zoom(tracks: list[dict], region: str | None = None,
+               min_conf: float = 0.3) -> tuple[float, float, float, float] | None:
+    """Where the thing was: the first and last boxes of zoom_track's track together (and the box where it was
+    seen best), with a margin, as a region for the zoom picture (Sara's region is where the key pictures changed,
+    which can be a light, not the thing)."""
+    best = zoom_track(tracks, region, min_conf)
     if best is None:
         return None
-    a, b = best["first"], best["last"]
-    x0, y0 = min(a[0], b[0]), min(a[1], b[1])
-    x1, y1 = max(a[0] + a[2], b[0] + b[2]), max(a[1] + a[3], b[1] + b[3])
+    boxes = [best["first"], best["last"]] + ([best["best"]["box"]] if (best.get("best") or {}).get("box") else [])
+    x0, y0 = min(b[0] for b in boxes), min(b[1] for b in boxes)
+    x1, y1 = max(b[0] + b[2] for b in boxes), max(b[1] + b[3] for b in boxes)
     w, h = max(x1 - x0, 0.12), max(y1 - y0, 0.12)
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     w, h = min(1.0, w * 1.4), min(1.0, h * 1.4)
