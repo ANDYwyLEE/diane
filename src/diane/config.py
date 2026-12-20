@@ -152,6 +152,7 @@ class Settings:
     settle_seconds: float = 3.0             # wait this long after an event for its neighbours, to look at them as one
     early_look_seconds: float = 0.0         # look at a motion event this long after it began instead of waiting for
                                             # its end (Sara ends one 5 s after the last motion); 0: at its end only
+    early_look_cameras: list[str] = field(default_factory=list)   # the cameras that get it (empty: every watched one)
     camera_gone_after_s: float = 300.0      # a watched camera without a picture this long is told to the operator (0: off)
     # [vision]: the free local object models (tools/vision_server.py in venv-detect)
     vision: bool = True                     # off, or venv-detect missing: the models judge from pictures alone
@@ -393,7 +394,7 @@ SECTIONS = {
                                   "verify_per_camera_per_hour", "verify_per_hour", "verify_min_confidence",
                                   "sara_changes", "sara_change_min_hours")},
     "watch": {k: k for k in ("cameras", "skip", "workers", "settle_seconds", "early_look_seconds",
-                             "camera_gone_after_s")},
+                             "early_look_cameras", "camera_gone_after_s")},
     "vision": {"enabled": "vision", "python": "vision_python", "device": "vision_device", "conf": "vision_conf",
                "general_model": "general_model", "open_model": "open_model", "site_model": "site_model",
                "site_model_about": "site_model_about"},

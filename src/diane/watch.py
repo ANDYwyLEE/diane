@@ -366,9 +366,13 @@ class Diane:
         """A motion event began. Sara ends an event 5 s after its last motion and Diane judged it by its end
         record, so the verdict on a person who stayed a minute came after that minute (first site: 15 s after the
         start for the median event, 26 s for a person, 71 s for one in ten of them). With early_look_seconds the
-        stretch so far is looked at that long after the begin record, like an event (Diane.early)."""
+        stretch so far is looked at that long after the begin record, like an event (Diane.early), on the cameras
+        of early_look_cameras (empty: all): where a first word matters (a gate, a door), since every event that
+        goes on costs a second look (27 % more looks on the first site with every camera at 3 s)."""
         wait, t = self.s.early_look_seconds, _moment(ev.get("from"))
         if wait <= 0 or t is None or self.dry or time.time() - t > EARLY_STALE_S:
+            return
+        if self.s.early_look_cameras and cam not in self.s.early_look_cameras:
             return
         with self.running_lock:
             self.running[cam] = {"from": t, "ev": ev, "row": None, "to": None}
@@ -393,7 +397,7 @@ class Diane:
         """The end record of a motion event. True when its early look saw all of it (it ended within EARLY_TAIL_S
         of that look): the look's row takes the end record's facts and nothing is looked at again. An event
         that went on is looked at again as a whole, a row of its own that names the early one (`after_early`;
-        Diane.again decides whether the episode may count it without a look)."""
+        Diane.again)."""
         with self.running_lock:
             run = self.running.pop(cam, None)
         if not run or not run["row"] or run["from"] != _moment(ev.get("from")):
@@ -411,14 +415,17 @@ class Diane:
         return True
 
     def again(self, rows: list[dict]) -> bool:
-        """Whether a group holds an event that went on after an early look that did not call it real (or has not
-        answered yet): the whole event gets its own look whatever episode is open. After a real early look the
-        episode's rule decides (a new kind of thing, or the sampling time)."""
+        """Whether a group holds an event that went on after its early look gave (or still owes) a verdict: the
+        whole event gets a look of its own, whatever episode is open. On the first site the early look's verdict
+        was the whole event's in 220 of 236 real events and its severity in 213 of those, but it put 5 of 29
+        events of severity 2 at 1 and called 16 real ones not real (the thing came later): the early look is a
+        first word, the whole event is still judged, and a severity that rises goes to the second look. An early
+        look that an episode counted without a verdict leaves the whole event to the episode's rule too."""
         for r in rows:
             if r.get("after_early"):
                 st = self.ledger.q("SELECT status, COALESCE(group_id, id) FROM events WHERE id=?", (r["after_early"],))
-                v = self.ledger.q("SELECT real FROM verdicts WHERE event_id=?", (st[0][1],)) if st else []
-                if (v and not v[0][0]) or (not v and st and st[0][0] == "queued"):
+                if st and (st[0][0] == "queued" or self.ledger.q("SELECT 1 FROM verdicts WHERE event_id=?",
+                                                                 (st[0][1],))):
                     return True
         return False
 

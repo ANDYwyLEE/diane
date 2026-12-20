@@ -113,6 +113,12 @@ says what is wrong). `[watch]` says which cameras, `[site]` holds the rest:
   decides who else hears it. Diane keeps which cameras played over a restart of its own: when the machine starts
   again and (nearly) none of them runs, the line comes after about a minute. Diane starts no camera; whether Sara's
   cameras start with the machine is set up with Sara.
+- `[watch] early_look_seconds` (0: off) and `early_look_cameras` (empty: all): where the owner wants the first word
+  fast (a gate, a front door). Diane judges an event by its end record, which Sara writes 5 s after the last motion:
+  the verdict on a person who stays a minute comes after that minute. With `early_look_seconds = 3` the event is
+  looked at 3 s after it began, as far as it went; one that goes on is looked at again, whole, at its end, and a
+  severity that rose goes to the second look. Each event that goes on costs one more first look: name the cameras
+  where it matters.
 - `[sara] recent_minutes`: the cameras' `--recent` in minutes (30 with step 1's line; the example has 10).
 - `[site] vocab`: words of the site the open object model should look for (`["heron", "tractor"]`).
 - `about`: what the place is and what they want watched; every model reads it.

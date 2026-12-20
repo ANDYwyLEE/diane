@@ -98,7 +98,9 @@ skip = []                         # cameras never looked at, whatever cameras sa
 workers = 4
 settle_seconds = 3.0
 early_look_seconds = 0          # 3: the first look begins 3 s after a motion event began, not at its end (Sara ends an
-                                # event 5 s after the last motion); one that goes on is looked at again at its end
+                                # event 5 s after the last motion); one that goes on is looked at again, whole, at
+                                # its end: a first word 6 s sooner or more, for one more look of each long event
+early_look_cameras = []         # the cameras that get the early look (empty: every watched one), e.g. ["gate"]
 camera_gone_after_s = 300       # a watched camera without a picture this long: one line to the operator, one when back (0: off)
 
 [vision]                          # the free local object models (venv-detect; see the README)

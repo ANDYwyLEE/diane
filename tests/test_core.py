@@ -1199,11 +1199,13 @@ def test_an_event_that_goes_on_is_looked_at_before_its_end(monkeypatch):
     whole = d.pending["gate"].pop()
     assert whole["after_early"] == early["id"] and whole["early"] is False and fire() == d.s.settle_seconds
     assert d.again([whole]), "the early look has not answered yet: the whole event is looked at"
+    d.ledger.update("events", early["id"], status="episode", reason="episode 1")
+    assert not d.again([whole]), "an episode counted the early look without a verdict: its rule decides the rest"
     d.ledger.update("events", early["id"], status="triaged")
     vid = d.ledger.insert("verdicts", event_id=early["id"], camera="gate", model="m", real=0, created=time.time())
     assert d.again([whole]), "the early look called it not real: the whole event is looked at, whatever episode"
     d.ledger.update("verdicts", vid, real=1)
-    assert not d.again([whole]), "after a real early look the episode's rule decides"
+    assert d.again([whole]), "and after a real early look too: 5 of 29 events of severity 2 were a 1 at their start"
     assert not d.again([early]) and not d.again([{"id": 99}])
 
     # 4. an early look that failed (no clip from Sara): the end record is an event like any other
@@ -1230,6 +1232,11 @@ def test_an_event_that_goes_on_is_looked_at_before_its_end(monkeypatch):
     # 6. an old begin record (Sara's follow began again) gets no early look; nor does any with the setting at 0
     d.take("gate", begin(time.time() - 120))
     assert not timers and not d.running
+    d1 = early_diane('[watch]\nearly_look_seconds = 3\nearly_look_cameras = ["door"]\n')
+    d1.take("gate", begin(time.time() - 1))
+    assert not timers and not d1.running, "the gate is not among the cameras that get an early look"
+    d1.take("door", begin(time.time() - 1))
+    assert fire() == 3 and d1.pending["door"][0]["early"]
     d0 = early_diane('[watch]\n')
     assert d0.s.early_look_seconds == 0
     d0.take("gate", begin(time.time() - 1))
