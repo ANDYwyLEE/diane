@@ -2038,6 +2038,7 @@ def test_a_look_says_its_first_word_before_the_observer_is_asked(tmp_path, monke
                                 confidence=0.9, reason="", escalate=False),
                 SimpleNamespace(usage=SimpleNamespace(input_tokens=1, output_tokens=1), ms=10, cost=0.0, model="m"))
     monkeypatch.setattr(watch, "judge", judge)
+    monkeypatch.setattr(watch.sara, "note", lambda *a, **k: order.append(("note", a[2])))    # (no Sara in a test)
 
     def row(t):
         d.take("door", {"kind": "motion", "state": "end", "t": t + 4, "from": {"t": t, "time": "x"},
@@ -2048,14 +2049,14 @@ def test_a_look_says_its_first_word_before_the_observer_is_asked(tmp_path, monke
     first = row(time.time() - 10)
     d.look("door", [first])
     assert order == [("sent", "Door: a person, just now. More in a moment."), ("asked", ""),
-                     ("sent", "a guest comes in")]
+                     ("note", "diane-first-look"), ("sent", "a guest comes in")]
     ep = d.episodes.open[("door", "real")]
-    assert d.notifier.about("c1", 1) == d.notifier.about("c1", 3) != None
+    assert d.notifier.about("c1", 1) == d.notifier.about("c1", 4) != None
     assert d.notifier.about("c1", 1)["episode"] == ep["id"] and d.notifier.about("c1", 1)["first"] == first["id"]
     d.first_last.clear()
     monkeypatch.setattr(d, "again", lambda rows: True)            # (looked at, whatever the episode's sampling)
     d.look("door", [row(time.time() - 3)])
-    assert order[3:] == [("asked", "")], "an open real episode: no first word again"
+    assert order[4:] == [("asked", "")], "an open real episode: no first word again"
 
 
 def test_saras_seconds_say_whether_a_key_picture_showed_the_event(monkeypatch):
