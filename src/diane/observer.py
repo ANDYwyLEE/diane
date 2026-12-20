@@ -53,9 +53,7 @@ Rules:
   trackers' lines say from where to where, and whether its box grew: it came nearer, or shrank: it went away). The
   colour or brightness of its lamps alone does not tell front from back: in a black-and-white picture tail lights
   are as white as headlights. At night, when only lights are seen, follow the lights in the same way: growing and
-  coming nearer, or shrinking and going away; a beam that lights the ground ahead of the car is a headlight's. A
-  vehicle that goes away is driving forward unless the pictures clearly show its front while it goes away; only
-  then is it reversing.
+  coming nearer, or shrinking and going away; a beam that lights the ground ahead of the car is a headlight's.
 - Things ON or just in front of the lens: at night the infrared lamp makes an insect, a spider, its thread or a drop
   of rain glow white and huge, blurred, often cut by the picture's edge, in one or a few pictures, not standing on the
   ground; thin bright straight or diagonal lines are threads of a web. Such a shape is never a person or an animal,
