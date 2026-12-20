@@ -408,7 +408,7 @@ cameras = ["gate"]
 ''')
     assert d.s.still_model("lounge") == ("site", "site model (COCO plus fox)") and d.s.still_model("gate")[0] == "gate"
     args = detector.Vision().args
-    assert args[args.index("--site-model") + 1] == "/models/site.pt" and "gate=gate.pt" in args
+    assert args[args.index("--site-model") + 1] == str(Path("/models/site.pt")) and "gate=gate.pt" in args
     assert skip_diane("").s.still_models == {} and skip_diane("").s.still_model("gate") == ("general", "YOLO26x (COCO)")
 
 
