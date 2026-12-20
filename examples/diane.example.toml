@@ -15,6 +15,8 @@ language = "en"                   # the site's language, a code (en, ko, fr, de,
                                   # the observer's model and kept in DATA/words/. Channels and people may have their own
                                   # (docs/LANGUAGES.md)
 quiet_hours = "23:00-07:00"       # only what is urgent is told at once in these hours; the rest waits for the digest
+# tools = "~/my-site"             # this site's own tools (what the place can do beyond watching: a light, a bell): a
+#                                 # folder outside the repository with site.toml; `diane site` (docs/INSTALL.md, 9)
 never_touch = []                  # cameras Diane never changes or restarts (e.g. one that streams live); still
                                   # watched: [watch] cameras and skip decide what is looked at
 vocab = []                        # what the open model should look for here besides people, vehicles, pets, deer,

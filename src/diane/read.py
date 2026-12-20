@@ -546,15 +546,22 @@ def now(minutes=None) -> dict:
     """The situation now, in one reply: what goes on (`going_on`: the open real episodes of every camera: since
     when, what kinds of thing, the newest look's label, how long ago its last motion), what ended in the last
     `minutes` (`ended`, default 30), what usually begins within the next hour at this time of day (`usual`, from the
-    ledger's last 14 days), and what the operator's agent hears (`hearing`: the site's first-word rules that name
-    it, and the rules it set itself with diane hear, quiet and expect)."""
+    ledger's last 14 days), what the operator's agent hears (`hearing`: the site's first-word rules that name
+    it, and the rules it set itself with diane hear, quiet and expect), and the site's own tools (`site_tools`:
+    what this place can do beyond watching, run with diane site NAME)."""
     from . import attention
     try:
         n = bounded(minutes, "minutes", *NOW_MINUTES)
     except Failed as f:
         return f.reply
     t = time.time()
-    out = {"ok": True, "now": moment(t), "going_on": [], "ended": [], "usual": [], "hearing": {"site": [], "own": []}}
+    out = {"ok": True, "now": moment(t), "going_on": [], "ended": [], "usual": [], "hearing": {"site": [], "own": []},
+           "site_tools": []}
+    try:
+        from . import sitetools
+        out["site_tools"] = [{"name": k, "about": v["about"]} for k, v in sorted(sitetools.tools().items())]
+    except Exception:
+        pass
     try:
         for r in config.current().notify.get("first_word") or []:
             ch = r.get("channels")

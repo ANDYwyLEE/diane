@@ -125,6 +125,8 @@ class Settings:
     vocab: list[str] = field(default_factory=list)        # words the open model looks for besides the generic ones
     never_touch: list[str] = field(default_factory=list)  # cameras Diane never changes or restarts
     quiet_hours: str = "23:00-07:00"        # only what is urgent is told at once in these hours
+    site_tools: str = ""                    # the folder of this site's own tools (src/diane/sitetools.py); empty:
+                                            # DATA/site
     # [models]: one table per role (docs/OPERATOR.md): the observer (first look) and the operator (Diane: second
     # look, episodes, reviews, chat); provider anthropic (default), claude-code or openai (any OpenAI-compatible)
     observer: dict = field(default_factory=lambda: {"provider": "anthropic", "model": "claude-haiku-5-5",
@@ -284,7 +286,7 @@ class Settings:
         if chat_raw is not None:                    # over the operator's, whichever came first in the file
             s.chat_model = _over(s.operator, chat_raw)
         for name in ("sara_command", "sara_ini", "vision_python", "site_model", "chat_owners_file",
-                     "chat_people_file"):
+                     "chat_people_file", "site_tools"):
             v = getattr(s, name)
             if v:
                 setattr(s, name, str(Path(v).expanduser()))
@@ -422,7 +424,8 @@ def _still_models(raw) -> dict:
 # The settings file's sections and their keys -> the field above.
 SECTIONS = {
     "site": {"about": "site_about", "language": "language", "severity": "severity", "vocab": "vocab",
-             "never_touch": "never_touch", "quiet_hours": "quiet_hours", "persona": "persona"},
+             "never_touch": "never_touch", "quiet_hours": "quiet_hours", "persona": "persona",
+             "tools": "site_tools"},
     "budget": {"usd_per_day": "budget_usd_per_day", "operator_share": "operator_share"},
     "operator": {k: k for k in ("review_every_hours", "review_min_events", "verify_min_severity",
                                   "verify_per_camera_per_hour", "verify_per_hour", "verify_min_confidence",

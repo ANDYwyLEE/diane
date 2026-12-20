@@ -26,6 +26,8 @@
                                   the operator's own rules on what reaches it (alone: the list); diane quiet CAMERA
                                   [--for SPAN] holds back and counts; diane expect CAMERA --within SPAN tells when
                                   it happened and when it did not
+  diane site [NAME ARGS...]       this site's own tools (a folder outside the repository: [site] tools): the
+                                  list, or one of them run
   diane telegram-setup [--wait S] after writing to your bot once (or while waiting S s for it): saves the chat
                                   id (never shown) for [notify]
   diane prune                     deletes pictures and media older than the settings keep
@@ -789,8 +791,30 @@ def cmd_now(a, only_hearing: bool = False) -> None:
         print(f"  the site's rule: first words of {', '.join(cams)} ({what}{'; ' + r['hours'] if r.get('hours') else ''})")
     for r in h["own"]:
         print(f"  {r['id']}. {r['words']}")
+    if reply.get("site_tools"):
+        print("this site's own tools: " + "; ".join(f"diane site {t['name']}" + (f" ({t['about']})" if t["about"] else "")
+                                                    for t in reply["site_tools"]))
     for n in reply.get("notes") or []:
         print(n)
+
+
+def cmd_site(a) -> None:
+    """This site's own tools (src/diane/sitetools.py): alone the list, with a name that tool is run."""
+    from diane import sitetools
+    try:
+        if not a.tool:
+            known = sitetools.tools()
+            if a.json:
+                return _print_json({"ok": True, "folder": str(sitetools.folder()),
+                                    "tools": [{"name": n, "about": t["about"]} for n, t in sorted(known.items())]})
+            print(f"this site's own tools ({sitetools.folder()}):" if known else
+                  f"this site has no tools of its own (no site.toml in {sitetools.folder()})")
+            for n, t in sorted(known.items()):
+                print(f"  diane site {n}: {t['about']}")
+            return
+        sys.exit(sitetools.run(a.tool, a.args))
+    except ValueError as e:
+        sys.exit(str(e))
 
 
 def cmd_wait(a) -> None:
@@ -1109,6 +1133,9 @@ def main() -> None:
             p.add_argument("--from", dest="start", help="from HH:MM on (none: now)")
             p.add_argument("--drop", type=int, metavar="N", help="end rule N now")
         p.set_defaults(f=f)
+    p = sub.add_parser("site", help="this site's own tools ([site] tools): alone the list; NAME ARGS... runs one")
+    p.add_argument("tool", nargs="?"); p.add_argument("args", nargs=argparse.REMAINDER)
+    p.add_argument("--json", action="store_true"); p.set_defaults(f=cmd_site)
     p = sub.add_parser("wait", help="block until an item for the operator is there, print it, end")
     p.add_argument("--timeout", type=float, default=6600); p.add_argument("--json", action="store_true")
     p.set_defaults(f=cmd_wait)

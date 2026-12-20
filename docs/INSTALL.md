@@ -382,6 +382,20 @@ The owner says it in the chat; a model writes it down:
   ledger (`diane policy CAMERA`, `diane review CAMERA`). Sara's own motion regions change only with
   `sara_changes = "direct"`.
 - **What another system already tells**: a channel's `skip` rules, set by Diane on the owner's word.
+- **What this place can do beyond watching** (switch a light through the house's own controller, ring a bell): the
+  site's own tools, a folder on this machine that is never in Diane's repository (`[site] tools`, default
+  `DATA/site`) with a `site.toml`:
+
+  ```
+  [tools.switch]
+  run = ["python3", "switch.py"]        # a program and its first arguments; a relative path is inside the folder
+  about = "a light or plug of the house: switch DEVICE on|off [--for 10m] --why TEXT"
+  timeout = 20                          # seconds (default 30)
+  ```
+
+  `diane site` lists them, `diane site switch hall on --why "a guest came down"` runs one with its arguments, and
+  every run is a line in `DATA/site-tools.jsonl`. Diane knows nothing of what a tool does: whoever installs the
+  site writes it, and the operator uses it by the owner's standing orders. `diane now` names the tools.
 
 ## What stays on your machine
 

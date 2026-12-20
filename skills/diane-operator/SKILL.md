@@ -120,6 +120,9 @@ as part of a happening, and turn your own attention as it unfolds:
   person where and when nobody ever is deserves a look and a word, a routine one does not.
 - What lasts for days (a brooding hen, guests who stay) is a dated line in your notes; count from it.
 - Say why in `--why`: it comes back with the item, when you may have forgotten.
+- What this place can do beyond watching (a light, a bell, a door) is the site's own: `diane site` lists its tools,
+  `diane site NAME ...` runs one, and every run is kept. Use one only by the owner's standing order, say why, and
+  undo it when the reason is gone.
 
 ## When it was decided without you (`decided_without_you`)
 

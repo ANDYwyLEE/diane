@@ -171,3 +171,36 @@ def test_the_commands_set_list_and_drop_the_rules_and_now_tells_the_situation():
     assert f"  ep{ep} door: since " in text and "person: two guests at table (2 looks)" in text
     assert "ended lately:" in text and "you hear:" in text and "  1. hear door,stairs; person" in text
     assert json.loads(diane_cmd("now", "--minutes", "5", "--json").stdout)["ended"] == []
+
+
+def test_a_sites_own_tools_live_outside_the_repository_and_run_through_diane_site(tmp_path):
+    """What one place can do beyond watching (its lights through the house's own controller) is that site's own: a
+    folder on its machine with site.toml, never in Diane's repository. `diane site` lists and runs its tools, and
+    every run is kept in a line."""
+    from diane import config
+    assert "no tools of its own" in diane_cmd("site").stdout
+    site = tmp_path / "my-site"
+    site.mkdir()
+    (site / "lamp.py").write_text("import sys\nprint('lamp', *sys.argv[1:])\nsys.exit(3 if 'fail' in sys.argv else 0)\n",
+                                  encoding="utf-8")
+    (site / "site.toml").write_text(
+        f'[tools.lamp]\nrun = [{json.dumps(sys.executable)}, "lamp.py"]\nabout = "the hall lamp: lamp on|off --why TEXT"\n'
+        f'[tools.slow]\nrun = [{json.dumps(sys.executable)}, "-c", "import time; time.sleep(5)"]\ntimeout = 0.5\n'
+        '[tools.gone]\nrun = "no-such-program-here"\n', encoding="utf-8")
+    (config.DATA / "diane.toml").write_text(f"[site]\ntools = {json.dumps(str(site))}\n", encoding="utf-8")
+    out = diane_cmd("site").stdout
+    assert f"this site's own tools ({site}):" in out and "  diane site lamp: the hall lamp: lamp on|off --why TEXT" in out
+    assert [t["name"] for t in json.loads(diane_cmd("site", "--json").stdout)["tools"]] == ["gone", "lamp", "slow"]
+    ran = diane_cmd("site", "lamp", "on", "--why", "a guest came down", "--json")
+    assert ran.returncode == 0 and ran.stdout.strip() == "lamp on --why a guest came down --json", "its own arguments"
+    assert diane_cmd("site", "lamp", "fail").returncode == 3
+    assert diane_cmd("site", "slow").returncode == 124 and diane_cmd("site", "gone").returncode == 127
+    bad = diane_cmd("site", "door")
+    assert bad.returncode == 1 and "this site has no tool 'door': it has gone, lamp, slow" in bad.stderr
+    log = [json.loads(ln) for ln in (config.DATA / "site-tools.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [(r["tool"], r["exit"]) for r in log] == [("lamp", 0), ("lamp", 3), ("slow", 124), ("gone", 127)]
+    assert log[0]["args"] == ["on", "--why", "a guest came down", "--json"] and log[0]["seconds"] < 5
+    assert "this site's own tools: diane site gone; diane site lamp (the hall lamp" in diane_cmd("now").stdout
+    (site / "site.toml").write_text("[tools.x]\nabout = 'no run'\n", encoding="utf-8")
+    bad = diane_cmd("site")
+    assert bad.returncode == 1 and "[tools.x] needs run" in bad.stderr
