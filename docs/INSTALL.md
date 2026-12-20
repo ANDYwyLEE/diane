@@ -98,6 +98,11 @@ Without it, set `[vision] enabled = false` in `DATA/diane.toml` when you write t
 example has it on, and every command then warns that venv-detect's Python is missing); the models judge from the
 pictures alone.
 
+The models run in one process beside Diane (about 1.2 GB of GPU memory for the two trackers, more with a model of
+your own and with voice). A second one starts with the first event of 30 s or more and takes the clips of such
+events, so that a long clip does not keep every other camera's look waiting; where the GPU has no memory left for
+it, the first takes them as before.
+
 The model that sees each event's full still is YOLO26x (COCO's 80 classes) unless you have weights of your own
 (any Ultralytics detector): `[vision] site_model` gives one to every camera, `[vision.models.NAME]` gives one to
 the cameras it lists and leaves the rest as they were. A model trained for one view is for that view: one

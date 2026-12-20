@@ -154,6 +154,7 @@ class Eyes:
         m = self.model(req["model"], req.get("vocab"))
         tracks, frames, fps = {}, 0, req.get("fps") or 10
         change, ignore = Change(), req.get("ignore") or []
+        limit, cut = int(req.get("max_frames") or 0), False
         for r in m.track(req["video"], stream=True, persist=False, tracker=req.get("tracker", "bytetrack.yaml"),
                          conf=self.conf, device=self.device, verbose=False,
                          **({"imgsz": self.imgsz} if self.imgsz else {})):
@@ -179,6 +180,9 @@ class Eyes:
                 if (t["best"] is None or score > t["best"][0]) and d["box"][2] * d["box"][3] <= WHOLE:
                     t["best"] = (score, frames, d["box"], d["conf"])
             frames += 1
+            if limit and frames >= limit:       # a long clip: its first part only, so that one long event does
+                cut = True                      # not hold every other camera's look for a minute
+                break
         out = []
         for t in tracks.values():
             b0, b1 = t["boxes"][0], t["boxes"][-1]
@@ -200,7 +204,7 @@ class Eyes:
                         "t0": round(t["t"][0], 2), "t1": round(t["t"][-1], 2),
                         "best": {"t": round(best[1] / fps, 2), "box": best[2], "conf": best[3]} if best else None})
         out.sort(key=lambda t: (-t["frames"], -t["conf"]))
-        res = {"tracks": out, "frames": frames, "best": None}
+        res = {"tracks": out, "frames": frames, "best": None, "cut": cut}
         if req.get("best_image"):
             res["best"] = self._best_picture(req["video"], req["best_image"], tracks, out, fps)
         return res

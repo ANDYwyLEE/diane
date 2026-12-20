@@ -1278,7 +1278,7 @@ path = "~/gate.pt"
 about = "vehicles at a gate, day and night"
 cameras = ["gate"]
 ''')
-    asked = []
+    asked, bounds, frames = [], [], [211]
 
     class Vision:
         enabled = True
@@ -1287,9 +1287,12 @@ cameras = ["gate"]
             asked.append(("detect", model))
             return []
 
-        def track(self, video, model="general", vocab=None, fps=10, best_image=None, ignore=None):
+        def track(self, video, model="general", vocab=None, fps=10, best_image=None, ignore=None, max_frames=0,
+                  long=False):
             asked.append(("track", model))
-            return {"tracks": [dict(coming)] if model == "gate" else [], "frames": 211, "best": None}
+            bounds.append((max_frames, long))
+            return {"tracks": [dict(coming)] if model == "gate" else [], "frames": frames[0], "best": None,
+                    "cut": frames[0] == max_frames}
     d.vision = Vision()
     d.info = lambda cam: {}
     monkeypatch.setattr(sara, "look_still", lambda cam, at, path, zoom=None, width=1280: {})
@@ -1306,6 +1309,93 @@ cameras = ["gate"]
     vis = d.see("lounge", g, d.policy.camera("lounge"), Path.home(), "s2")
     assert asked == [("detect", "general"), ("track", "general"), ("track", "open")] and vis["own"] is None
     assert "this camera's own model" not in vis["text"]
+    # a long event's clip goes to the second vision server; the trackers follow five minutes of a clip, no more,
+    # and the line says so
+    from diane.watch import TRACK_FRAMES
+    assert set(bounds) == {(TRACK_FRAMES, False)} and "tracking a clip from 2 s before to 2 s after" in vis["text"]
+    bounds.clear()
+    frames[0] = TRACK_FRAMES
+    vis = d.see("lounge", {**g, "t_to": t0 + 400}, d.policy.camera("lounge"), Path.home(), "s3")
+    assert set(bounds) == {(TRACK_FRAMES, True)}
+    assert f"tracking the first {TRACK_FRAMES // 10} s of a clip from 2 s before the event (the event goes on after them)" \
+        in vis["text"]
+
+
+def test_long_clips_have_a_vision_server_of_their_own(monkeypatch, caplog):
+    """The vision server takes one request at a time. Both trackers on the clip of a 3.4-minute event held it for
+    51 s, and three other cameras' looks, begun 3 s after their events, waited 50 s for their first word. Cutting
+    long clips to their first 30 s was measured on the first site's 114 kept ones: the trackers then miss a person
+    in 8 and a cat in 5. So the clips of long events go to a second server, started with the first of them; when
+    it cannot start or load (no memory left on the GPU), the first server takes them as before."""
+    import json
+    from diane import detector
+
+    class Proc:
+        def __init__(self, name, answers=None):
+            self.name, self.got, self.dead, self.answers = name, [], False, answers or []
+            self.stdin, self.stdout = self, self
+
+        def write(self, line):
+            self.got.append(json.loads(line))
+
+        def flush(self):
+            pass
+
+        def readline(self):
+            return json.dumps(self.answers.pop(0) if self.answers else
+                              {"ok": True, "tracks": [], "detections": [], "by": self.name}) + "\n"
+
+        def poll(self):
+            return 0 if self.dead else None
+
+        def kill(self):
+            self.dead = True
+
+        def wait(self):
+            pass
+
+    skip_diane('[vision]\npython = "/nowhere/python"\n')
+    v = detector.Vision()
+    started = []
+
+    def start():
+        started.append(Proc(f"server {len(started) + 1}"))
+        return started[-1]
+    monkeypatch.setattr(v, "_start", start)
+    assert v.track("a.mp4")["by"] == "server 1" and v.detect("a.jpg", "general") is not None
+    assert v.track("b.mp4", long=True)["by"] == "server 2" and v.track("c.mp4", long=True)["by"] == "server 2"
+    assert [len(p.got) for p in started] == [2, 2] and v.track("d.mp4")["by"] == "server 1"
+    v.close()
+    assert all(p.dead for p in started)
+
+    # the second server cannot start: the first takes the long clip, one line, and no new try within the hour
+    v, started[:] = detector.Vision(), []
+
+    def start_one():
+        if started:
+            raise RuntimeError("the vision server did not start (DATA/vision.log)")
+        return start()
+    monkeypatch.setattr(v, "_start", start_one)
+    v.track("a.mp4")
+    assert v.track("b.mp4", long=True)["by"] == "server 1" and v.track("c.mp4", long=True)["by"] == "server 1"
+    assert caplog.text.count("no second server") == 1 and len(started) == 1
+
+    # it starts, and has no memory for the models: it is ended, the first takes the clip
+    v, started[:] = detector.Vision(), []
+
+    def start_full():
+        p = start()
+        if len(started) == 2:
+            p.answers = [{"ok": False, "error": "CUDA out of memory. Tried to allocate 20.00 MiB"}]
+        return p
+    monkeypatch.setattr(v, "_start", start_full)
+    v.track("a.mp4")
+    assert v.track("b.mp4", long=True)["by"] == "server 1" and started[1].dead and not started[0].dead
+    # another error of the second server is the clip's, not the server's: it is raised as before
+    v.long_off_until = 0.0
+    monkeypatch.setattr(v, "_start", lambda: Proc("server 3", [{"ok": False, "error": "cannot open the video"}]))
+    with pytest.raises(RuntimeError, match="cannot open"):
+        v.track("e.mp4", long=True)
 
 
 def early_diane(toml: str = '[watch]\nearly_look_seconds = 3\n'):

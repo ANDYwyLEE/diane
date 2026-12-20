@@ -22,6 +22,7 @@ import json
 import logging
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 from . import config
@@ -58,6 +59,9 @@ def travelled(t: dict) -> bool:
     return t["moved"] >= MOVED and alive(t)
 
 
+LONG_RETRY_S = 3600.0            # a second server that could not start or load is tried again after this
+
+
 class Vision:
     def __init__(self):
         s = config.current()
@@ -73,27 +77,60 @@ class Vision:
                      *(x for name, m in s.still_models.items() for x in ("--model", f"{name}={m['path']}"))]
         self.p: subprocess.Popen | None = None
         self.lock = threading.Lock()
+        # A server takes one request at a time, and the clip of a long event is a long one: both trackers on a
+        # 3.4-minute clip held the first site's server for 51 s while three other cameras' looks waited. So the
+        # clips of long events go to a second server: it starts with the first of them and loads only the models
+        # it is asked for (the trackers). Where it cannot start or load (no memory left on the GPU) the first
+        # server takes its work, as before.
+        self.p_long: subprocess.Popen | None = None
+        self.lock_long = threading.Lock()
+        self.long_off_until = 0.0
 
-    def _start(self) -> None:
+    def _start(self) -> subprocess.Popen:
         config.DATA.mkdir(parents=True, exist_ok=True)
         log = open(config.DATA / "vision.log", "a", encoding="utf-8")
-        self.p = subprocess.Popen(self.args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
-                                  text=True, encoding="utf-8", errors="replace", bufsize=1)
-        line = self.p.stdout.readline()
+        p = subprocess.Popen(self.args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
+                             text=True, encoding="utf-8", errors="replace", bufsize=1)
+        line = p.stdout.readline()
         if not line.startswith("{") or not json.loads(line).get("ready"):
             raise RuntimeError("the vision server did not start (DATA/vision.log)")
+        return p
 
-    def ask(self, req: dict) -> dict:
+    def ask(self, req: dict, long: bool = False) -> dict:
+        """One request to the vision server, its answer. long: to the second server (the clips of long events)."""
+        if long and time.time() >= self.long_off_until:
+            try:
+                with self.lock_long:
+                    if self.p_long is None or self.p_long.poll() is not None:
+                        self.p_long = self._start()
+                    return self._answer(self.p_long, req)
+            except RuntimeError as e:
+                if "did not start" not in str(e) and "out of memory" not in str(e).lower():
+                    raise
+                self.long_off_until = time.time() + LONG_RETRY_S
+                self._kill(self.p_long)
+                log.warning("vision: no second server for the clips of long events (%s); the first one takes them "
+                            "for the next hour", str(e)[:200])
         with self.lock:
             if self.p is None or self.p.poll() is not None:
-                self._start()
-            self.p.stdin.write(json.dumps(req) + "\n")
-            self.p.stdin.flush()
-            line = self.p.stdout.readline()
+                self.p = self._start()
+            return self._answer(self.p, req)
+
+    @staticmethod
+    def _answer(p: subprocess.Popen, req: dict) -> dict:
+        p.stdin.write(json.dumps(req) + "\n")
+        p.stdin.flush()
+        line = p.stdout.readline()
         r = json.loads(line) if line.startswith("{") else {"ok": False, "error": "no answer"}
         if not r.get("ok"):
             raise RuntimeError(r.get("error", "the vision server gave no answer"))
         return r
+
+    @staticmethod
+    def _kill(p: subprocess.Popen | None) -> None:
+        if p and p.poll() is None:
+            p.kill()
+            p.wait()
 
     def detect(self, image: Path, model: str = "site", vocab: list[str] | None = None) -> list[dict]:
         if model == "site" and not self.has_site:
@@ -101,23 +138,26 @@ class Vision:
         return self.ask({"op": "detect", "model": model, "image": str(image), "vocab": vocab})["detections"]
 
     def track(self, video: Path, model: str = "general", vocab: list[str] | None = None, fps: float = 10,
-              best_image: Path | None = None, ignore: list | None = None) -> dict:
+              best_image: Path | None = None, ignore: list | None = None, max_frames: int = 0,
+              long: bool = False) -> dict:
         """Tracks in the clip; with best_image the server also writes the clip's best picture of its main thing
         (the longest track that is alive, where it is largest and surest), every track's box drawn: reply["best"].
         ignore: regions (x, y, w, h) where the camera's owner said that what changes is no motion: a thing that
-        stays there is not alive for the picture changing under it (lamps that twinkle)."""
+        stays there is not alive for the picture changing under it (lamps that twinkle). max_frames: only the
+        clip's first pictures (reply["cut"] says whether it was longer). long: the clip of a long event, for the
+        second server."""
         return self.ask({"op": "track", "model": model, "video": str(video), "vocab": vocab, "fps": fps,
                          **({"best_image": str(best_image)} if best_image else {}),
-                         **({"ignore": [list(r) for r in ignore]} if ignore else {})})
+                         **({"max_frames": max_frames} if max_frames else {}),
+                         **({"ignore": [list(r) for r in ignore]} if ignore else {})}, long=long)
 
     def transcribe(self, audio: Path, language: str = "", fallback: str = "") -> dict:
         """Speech to text: {"text", "language", "probability", "seconds"} (requirements-detect: faster-whisper)."""
         return self.ask({"op": "transcribe", "audio": str(audio), "language": language, "fallback": fallback})
 
     def close(self) -> None:
-        if self.p and self.p.poll() is None:
-            self.p.kill()
-            self.p.wait()
+        self._kill(self.p)
+        self._kill(self.p_long)
 
 
 def split_by_region(dets: list[dict], region: str | None) -> tuple[list[dict], list[dict]]:

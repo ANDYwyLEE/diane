@@ -44,6 +44,11 @@ PLAYED = "cameras-played.json"    # in DATA: the watched cameras that played at 
 REPEAT_S = 3 * 3600      # a thing told from a camera is not told again from there for this long, unless urgent
 EARLY_TAIL_S = 2.0        # an event that ended within this of its early look was seen whole (Diane.ended)
 EARLY_STALE_S = 30.0      # a begin record older than this (Sara's follow started again) gets no early look
+LONG_CLIP_S = 30.0        # the clip of an event this long goes to the second vision server (detector.Vision): on
+                          # the first, both trackers on a 3.4-minute clip took 51 s while three other cameras' looks
+                          # waited. Cutting the clip instead was measured on 114 kept long clips of the first site:
+                          # in its first 30 s the trackers miss a person in 8 and a cat in 5, anything alive in 3
+TRACK_FRAMES = 3000       # the trackers follow this many pictures of a clip (its first 5 minutes) and no more
 
 
 def _moment(m) -> float | None:
@@ -575,15 +580,17 @@ class Diane:
             if self.vision.enabled:
                 vocab = pc.get("vocab") or default_vocab()
                 quiet = [r for r in map(parse_region, self.info(cam).get("motion_ignore") or []) if r]
+                long = g["t_to"] - g["t_from"] >= LONG_CLIP_S
                 vis["general"] = self.vision.track(clip, "general", best_image=d / f"{stem}-best-g.jpg",
-                                                   ignore=quiet)
+                                                   ignore=quiet, max_frames=TRACK_FRAMES, long=long)
                 vis["open"] = self.vision.track(clip, "open", vocab, best_image=d / f"{stem}-best-o.jpg",
-                                                ignore=quiet)
+                                                ignore=quiet, max_frames=TRACK_FRAMES, long=long)
                 vis["tracks_all"] = vis["general"]["tracks"] + vis["open"]["tracks"]
                 own = self.s.still_model(cam)[0]
                 if own not in ("site", "general"):      # a model of this camera's own follows the clip too: by
                     # night a gate's model followed the headlights down the drive where the other two had no track
-                    vis["own"] = self.vision.track(clip, own, best_image=d / f"{stem}-best-s.jpg", ignore=quiet)
+                    vis["own"] = self.vision.track(clip, own, best_image=d / f"{stem}-best-s.jpg", ignore=quiet,
+                                                   max_frames=TRACK_FRAMES, long=long)
                     vis["tracks_all"] = vis["tracks_all"] + vis["own"]["tracks"]
                 vis["best"] = self._best(vis)
         except sara.SaraError as e:
@@ -607,8 +614,11 @@ class Diane:
                           ("own", self.s.still_model(cam)[1])):
             if vis[key] is not None:
                 before = g["t_from"] - vis["clip_from"] if vis["clip_from"] else 2
-                lines.append(f"- {name}, tracking a clip from {max(0.0, before):.0f} s before "
-                             f"{'the event to now' if g.get('going_on') else 'to 2 s after the event'}: "
+                span = (f"the first {vis[key]['frames'] / 10:.0f} s of a clip from {max(0.0, before):.0f} s before "
+                        f"the event (the event goes on after them)") if vis[key].get("cut") else \
+                    (f"a clip from {max(0.0, before):.0f} s before "
+                     f"{'the event to now' if g.get('going_on') else 'to 2 s after the event'}")
+                lines.append(f"- {name}, tracking {span}: "
                              f"{track_summary(vis[key]['tracks'], g['region'], vis[key]['frames'])}")
         if vis["notes"]:
             lines.append(f"- missing: {'; '.join(vis['notes'])}")

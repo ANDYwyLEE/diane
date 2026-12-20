@@ -529,7 +529,9 @@ def policy(camera: str | None = None) -> dict:
 
     if camera:
         cam = str(camera)
+        s = config.current()
         return {"ok": True, "camera": cam, "set": cam in p.data.get("cameras", {}), "policy": p.camera(cam),
+                "still_model": s.still_model(cam)[1] if s.vision else None,     # which detector sees its stills
                 "owner_notes": listed(cam), "owner_notes_all_cameras": listed("*")}
     cams = sorted(set(p.data.get("cameras", {})) | {c for c in notes if c != "*"})
     short = []
