@@ -163,6 +163,9 @@ class Settings:
     open_model: str = "yoloe-26x-seg.pt"    # open vocabulary: tracks the words of each camera
     site_model: str = ""                    # an optional detector trained for this site, run on the full still
     site_model_about: str = ""              # what it knows, for the operator ("COCO plus fox, badger, ...")
+    # [vision.models.NAME]: a detector of your own for the full stills of some cameras: {"path", "about",
+    # "cameras": [...]}; a camera none of them names gets site_model, else the general one
+    still_models: dict = field(default_factory=dict)
     # [sara]
     sara_command: str = field(default_factory=_sara_default)
     sara_ini: str = ""                      # empty: the cameras.ini Sara reads (ini_path below)
@@ -285,7 +288,19 @@ class Settings:
             v = getattr(s, name)
             if v:
                 setattr(s, name, str(Path(v).expanduser()))
+        s.still_models = _still_models(s.still_models)
         return s
+
+    def still_model(self, cam: str | None) -> tuple[str, str]:
+        """The detector that sees a camera's full still, as (the vision server's name for it, what it is in words
+        for the models that read its findings): the model of [vision.models.NAME] that names the camera, else
+        site_model, else the general one."""
+        for name, m in self.still_models.items():
+            if cam in m["cameras"]:
+                return name, f"this camera's own model ({m['about'] or 'trained for this site'})"
+        if self.site_model:
+            return "site", f"site model ({self.site_model_about or 'trained for this site'})"
+        return "general", "YOLO26x (COCO)"
 
     def watches(self, cam: str | None) -> bool:
         """Whether a camera's events are looked at: [watch] cameras (empty: all) without [watch] skip, which wins
@@ -385,6 +400,25 @@ def _over(default: dict, value: dict) -> dict:
     return {**default, **value} if same else {"provider": "anthropic", **value}
 
 
+def _still_models(raw) -> dict:
+    """[vision.models.NAME] as {NAME: {"path", "about", "cameras"}}; what cannot be used is left out with a line."""
+    out = {}
+    for name, m in (raw.items() if isinstance(raw, dict) else ()):
+        if name in ("site", "general", "open") or not isinstance(m, dict) or not m.get("path"):
+            log.warning("settings: [vision.models.%s] needs a name of its own (not site, general, open) and a path "
+                        "(left out)", name)
+            continue
+        cams = m.get("cameras") or []
+        path = Path(str(m["path"])).expanduser()
+        if len(path.parts) > 1 and not path.exists():       # a bare name is one Ultralytics downloads
+            log.warning("settings: [vision.models.%s] path %s is not there (left out: its cameras get the model "
+                        "of the others)", name, path)
+            continue
+        out[str(name)] = {"path": str(path), "about": str(m.get("about") or ""),
+                          "cameras": [str(c) for c in (cams if isinstance(cams, list) else [cams])]}
+    return out
+
+
 # The settings file's sections and their keys -> the field above.
 SECTIONS = {
     "site": {"about": "site_about", "language": "language", "severity": "severity", "vocab": "vocab",
@@ -397,7 +431,7 @@ SECTIONS = {
                              "early_look_cameras", "camera_gone_after_s")},
     "vision": {"enabled": "vision", "python": "vision_python", "device": "vision_device", "conf": "vision_conf",
                "general_model": "general_model", "open_model": "open_model", "site_model": "site_model",
-               "site_model_about": "site_model_about"},
+               "site_model_about": "site_model_about", "models": "still_models"},
     "sara": {"command": "sara_command", "ini": "sara_ini", "recent_minutes": "sara_recent_minutes"},
     "media": {k: k for k in ("keep_pictures_days", "keep_media_days", "keep_false_clips", "timelapse_from_s",
                              "timelapse_seconds")},

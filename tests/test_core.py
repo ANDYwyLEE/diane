@@ -206,6 +206,8 @@ def test_still_detections_that_are_always_there():
     assert [d.get("fixed", False) for d in dets] == [True, True, False, False]
     assert summary(dets) == "car 0.80, cat 0.70" and fixed_names(dets) == "car, tractor"
     assert fixed_names(look(couch, cat)) == "" and summary(mark_fixed(look(couch), earlier, now)) == "nothing"
+    chairs = [{"name": "chair", "conf": 0.9 - i / 100, "box": [i / 10, 0.5, 0.05, 0.1]} for i in range(6)]
+    assert summary(chairs + look(cat)) == "chair x6 0.90, cat 0.70", "six chairs do not push the cat out"
     inside, outside = split_by_region(dets, "0.1,0.4,0.5,0.5")
     assert [d["name"] for d in inside] == ["car", "cat"] and inside[0]["fixed"]
     assert anything_found(inside, [], None, 0.35) and not anything_found(inside[:1], [], None, 0.35)
@@ -216,6 +218,13 @@ def test_still_detections_that_are_always_there():
     assert not any(d.get("fixed") for d in mark_fixed(look(couch), recent, now)), "a car parked for a visit"
     rare = [(now - h * 3600, look(couch) if i < 4 else look()) for i, h in enumerate(hours)]
     assert not any(d.get("fixed") for d in mark_fixed(look(couch), rare, now))
+    # counted from the thing's first look: a camera's stills got another model 8 hours ago, which calls the couch
+    # "couch"; three days of looks with "car" before that do not keep it from being fixed
+    before = [(now - h * 3600, look(couch, board)) for h in range(70, 8, -2)]
+    renamed = dict(couch, name="couch")
+    after = [(now - h * 3600, look(renamed)) for h in (8, 7.5, 7, 6, 5, 4, 3, 2, 1)]
+    assert mark_fixed(look(renamed), before + after, now)[0].get("fixed")
+    assert not mark_fixed(look(renamed), before + after[-7:], now)[0].get("fixed"), "seven looks, 5 h: not yet"
     # the ledger gives the camera's earlier looks, also those with nothing, and their fixed ones
     led = Ledger()
     for i, (cam, ago, ins, outs, full) in enumerate([
@@ -344,6 +353,76 @@ def test_a_camera_never_touched_is_still_watched():
     assert read.status()["watched"] == ["gate"]
     (config.DATA / "diane.toml").unlink()
     config.reload()
+
+
+def test_a_cameras_stills_can_have_a_model_of_their_own(monkeypatch, caplog):
+    """A model trained for a gate (vehicles, tractors, the wood's animals, by night) saw every camera's still: in
+    the rooms it called couches "car" and found a fraction of the cats and persons the general model finds (first
+    site: animals on 126 of 1,078 stills against 586, persons 16 against 88 of 159). [vision.models.NAME] gives a
+    model the cameras it is for; the others keep site_model, else the general one."""
+    from pathlib import Path
+    from diane import config, detector
+    (Path.home() / "models").mkdir()
+    (Path.home() / "models" / "gate.pt").write_bytes(b"")
+    d = skip_diane('''
+[vision]
+python = "/nowhere/python"
+[vision.models.gate]
+path = "~/models/gate.pt"
+about = "vehicles, tractors and the wood's animals at a gate, day and night"
+cameras = ["gate", "drive"]
+[vision.models.hens]
+path = "yolo11x.pt"
+cameras = "henhouse"
+[vision.models.general]
+path = "x.pt"
+[vision.models.nopath]
+cameras = ["a"]
+[vision.models.gone]
+path = "~/models/gone.pt"
+cameras = ["yard"]
+''')
+    s = d.s
+    assert list(s.still_models) == ["gate", "hens"], \
+        "left out: a name of the server's own, one without a path, one whose file is not there"
+    assert "gone.pt is not there" in caplog.text and s.still_model("yard")[0] == "general"
+    assert s.still_models["gate"]["path"] == str(Path.home() / "models" / "gate.pt")
+    assert s.still_models["hens"]["cameras"] == ["henhouse"]
+    assert s.still_model("gate") == ("gate", "this camera's own model (vehicles, tractors and the wood's animals at "
+                                             "a gate, day and night)")
+    assert s.still_model("drive")[0] == "gate" and s.still_model("henhouse") == (
+        "hens", "this camera's own model (trained for this site)")
+    assert s.still_model("lounge") == ("general", "YOLO26x (COCO)") and s.still_model(None)[0] == "general"
+    args = detector.Vision().args
+    assert args[args.index("--model") + 1] == f"gate={s.still_models['gate']['path']}" and args.count("--model") == 2
+    assert "--site-model" not in args
+    # with a site model too: the cameras no model names get it, as before
+    d = skip_diane('''
+[vision]
+python = "/nowhere/python"
+site_model = "/models/site.pt"
+site_model_about = "COCO plus fox"
+[vision.models.gate]
+path = "gate.pt"
+cameras = ["gate"]
+''')
+    assert d.s.still_model("lounge") == ("site", "site model (COCO plus fox)") and d.s.still_model("gate")[0] == "gate"
+    args = detector.Vision().args
+    assert args[args.index("--site-model") + 1] == "/models/site.pt" and "gate=gate.pt" in args
+    assert skip_diane("").s.still_models == {} and skip_diane("").s.still_model("gate") == ("general", "YOLO26x (COCO)")
+
+
+def test_the_vision_server_takes_models_of_the_sites_own():
+    import importlib.util
+    from diane import config
+    spec = importlib.util.spec_from_file_location("vision_server", config.HOME / "tools" / "vision_server.py")
+    vs = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(vs)
+    a = vs.settings(["--site-model", "/m/site.pt", "--model", "gate=/m/gate.pt", "--model", "open=/m/x.pt",
+                     "--model", "hens=~/hens.pt", "--conf", "0.3"])
+    assert vs.MODELS["gate"] == "/m/gate.pt" and vs.MODELS["site"] == "/m/site.pt" and "~" not in vs.MODELS["hens"]
+    assert vs.MODELS["open"] != "/m/x.pt", "the server's own names stay its own"
+    assert a.conf == 0.3 and vs.settings([]).site_model == "" and vs.MODELS["site"] is None
 
 
 def skip_diane(toml: str):

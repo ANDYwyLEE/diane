@@ -69,7 +69,8 @@ class Vision:
         self.args = [self.python, str(config.HOME / "tools" / "vision_server.py"), "--device", str(s.vision_device),
                      "--conf", str(s.vision_conf), "--general-model", s.general_model, "--open-model", s.open_model,
                      "--whisper-model", s.voice_model if s.voice == "local" else "large-v3-turbo",
-                     *(["--site-model", s.site_model] if s.site_model else [])]
+                     *(["--site-model", s.site_model] if s.site_model else []),
+                     *(x for name, m in s.still_models.items() for x in ("--model", f"{name}={m['path']}"))]
         self.p: subprocess.Popen | None = None
         self.lock = threading.Lock()
 
@@ -136,24 +137,28 @@ def track_in_region(t: dict, region: str | None) -> bool:
 
 
 def summary(dets: list[dict]) -> str:
-    dets = [d for d in dets if not d.get("fixed")]
-    if not dets:
+    """A still's detections in words, the surest first, those that are always there left out: "person 0.61,
+    chair x6 0.92" (a name once with its surest confidence, so that six chairs do not push the person out)."""
+    names: dict[str, list] = {}
+    for d in sorted((d for d in dets if not d.get("fixed")), key=lambda d: -d["conf"]):
+        names.setdefault(d["name"], [0, d["conf"]])[0] += 1
+    if not names:
         return "nothing"
-    return ", ".join(f"{d['name']} {d['conf']:.2f}" for d in sorted(dets, key=lambda d: -d["conf"])[:8])
+    return ", ".join(f"{n} {c:.2f}" if k == 1 else f"{n} x{k} {c:.2f}" for n, (k, c) in list(names.items())[:10])
 
 
 # A detection that is always there. A detector names fixed things, rightly (a parked car, a statue) or wrongly (a
 # model trained for a gate called a couch "car" and a sideboard "tractor" in 1,636 of 2,574 detections in five
 # rooms of the first site, in the region of the event in a fifth of those rooms' false looks): the same name at the
 # same place look after look. Such a box is no evidence of this event: it is named apart for the observer and does
-# not count for the vision gate, the episodes or the second look. On the first site's three days the rule marked
-# no detection of the kind a real look was about (234 of them, 154 at a pond, 48 at a gate). The general model on
-# the same 7,784 stills (what a site without a model of its own runs): 9,572 of 34,857 detections marked (bottles,
-# chairs, bowls, cups, a television, tables), none of the 1,745 of the kind a real look was about.
+# not count for the vision gate, the episodes or the second look. On the first site's four days the rule marked
+# 1,789 of that model's 3,506 still detections, and 1 of the 257 of the kind a real look was about. The general
+# model on the same 7,784 stills (what a camera without a model of its own gets): 16,464 of 34,857 detections
+# marked (bottles, chairs, bowls, cups, a television, tables), 1 of the 1,745 of the kind a real look was about.
 FIXED_WINDOW_S = 72 * 3600.0     # the camera's looks this far back are compared
-FIXED_LOOKS = 8                  # with fewer of them nothing is called fixed
-FIXED_SHARE = 0.5                # the same name at the same place in this part of them ...
-FIXED_SPAN_S = 6 * 3600.0        # ... and the first of those this long ago (a car parked for a visit is not fixed)
+FIXED_LOOKS = 8                  # with fewer of them (since the thing was first there) nothing is called fixed
+FIXED_SHARE = 0.5                # the same name at the same place in this part of the looks since its first one ...
+FIXED_SPAN_S = 6 * 3600.0        # ... and that first one this long ago (a car parked for a visit is not fixed)
 FIXED_IOU = 0.5                  # the same place: the boxes overlap this much (intersection over union)
 
 
@@ -166,13 +171,20 @@ def iou(a, b) -> float:
 
 def mark_fixed(dets: list[dict], earlier: list[tuple[float, list[dict]]], now: float) -> list[dict]:
     """Sets "fixed" on the detections of a look that were always there: earlier holds the camera's earlier looks
-    of the last FIXED_WINDOW_S as (when, detections), with their fixed ones. The same list is returned."""
+    of the last FIXED_WINDOW_S as (when, detections), with their fixed ones. Always there: in FIXED_SHARE of the
+    looks since the first one that had it (FIXED_LOOKS of them or more), and that first one FIXED_SPAN_S ago or
+    more. Counted from its first look, not over the whole window: a camera whose stills get another model (a
+    couch is "car" to one and "couch" to the next) has its furniture named fixed again after hours, not days.
+    The same list is returned."""
     if len(earlier) < FIXED_LOOKS:
         return dets
     for d in dets:
         seen = [t for t, old in earlier if any(o["name"] == d["name"] and iou(o["box"], d["box"]) >= FIXED_IOU
                                                for o in old)]
-        if len(seen) >= FIXED_SHARE * len(earlier) and now - min(seen) >= FIXED_SPAN_S:
+        if not seen or now - min(seen) < FIXED_SPAN_S:
+            continue
+        since = sum(1 for t, _ in earlier if t >= min(seen))
+        if since >= FIXED_LOOKS and len(seen) >= FIXED_SHARE * since:
             d["fixed"] = True
     return dets
 

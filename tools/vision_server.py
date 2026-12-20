@@ -3,6 +3,8 @@ input, a JSON answer per line on standard output). Runs under Diane's own venv-d
 with CUDA). Models are loaded on first use and stay:
 
   site     an optional detector trained for the site (--site-model), run on full stills
+  NAME     more detectors of the site's own, each under its name (--model NAME=PATH): a camera's stills can have
+           a model of their own (a gate's model sees the gate, not the lounge)
   general  YOLO26x, Ultralytics' newest base model (COCO's 80 classes): detection and tracking
   open     YOLOE-26x, open vocabulary: finds and tracks the words it is given (each camera's own list)
 
@@ -29,7 +31,7 @@ is alive) is written there with every track's box drawn, and "best" says which: 
 "box", "conf"}.
 
     vision_server.py [--device auto|cpu|0|1] [--conf C] [--imgsz N] [--site-model PATH] [--general-model PATH]
-                     [--open-model PATH]
+                     [--open-model PATH] [--model NAME=PATH ...]
 """
 import argparse
 import json
@@ -336,17 +338,29 @@ class Ears:
                 "seconds": round(len(audio) / 16000, 1)}
 
 
-def main() -> None:
+def settings(argv: list[str] | None = None) -> argparse.Namespace:
+    """The command line, with the models it names put into MODELS."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--device", default="auto")
     ap.add_argument("--conf", type=float, default=0.20)
     ap.add_argument("--imgsz", type=int, default=0)
     ap.add_argument("--site-model", default="")
+    ap.add_argument("--model", action="append", default=[], metavar="NAME=PATH",
+                    help="a detector of your own under a name of its own, for {\"op\": \"detect\", \"model\": NAME}")
     ap.add_argument("--general-model", default=MODELS["general"])
     ap.add_argument("--open-model", default=MODELS["open"])
     ap.add_argument("--whisper-model", default="large-v3-turbo")
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     MODELS.update(site=os.path.expanduser(a.site_model) or None, general=a.general_model, open=a.open_model)
+    for own in a.model:
+        name, _, path = own.partition("=")
+        if name and path and name not in ("site", "general", "open"):
+            MODELS[name] = os.path.expanduser(path)
+    return a
+
+
+def main() -> None:
+    a = settings()
     (HOME / "models").mkdir(exist_ok=True)
     os.chdir(HOME / "models")              # Ultralytics downloads its weights into the working folder
     # Answers go to the real standard output; whatever else prints there (download bars, notes) goes to stderr.

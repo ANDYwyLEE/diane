@@ -394,8 +394,8 @@ class Operator:
             content += [{"type": "text", "text": "The whole picture now:"}, _image(stillnow)]
         except sara.SaraError:
             pass
-        site_model = (f"the site's own model ({self.s.site_model_about or 'trained for this site'})" if self.s.site_model
-                      else "the general model (YOLO26x, COCO)")
+        key, words = self.s.still_model(cam)
+        site_model = "the general model (YOLO26x, COCO)" if key == "general" else words
         out, cost = self._ask("review", REVIEW_SYSTEM.replace("{site_model}", site_model), content, CameraReview)
         self.ledger.insert("reviews", camera=cam, created=time.time(), since=since, events=len(evs),
                            summary=out.summary, output=out.model_dump_json(), cost=cost)

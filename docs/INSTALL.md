@@ -98,6 +98,19 @@ Without it, set `[vision] enabled = false` in `DATA/diane.toml` when you write t
 example has it on, and every command then warns that venv-detect's Python is missing); the models judge from the
 pictures alone.
 
+The model that sees each event's full still is YOLO26x (COCO's 80 classes) unless you have weights of your own
+(any Ultralytics detector): `[vision] site_model` gives one to every camera, `[vision.models.NAME]` gives one to
+the cameras it lists and leaves the rest as they were. A model trained for one view is for that view: one
+trained on a gate at night called a couch "car" in a lounge, and over every camera of its site it found the animal
+on a fifth as many stills as the general model.
+
+```
+[vision.models.gate]
+path = "~/models/gate.pt"
+about = "vehicles, tractors and the wood's animals at a gate, day and night"
+cameras = ["gate"]
+```
+
 ## 3. Describe your site
 
 Ask the owner, and write their answers, in their words, into `DATA/diane.toml`: edit the file with your own file

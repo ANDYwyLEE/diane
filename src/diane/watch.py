@@ -545,7 +545,8 @@ class Diane:
             self.ledger.update("verdicts", vid, unverified=why or "no local evidence, unsure")
 
     def see(self, cam: str, g: dict, pc: dict, d: Path, stem: str) -> dict:
-        """The middle tier: the site model (or the general one) on the full picture of the moment, both trackers on
+        """The middle tier: the camera's model for stills (its own, the site's or the general one:
+        Settings.still_model) on the full picture of the moment, both trackers on
         a clip of the event, and the clip's best picture of its main thing. Free (a local GPU); what it found goes
         to the observer as evidence and to the vision gate; the clip and the best picture are kept to show."""
         vis = {"full": None, "site_in": [], "site_out": [], "general": None, "open": None, "tracks_all": [],
@@ -557,13 +558,13 @@ class Diane:
             vis["full"] = full
             if self.vision.enabled:
                 now = time.time()
-                found = mark_fixed(self.vision.detect(full, "site"),
+                found = mark_fixed(self.vision.detect(full, self.s.still_model(cam)[0]),
                                    self.ledger.earlier_detections(cam, now - FIXED_WINDOW_S), now)
                 vis["site_in"], vis["site_out"] = split_by_region(found, g["region"])
         except sara.SaraError as e:
             vis["notes"].append(f"full still: {e.code}")
         except Exception as e:
-            vis["notes"].append(f"site model: {e}")
+            vis["notes"].append(f"the still's model: {e}")
         clip = d / f"{stem}-clip.mp4"
         try:
             made = sara.clip(cam, g["t_from"] - 2, g["t_to"] + 2, clip, fps=10, width=1280)
@@ -589,8 +590,7 @@ class Diane:
             return vis
         lines = ["Local object models (free, on this computer; good by day, weaker on small things in night pictures):"]
         if vis["full"] is not None:
-            name = (f"site model ({self.s.site_model_about or 'trained for this site'})" if self.s.site_model
-                    else "YOLO26x (COCO)")
+            name = self.s.still_model(cam)[1]
             fixed = fixed_names(vis["site_in"] + vis["site_out"])
             lines.append(f"- {name}, full picture at the moment the motion was found: inside the region: "
                          f"{summary(vis['site_in'])}; elsewhere: {summary(vis['site_out'])}"

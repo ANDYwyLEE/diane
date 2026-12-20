@@ -112,6 +112,14 @@ open_model = "yoloe-26x-seg.pt"
 site_model = ""                   # a detector trained for your site, run on the full still (else the general one)
 site_model_about = ""             # what it knows: "COCO plus fox, badger, wild boar"
 
+# A detector of your own for the stills of some cameras only (any Ultralytics weights; as many as you have, each
+# under a name of its own). A camera no model names gets site_model above, else the general one: a model trained
+# for a gate at night sees the gate, not the lounge, where it would call the couch a car.
+# [vision.models.gate]
+# path = "~/models/gate.pt"
+# about = "vehicles, tractors and the wood's animals at a gate, day and night"   # what it knows, for the models
+# cameras = ["gate"]
+
 [sara]
 # command = "~/sara/sara"         # the sara command (default: on PATH, else ~/sara/sara; on Windows ~/sara/sara.bat)
 ini = ""                          # its cameras.ini (default: the one `sara paths` names; with a Sara from before
