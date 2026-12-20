@@ -103,6 +103,25 @@ class Reply:
     model: str               # the model that answered (a server-side fallback may answer for Claude)
 
 
+# A model's own call markup, left at the end of a text it filled in: a first look's reason ended
+# "...</reason>\n</invoke>\n" or "...</parameter>\n</invoke>\n" in 11 of 4,175 looks of the first site (a small model
+# through Claude Code), and from there it came into the day's page and into messages.
+MARKUP = "parameter|invoke|function_calls"
+
+
+def without_markup(parsed: BaseModel) -> BaseModel:
+    """The answer with that markup cut off the end of its texts: closing tags of the call's own kind or of the
+    field's own name, and nothing but those to the end. A tag anywhere else, or of another name, stays."""
+    cut = {}
+    for name in type(parsed).model_fields:
+        v = getattr(parsed, name, None)
+        if isinstance(v, str) and v.rstrip().endswith(">"):
+            w = re.sub(rf"(?:\s*</(?:antml:)?(?:{MARKUP}|{re.escape(name)})>)+\s*$", "", v)
+            if w != v:
+                cut[name] = w
+    return parsed.model_copy(update=cut) if cut else parsed
+
+
 # Claude Code's result when its own tries to fit the answer to the schema ran out. Seen in 6 of 2,777 first looks
 # (2026-12-17 to 12-19), each of them a look lost; the same question asked again is answered.
 GAVE_UP = "error_max_structured_output_retries"
@@ -333,12 +352,13 @@ class Model:
                     log.info("%s: Claude Code could not fit its answer to the form (%s): asked once more",
                              self.name, GAVE_UP)
             # the subscription: no money per question (its list price is kept in QUOTA["list_usd"])
-            return Reply(parsed, usage, 0.0, int((time.monotonic() - t) * 1000), model)
+            return Reply(without_markup(parsed), usage, 0.0, int((time.monotonic() - t) * 1000), model)
         if self.provider == "anthropic":
             parsed, usage, model = self._ask_anthropic(system, content, schema)
         else:
             parsed, usage, model = self._ask_openai(system, content, schema)
-        return Reply(parsed, usage, self._cost(model, usage), int((time.monotonic() - t) * 1000), model)
+        return Reply(without_markup(parsed), usage, self._cost(model, usage), int((time.monotonic() - t) * 1000),
+                     model)
 
     _said: dict = {}
 

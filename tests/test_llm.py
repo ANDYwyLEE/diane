@@ -495,6 +495,10 @@ if mode in ("gave-up", "gave-up-once"):   # Claude Code's own tries to fit the s
 if mode == "limit":
     print(json.dumps({"type": "result", "subtype": "success", "is_error": True,
                       "result": "Claude usage limit reached. Your limit will reset at 3pm"}))
+elif mode == "markup":                     # the model's call markup left at the end of the text
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "structured_output":
+                      {"answer": "a heron on the bank.</answer>\n</invoke>\n", "count": 1},
+                      "usage": {"input_tokens": 3, "output_tokens": 40}, "modelUsage": {"claude-haiku-5-5": {}}}))
 else:
     print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "structured_output":
                       {"answer": "a heron", "count": 1}, "total_cost_usd": 0.002,
@@ -589,6 +593,33 @@ def test_claude_code_without_an_answer_falls_back_only_when_refused(fake_claude,
         m.ask("s", [llm.text("q")], Bird)
     assert not e.value.unavailable and stand.asked == 0
     assert ("signal 15" in str(e.value)) == (mode == "killed")
+
+
+def test_claude_code_markup_left_at_the_end_of_a_text_is_cut_off(fake_claude, monkeypatch):
+    """11 of 4,175 first looks from 12-17 to 12-20 had a reason that ended in the small model's own call markup (the
+    field's closing tag or the parameter's, then the call's): kept in the ledger, the day's page and messages."""
+    monkeypatch.setenv("FAKE_MODE", "markup")
+    m = llm.Model({"provider": "claude-code", "model": "claude-haiku-5-5", "command": str(fake_claude)})
+    assert m.ask("s", [llm.text("what bird?")], Bird).parsed == Bird(answer="a heron on the bank.", count=1)
+
+
+CLOSE = "</"            # written apart: a tool that reads this file must not meet such a tag whole
+
+
+@pytest.mark.parametrize("text, left", [
+    (f"a heron.{CLOSE}parameter>\n{CLOSE}invoke>\n", "a heron."),
+    (f"a heron.{CLOSE}answer>\n", "a heron."),
+    (f"a heron. {CLOSE}antml:parameter> {CLOSE}antml:invoke>{CLOSE}antml:function_calls>", "a heron."),
+    (f"a heron.{CLOSE}b>", f"a heron.{CLOSE}b>"),                                   # another tag: the text's own
+    (f"the tag {CLOSE}invoke> stood in the page", f"the tag {CLOSE}invoke> stood in the page"),   # not at the end
+    (f"a heron.{CLOSE}count>", f"a heron.{CLOSE}count>"),                           # another field's name
+    ("a heron.\n", "a heron.\n"),                                                  # nothing to cut: untouched
+    ("x > y", "x > y"),
+])
+def test_without_markup_cuts_only_the_calls_own_closing_tags_at_the_end(text, left):
+    b = Bird(answer=text, count=2)
+    got = llm.without_markup(b)
+    assert got == Bird(answer=left, count=2) and (got is b) == (text == left)
 
 
 def test_claude_code_that_could_not_fit_its_answer_is_asked_once_more(fake_claude, monkeypatch, tmp_path, caplog):
