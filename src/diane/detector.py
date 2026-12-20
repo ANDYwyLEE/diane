@@ -143,7 +143,9 @@ def summary(dets: list[dict]) -> str:
 # rooms of the first site, in the region of the event in a fifth of those rooms' false looks): the same name at the
 # same place look after look. Such a box is no evidence of this event: it is named apart for the observer and does
 # not count for the vision gate, the episodes or the second look. On the first site's three days the rule marked
-# no detection of the kind a real look was about (234 of them, 154 at a pond, 48 at a gate).
+# no detection of the kind a real look was about (234 of them, 154 at a pond, 48 at a gate). The general model on
+# the same 7,784 stills (what a site without a model of its own runs): 9,572 of 34,857 detections marked (bottles,
+# chairs, bowls, cups, a television, tables), none of the 1,745 of the kind a real look was about.
 FIXED_WINDOW_S = 72 * 3600.0     # the camera's looks this far back are compared
 FIXED_LOOKS = 8                  # with fewer of them nothing is called fixed
 FIXED_SHARE = 0.5                # the same name at the same place in this part of them ...
