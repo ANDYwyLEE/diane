@@ -174,6 +174,16 @@ Write summary in the language the site's notes name.
 """
 
 
+def _talk(lines: list[str] | None) -> str:
+    """What was said in the chat since the people were told, for the question of an episode's end."""
+    if not lines:
+        return ""
+    return ("\nSince then this was said in the chat where they were told (time, who, their words, your answer):\n"
+            + "\n".join(f"- {ln}" for ln in lines) +
+            "\nThey know what was said there: say nothing of it again as news, and do not guess at who did what "
+            "they told you they did themselves. When the chat already settled what came of it, adds is false.")
+
+
 class Operator:
     def __init__(self, model: llm.Model, settings, ledger, policy):
         self.model = model
@@ -338,7 +348,7 @@ class Operator:
                 "when its end tells them something they should hear and were not told: above all, when what they were "
                 "told was wrong, a correction (say plainly and kindly what it was after all), or what came of something "
                 "that mattered. Then the message says only that, without repeating the alarm. Otherwise adds is false "
-                "and nothing more is sent.")})
+                "and nothing more is sent." + _talk(told.get("talk")))})
         else:
             content.append({"type": "text", "text": "Nothing of this episode was told to the people yet (adds: false)."})
         content.append({"type": "text", "text": "Tell this episode in one line, as a person would say what happened."})

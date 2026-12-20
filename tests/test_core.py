@@ -825,6 +825,61 @@ def test_the_end_of_an_announced_episode_knows_what_was_told(monkeypatch):
     assert "Nothing of this episode was told" in model.seen[-1][1]
 
 
+def test_the_end_of_an_announced_episode_knows_what_was_said_in_the_chat_since(tmp_path, monkeypatch):
+    """An open door was announced; the owner answered "I shut it"; ten minutes later the episode's end told him
+    that somebody passing by seemed to have shut it (12-20): the end is asked with what was said in the chats that
+    were told, from then on."""
+    import json
+    from diane import asks, notify
+    from diane.ledger import Ledger
+    from diane.operator import EpisodeSummary
+    from diane.watch import Diane
+    now = time.time()
+    led = Ledger(tmp_path / "l.sqlite3")
+    n = notify.Notifier({"channels": [{"type": "command", "name": "owner", "command": "true"},
+                                      {"type": "command", "name": "events", "command": "true", "auto": False}]},
+                        tmp_path / "state", "ko")
+    n.remember("c1", [1], {"episode": 7, "look": 70, "camera": "frontdesk"}, "owner")       # the announcement
+    n.remember("c2", [2], {"episode": 7, "look": 70, "camera": "frontdesk"}, "events")      # hears nothing by itself
+    n.remember("c1", [3], {"episode": 8, "look": 80, "camera": "salon"}, "owner")           # another episode
+    assert n.told_in(7) == [("c1", n.told_in(7)[0][1])] and now - 5 < n.told_in(7)[0][1] <= time.time()
+    assert n.told_in(9) == []
+
+    def message(chat, mid, text, t, answer=None, **q):
+        aid, _ = asks.open_(led, "message", asks.key_message(chat, mid), chat=chat, mid=mid, raw="{}")
+        led.update("asks", aid, created=t, recipient="owner",
+                   question=json.dumps({"chat": chat, "text": text, **q}, ensure_ascii=False),
+                   **({"done": t + 20, "outcome": json.dumps({"what": answer, "to": "owner"})} if answer else {}))
+
+    message("c1", 10, "earlier, about something else", now - 600, "ok", owner=True)   # before it was told
+    message("c1", 11, "내가 닫았어", now + 120, "봤어요, 고마워요", owner=True)
+    message("c1", 12, "", now + 130, owner=True)                                       # a picture without words
+    message("c1", 13, "문 또 열렸나요?", now + 200, who="Mina")                          # not answered yet
+    message("c2", 14, "in a chat that was not told by itself", now + 150, "ok")
+    d = Diane.__new__(Diane)
+    d.ledger, d.notifier = led, n
+    talk = d.talk_since(7)
+    assert len(talk) == 2 and "the owner: \"내가 닫았어\"; your answer: 봤어요, 고마워요; to owner" in talk[0]
+    assert "Mina: \"문 또 열렸나요?\"" in talk[1] and "your answer" not in talk[1]
+    assert d.talk_since(9) == []
+
+    answer = EpisodeSummary(label="열린 문", count=0, severity=2, report="문이 닫혔다.", notify_now=False, adds=False,
+                            message="", best_look=1)
+    op, model = _operator(answer, monkeypatch)
+    t = 1797564000.0
+    _look(op.ledger, 507, t, "other", "열린 문", 2)
+    ep = {"id": 507, "camera": "frontdesk", "t_start": t, "t_last": t + 540, "events": 4, "looks": 3, "seen": set()}
+    told = {"severity": 2, "message": "입구 문이 열려 있어요.", "urgent": False, "t": t + 60}
+    op.tell(ep, {"name": "Front desk"}, {**told, "talk": talk})
+    text = model.seen[-1][1]
+    assert "Since then this was said in the chat where they were told" in text
+    assert "- " + talk[0] in text and "say nothing of it again as news" in text
+    op.tell(ep, {"name": "Front desk"}, {**told, "talk": []})                          # nothing said: as before
+    assert "Since then this was said" not in model.seen[-1][1]
+    op.tell(ep, {"name": "Front desk"}, told)
+    assert "Since then this was said" not in model.seen[-1][1] and "already told of this episode" in model.seen[-1][1]
+
+
 def test_the_same_thing_is_not_told_again_from_a_camera_for_three_hours():
     from diane import notify
     from diane.watch import REPEAT_S, _told_lately

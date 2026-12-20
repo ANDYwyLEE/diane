@@ -777,6 +777,26 @@ class Notifier:
                 return rec["ids"][0]
         return None
 
+    def told_in(self, eid) -> list[tuple[str, float]]:
+        """The chats of the automatic channels that got a message about this episode, each with the time of its
+        first one."""
+        names = {ch.name for ch in self.channels if ch.auto}
+        try:
+            with self._lock:
+                lines = self.sent_path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return []
+        first: dict[str, float] = {}
+        for ln in lines:
+            try:
+                rec = json.loads(ln)
+            except ValueError:
+                continue
+            if (rec.get("ref") or {}).get("episode") == eid and rec.get("chat") and rec.get("ids") \
+                    and rec.get("channel") in names:
+                first.setdefault(str(rec["chat"]), float(rec.get("t") or 0))
+        return list(first.items())
+
     def tick(self, now: float | None = None) -> dict[str, str]:
         """Once a day, when digest_at has passed and quiet hours are over, each channel's held items go as one
         digest and are cleared. The channels that had one to send, with their answer."""

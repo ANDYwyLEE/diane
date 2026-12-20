@@ -49,6 +49,8 @@ LONG_CLIP_S = 30.0        # the clip of an event this long goes to the second vi
                           # waited. Cutting the clip instead was measured on 114 kept long clips of the first site:
                           # in its first 30 s the trackers miss a person in 8 and a cat in 5, anything alive in 3
 TRACK_FRAMES = 3000       # the trackers follow this many pictures of a clip (its first 5 minutes) and no more
+TALK_LINES = 12           # an episode's end is given this many of the newest lines said in the chats that were told
+TALK_CHARS = 300          # of it, and this much of each
 
 
 def _moment(m) -> float | None:
@@ -1124,6 +1126,29 @@ class Diane:
             except Exception as e:
                 log.exception("closer: %s", e)
 
+    def talk_since(self, eid) -> list[str]:
+        """What was said in the chats that were told of this episode, from then on: the people's messages there,
+        each with the answer it got. The episode's end is written knowing it: the owner had answered an announced
+        open door with "I shut it", and ten minutes later the end told him that somebody passing by seemed to have
+        shut it (12-20)."""
+        lines = []
+        try:
+            for chat, t in self.notifier.told_in(eid):
+                for r in self.ledger.q("SELECT * FROM asks WHERE kind='message' AND chat=? AND created>=? "
+                                       "ORDER BY created", (chat, t)):
+                    q = json.loads(r["question"] or "{}")
+                    words = (q.get("text") or q.get("heard") or "").strip()
+                    if not words:
+                        continue
+                    who = "the owner" if q.get("owner") else q.get("who") or "someone"
+                    answer = asks.said(r) if r["done"] else ""
+                    lines.append((r["created"], f"{time.strftime('%H:%M', time.localtime(r['created']))} {who}: "
+                                                f"\"{words[:TALK_CHARS]}\"" + (f"; your answer: {answer[:TALK_CHARS]}"
+                                                                              if answer else "")))
+        except Exception as e:
+            log.warning("episode %s: the talk since it was told: %s", eid, e)
+        return [ln for _, ln in sorted(lines)[-TALK_LINES:]]
+
     def tell(self, ep: dict) -> None:
         cam = ep["camera"]
         sev = self.ledger.episode_severity(ep["id"])        # the second looks stand over the first looks they checked
@@ -1134,6 +1159,8 @@ class Diane:
         told = self.announced.pop(ep["id"], None)
         lasted = ep["t_last"] - ep["t_start"]
         if ep["family"] == "real" and (ep["looks"] >= 2 or lasted >= 60) and self.operator and not self.operator_over_budget():
+            if told is not None:
+                told = {**told, "talk": self.talk_since(ep["id"])}
             out, cost, sheet = self.operator.tell(ep, self.info(cam), told)
             label, rep, sev, urgent, by = out.label, out.report, out.severity, out.notify_now, self.operator.model.name
             hint, msg, adds = out.best_look or None, out.message.strip(), out.adds
