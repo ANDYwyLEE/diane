@@ -88,6 +88,7 @@ class Item:
 
 
 FIRST_KINDS = ("person", "vehicle")    # what a first word can be about (detector.sure_of)
+OPERATOR = "operator"                  # in a first_word rule's channels: the operator's agent itself (no channel here)
 PART_OUT = "after a part went out"     # a NotifyError's head when a message in several calls failed after the first
 
 
@@ -719,10 +720,11 @@ class Notifier:
             cams, what, chans = (([v] if isinstance(v, str) else list(v or [])) for v in
                                  (r.get("cameras"), r.get("what"), r.get("channels")))
             hours = parse_span(r.get("hours"))
-            unknown = [n for n in chans if n not in names]
+            unknown = [n for n in chans if n not in names and n != OPERATOR]
             if not cams or (r.get("hours") and hours is None) or unknown or set(what) - set(FIRST_KINDS):
                 log.warning("notify: a first_word rule is left out (it needs cameras; what is of %s; hours are like "
-                            "23:00-07:00; channels are names of channels here): %s", ", ".join(FIRST_KINDS),
+                            "23:00-07:00; channels are names of channels here, or operator): %s",
+                            ", ".join(FIRST_KINDS),
                             {k: r.get(k) for k in ("cameras", "what", "hours", "channels")})
                 continue
             self.first.append({"cameras": cams, "what": what or list(FIRST_KINDS), "hours": hours,
@@ -767,9 +769,9 @@ class Notifier:
         """Whether a first word goes out for what the local models are sure of at this camera (kinds, the first
         that a rule asks for): (the kind, the names of the channels), by the [[notify.first_word]] rules: `cameras`
         (needed: a first word is asked for by camera), `what` (person, vehicle; left out: both), `hours` (left out:
-        any hour), `channels` (left out: every automatic channel). None when no rule asks. Such a line comes before
-        anything is judged: a channel's severity, quiet hours and skip rules do not apply to it; its rule is the
-        owner's word for that camera."""
+        any hour), `channels` (left out: every automatic channel; OPERATOR among them: the operator's agent hears
+        it too, or alone). None when no rule asks. Such a line comes before anything is judged: a channel's
+        severity, quiet hours and skip rules do not apply to it; its rule is the owner's word for that camera."""
         now = time.time() if now is None else now
         for kind in kinds:
             names: list[str] = []

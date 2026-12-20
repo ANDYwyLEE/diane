@@ -648,4 +648,9 @@ def test_a_first_word_rule_that_cannot_be_read_is_left_out(tmp_path, stub, token
     assert n.first == [{"cameras": ["a"], "what": ["person", "vehicle"], "hours": None, "channels": None}]
     assert caplog.text.count("a first_word rule is left out") == 4
     assert Notifier({"channels": [tg(stub)]}, tmp_path).first == []
+    # `operator` among a rule's channels is the operator's agent: no channel of that name is needed
+    n = Notifier({"channels": [tg(stub)], "first_word": [{"cameras": ["a"], "channels": ["operator", "owner"]}]},
+                 tmp_path)
+    assert n.first_word("a", ["person"], at(12)) == ("person", ["operator", "owner"])
+    assert n.send_only(["operator"], Item("first", "a", "x")) == {"operator": "error: no channel operator"}
 

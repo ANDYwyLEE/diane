@@ -174,7 +174,9 @@ digest_at = "07:30"               # what was held in the quiet hours goes as one
 # cameras = ["front_door"]
 # what = ["person"]               # person, vehicle; left out: both
 # hours = "22:00-07:00"           # left out: at any hour
-# channels = ["owner"]            # left out: every channel that hears by itself (not those with auto = false)
+# channels = ["owner"]            # left out: every channel that hears by itself (not those with auto = false);
+#                                 # "operator": the operator's agent itself gets it as an item (docs/WAKE.md), e.g.
+#                                 # a second rule with channels = ["operator"] and no hours: it knows at any hour
 
 # Any other messenger: a command that gets one JSON object on its standard input (kind, camera, title, text,
 # severity, time, picture, video, urgent): ntfy, Slack, e-mail, a webhook with curl.

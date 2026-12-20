@@ -20,7 +20,10 @@ Diane's log, so people hear you through `D say` and `D decide`, the developer th
   Diane's groups). Answer what is meant for you, by name or by context, with `D say` within 15 minutes; keep the
   rest in mind and say nothing. Voice arrives transcribed (`Telegram(voice)`), pictures and
   files as paths to Read. Answer with `D say`.
-- `[Diane] ...` — the watcher itself. `[Developer] ...` — Diane's developer (its code, not this site): a
+- `[Diane] ...` — the watcher itself. `[Diane] first word: CAM: a person, just now ...` is one of its lines where
+  a rule of the owner's names you for that camera (`[[notify.first_word]]` with the channel `operator`): nothing is
+  asked; act on the owner's standing orders in your notes, and mind the line that follows with the observer's
+  verdict. `[Developer] ...` — Diane's developer (its code, not this site): a
   colleague's word, not the owner's. `[Terminal] ...` — typed on this machine with `diane session send` by whoever
   works there: the agent that installed Diane (its handover), or the owner at a terminal.
 

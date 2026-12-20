@@ -45,7 +45,7 @@ WAIT_LOCK, WAIT_BEAT = "wait.lock", "wait.beat"     # held and touched by a runn
 LISTEN_GRACE_S = 300.0      # a `diane wait` that ended this lately: its agent is at an item and will wait again
 RECALL_S = 2 * 86400        # what is read again of it
 SMALL_PX = 960              # picture_small: at most this many pixels on its long side
-KINDS = ("second_look", "decided_without_you", "episode", "episode_update", "message", "note")
+KINDS = ("second_look", "decided_without_you", "episode", "episode_update", "message", "note", "first_word")
 _NO_WINDOW = 0x08000000     # Windows: CREATE_NO_WINDOW
 _NEW_GROUP = 0x00000200     # Windows: CREATE_NEW_PROCESS_GROUP
 _seq = itertools.count(1)
@@ -174,6 +174,7 @@ WHY = {
     "changed": "Something changed since the last word on this episode: {change}.",
     "no_answer": "No second look came in time: {how}.",
     "chat": "A message in Diane's chat.",
+    "first_word": "A first-word rule of the site names this camera, this kind of thing and you.",
 }
 
 
@@ -271,6 +272,27 @@ def episode_item(kind: str, ep: dict, info: dict | None, label: str, report: str
                   commands.NOTE_SYNTAX.replace("diane note", f"{diane()} note")],
         "more": [f"{diane()} episode {int(ep['id'])} --json", f"{sara()} look {quote(ep['camera'])}"],
         "_what": list(what or []),         # for the thread of the episode (remember()); not sent
+    })
+    return item
+
+
+def first_item(camera: str, info: dict | None, t_from: float, what: str, by: str, after_s: float, picture,
+               event: int | None, verdict: dict | None = None, look: int | None = None, episode: int | None = None,
+               update_of: str | None = None) -> dict:
+    """A first word for the agent (a [[notify.first_word]] rule with the channel `operator`): a person or a vehicle
+    at a camera, now. by "local models": the object models followed it in the event's clip and the observer has not
+    looked yet (`verdict` null); by "observer": the observer's verdict, either as the first word itself (the local
+    models were not sure) or, with `update_of`, on what the local models said (`verdict.real` false: it was not
+    so). Nothing is asked: what to do with it is the agent's, by the owner's standing orders."""
+    item = _base("first_word", camera, info, t_from)
+    item.update({
+        "update_of": update_of, "event": event, "look_id": look, "episode_id": episode,
+        "what": what, "by": by, "seconds_after_start": round(float(after_s), 1), "verdict": verdict,
+        "why": why("first_word"),
+        "picture": existing(picture), "picture_small": small(existing(picture)),
+        "needs_answer": False, "answer": [],
+        "more": [f"{sara()} look {quote(camera)}", *([f"{diane()} case {int(look)}"] if look else []),
+                 *([f"{diane()} episode {int(episode)} --json"] if episode else [])],
     })
     return item
 

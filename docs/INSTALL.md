@@ -221,11 +221,15 @@ model: `[models.chat]`, else the operator's). With an agent you already have as 
    **A first word** (`[[notify.first_word]]`, off until a rule names a camera): where the owner wants to hear at
    once that someone is there, a short line with the picture goes out as soon as the local object models followed a
    living person or vehicle in the event's clip, before the observer has looked; the observer's line follows some
-   seconds later, or says that it was not so (then that camera gets no first word for ten minutes). A rule names
-   `cameras`, and may name `what` (`person`, `vehicle`), `hours` and `channels`; a channel's `min_severity`, the
-   quiet hours and `skip` do not apply to a first word, so ask the owner for which cameras and hours they want it.
-   One real episode gets one first word. Set `[watch] early_look_seconds` for those cameras too, or the first word
-   waits for the event's end.
+   seconds later, or says that it was not so (then that camera gets no first word for ten minutes). Where the local
+   models were not sure, the observer's first real verdict of that kind is the first word. A rule names `cameras`,
+   and may name `what` (`person`, `vehicle`), `hours` and `channels`; a channel's `min_severity`, the quiet hours
+   and `skip` do not apply to a first word, so ask the owner for which cameras and hours they want it. `operator`
+   among the `channels` is the operator's agent itself: it gets the first word as an item that asks nothing
+   ([WAKE.md](WAKE.md), `first_word`) and the observer's verdict after it, so that it knows at once and can act on
+   the owner's standing orders; a rule for the agent at every hour beside one for people with `hours` keeps the
+   phones quiet at night. One first word per kind in a real episode. Set `[watch] early_look_seconds` for those
+   cameras too, or the first word waits for the event's end.
 4. The people Diane may meet go in a private file (`[chat] people_file`, chmod 600 on Linux and macOS): name, role,
    language, Telegram id. Only the owners (`[chat] owners_file`) may correct Diane from a chat.
 

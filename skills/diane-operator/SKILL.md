@@ -45,7 +45,7 @@ Each wake is one JSON object. The fields that matter most:
 - `kind`: `second_look` (a decision is asked of you), `decided_without_you` (no answer came in time; what was
   decided in your place), `episode` (an episode is over and weighs enough to be told), `episode_update` (a later
   word on an episode you already heard of, sent only when something changed), `message` (a message in Diane's
-  own chat), `note` (anything else from Diane).
+  own chat), `first_word` (a person or a vehicle at a camera, now), `note` (anything else from Diane).
 - `episode_id`, `look_id`, `update_of` (the `id` of the earlier wake this one follows up).
 - `camera` (Sara's id: use it in commands), `place` (the owner's line on where the camera is: use it when you speak
   to people; never say the camera's id to them).
@@ -90,6 +90,16 @@ Nothing is asked of you (`needs_answer: false`). Decide whether and how to tell 
 `message` are Diane's words (`message` may be empty); `why` and `severity` say how much it matters. An
 `episode_update` comes only when something changed (`why.text` says what): say only that, without repeating the
 first alarm. `diane episode N --json` gives every look in it.
+
+## A first word (`first_word`)
+
+Nothing is asked of you. A rule of the owner's names you for that camera and kind, so that you know at once: `by`
+says who saw it (`local models`: about 6 s after the event's start, before the observer looked; a second item with
+`update_of` brings the observer's `verdict`, and `real: false` there means it was not so; `observer`: the verdict
+itself is the first word). Act on the owner's standing orders in your notes ("when the guests come down in the
+morning, tell me"): look at `picture_small`, `sara look ID` for the scene now, and say it once with
+`diane send --channel NAME "..."`; where no order applies, take it in and wait again. Undo what you said if the
+observer's item says it was not so.
 
 ## When it was decided without you (`decided_without_you`)
 
@@ -136,6 +146,7 @@ Write the answers in your notes, in the owner's words; they are the owner's, not
 - Whether some camera should say a first word: a short line with the picture the moment the local object
   models follow a person or a vehicle there, seconds before your or the observer's word
   (`[[notify.first_word]]`: by camera, kind and hours; `docs/INSTALL.md`, 5). Only where the owner asks for it.
+  With `operator` among its channels the first word comes to you: for orders that need your judgement.
 - Where tests and trials go (the owner's private chat, unless they say otherwise).
 
 ## Running it

@@ -497,6 +497,43 @@ def test_diane_wait_hands_each_kept_item_once_in_order_and_listening_is_seen(tmp
     assert not d.session.alive()
 
 
+def test_a_first_word_for_the_agent_is_an_item_of_diane_wait(tmp_path):
+    """A [[notify.first_word]] rule with the channel `operator`: the first word is kept as an item that asks
+    nothing, `diane wait` hands it on within a second, and the observer's verdict after it names it in update_of."""
+    from diane import wake
+    s = settings(tmp_path, session_wake="", session_listen=True)
+    d, led, ep, (v1, _) = world(tmp_path, s)
+    p = subprocess.Popen([sys.executable, "-m", "diane", "wait", "--timeout", "30"], stdout=subprocess.PIPE, text=True)
+    t0 = time.time()
+    while not d.session.alive() and time.time() - t0 < 10:
+        time.sleep(0.05)
+    t = time.time()
+    first = d.first_to_agent("first word: gate: a person, just now.",
+                             wake.first_item("gate", {"description": "the front gate"}, t - 6, "person",
+                                             "local models", 6.2, None, 41))
+    assert first["id"].startswith("w") and first["text"] == "[Diane] first word: gate: a person, just now."
+    out = p.communicate(timeout=20)[0].splitlines()
+    assert time.time() - t < 5, "handed on at once"
+    kept = Path(out[0].split()[2])
+    item = json.loads(kept.read_text())
+    assert out[0] == f"[Diane] first_word {kept}" and item["kind"] == "first_word" and item["v"] == 1
+    assert (item["camera"], item["place"], item["what"], item["by"]) == \
+        ("gate", "the front gate", "person", "local models")
+    assert item["seconds_after_start"] == 6.2 and item["verdict"] is None and item["event"] == 41
+    assert item["needs_answer"] is False and item["answer"] == [] and item["why"]["rule"] == "first_word"
+    assert item["at"]["t"] == pytest.approx(t - 6, abs=0.01) and item["more"][0].endswith("look gate")
+    then = d.first_to_agent("first word gate, person: the observer: real.",
+                            wake.first_item("gate", None, t - 6, "person", "observer", 10.4, None, 41,
+                                            {"real": True, "what": "person", "label": "a walker", "reason": "",
+                                             "severity": 1}, v1, ep, update_of=first["id"]))
+    got = diane_cmd("wait", "--timeout", "5", "--json").stdout.splitlines()[0]
+    item = json.loads(got)
+    assert item["update_of"] == first["id"] and item["id"] == then["id"] and item["verdict"]["label"] == "a walker"
+    assert item["look_id"] == v1 and item["episode_id"] == ep and item["more"][1].endswith(f"case {v1}")
+    d.session = None
+    assert d.first_to_agent("x", {}) is None, "no agent: the caller knows"
+
+
 def test_a_wake_that_fails_leaves_the_look_to_the_fallback_at_once(tmp_path, monkeypatch):
     from diane import asks
     monkeypatch.setenv("AGENT_FAIL", "1")

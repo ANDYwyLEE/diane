@@ -1931,14 +1931,18 @@ def test_the_local_models_word_goes_first_and_the_observers_follows(tmp_path):
     def verdict(real, label, what="person"):
         return SimpleNamespace(real=real, label=label, what=what, severity=1 if real else 0)
 
-    # 1. nothing sure, a camera no rule names, a real episode open, a dry run: no first word
+    # 1. nothing sure, a camera no rule names, a real episode that had a person already, a dry run: no first word
     assert d.first_word("door", g, vis(track(conf=0.5)), 1, None) is None
     assert d.first_word("yard", g, vis(track()), 1, None) is None
+    d.ledger.insert("verdicts", event_id=1, camera="door", model="m", real=1, what="person", episode_id=3,
+                    created=time.time())
+    d.ledger.insert("verdicts", event_id=2, camera="door", model="m", real=1, what="cat_or_dog", episode_id=4,
+                    created=time.time())
     assert d.first_word("door", g, vis(track()), 1, {"id": 3, "family": "real"}) is None
     d.dry = True
     assert d.first_word("door", g, vis(track()), 1, None) is None and not sent
     d.dry = False
-    d.first_follow(None, "door", g, verdict(True, "x"), 5, {"id": 3})
+    d.first_follow(None, "door", g, verdict(False, "x", "shadow"), 5, {"id": 3})
     assert not sent
 
     # 2. a living person at the door, a false episode open: the line goes out with the picture, each channel in its
@@ -1979,14 +1983,133 @@ def test_the_local_models_word_goes_first_and_the_observers_follows(tmp_path):
     d.first_last["door"] -= 61
     assert d.first_word("door", g, vis(track()), 35, None) is None
 
-    # 5. what follows never fails the look: a channel that breaks is an answer, an error inside is logged
+    # 5. the observer saw another real thing than the local models said: its label follows, and ten minutes
+    d.first_last["door"], d.first_denied["door"] = 0, 0
+    del sent[:]
+    first = d.first_word("door", g, vis(track()), 36, {"id": 4, "family": "real"})   # a cat's episode: a person is new
+    d.first_follow(first, "door", g, verdict(True, "큰 개 한 마리", "cat_or_dog"), 43, {"id": 4})
+    assert sent[2][1] == "큰 개 한 마리" and d.first_denied["door"] > time.time() - 5
+
+    # 6. what follows never fails the look: a channel that breaks is an answer, an error inside is logged
     d.first_last["door"], d.first_denied["door"] = 0, 0
     d.info = lambda cam: {"name": "rtsp://somewhere"}             # an address is never a name
-    first = d.first_word("door", g, vis(track()), 36, None)
+    first = d.first_word("door", g, vis(track()), 37, None)
     first["thread"].join(5)
     assert sent[-2][1].startswith("door: ")
     d.notifier.adopt = lambda *a: 1 / 0
     d.first_follow(first, "door", g, verdict(True, "x"), 42, {"id": 11})
+
+
+def test_a_first_word_reaches_the_operators_agent_and_the_observer_says_it_when_the_models_were_not_sure(tmp_path):
+    """The owner (2026-12-20): what matters is not a message to him but how fast Diane's operator knows what goes
+    on ("when the guests come down in the morning, tell me"). A first-word rule may name `operator` among its
+    channels: the agent gets an item that asks nothing, at once, and the observer's verdict after it. And where the
+    local models were not sure (10 of 60 person events on the first site's early clips), the observer's first real
+    verdict of that kind in the episode is the first word, for people and for the agent."""
+    import re
+    import threading
+    from types import SimpleNamespace
+    from diane import notify
+    d = early_diane()
+    sent, items = [], []
+
+    class Chat(notify.Channel):
+        chat = "c1"
+
+        def deliver(self, item):
+            sent.append((item.text, item.picture, item.ref))
+            d.notifier.remember(self.chat, [100 + len(sent)], item.ref, self.name)
+            return [100 + len(sent)]
+
+    class Agent:
+        def submit(self, line, item=None, limit=1500):
+            item["id"] = f"w{len(items) + 1}"
+            items.append((line, item))
+            return True
+    notify.CHANNELS["chat-test"] = Chat
+    try:
+        d.notifier = notify.Notifier({"channels": [{"type": "chat-test", "name": "owner"}], "first_word": [
+            {"cameras": ["door"], "what": ["person"], "channels": ["owner"]},
+            {"cameras": ["gate"], "what": ["person"], "channels": ["owner"], "hours": "08:00-23:00"},
+            {"cameras": ["door", "stairs", "gate"], "channels": ["operator"]}]}, tmp_path, "en")
+    finally:
+        del notify.CHANNELS["chat-test"]
+    day = time.mktime(time.strptime("2026-12-21 12:00", "%Y-%m-%d %H:%M"))
+    night = time.mktime(time.strptime("2026-12-21 03:00", "%Y-%m-%d %H:%M"))
+    assert d.notifier.first_word("gate", ["person"], day) == ("person", ["owner", "operator"])
+    assert d.notifier.first_word("gate", ["person"], night) == ("person", ["operator"]), "his phone keeps its hours"
+    assert d.notifier.first_word("door", ["vehicle"], day) == ("vehicle", ["operator"])
+    assert d.first_targets(["owner", "operator"]) == (["owner"], True)
+    assert d.first_targets(["owner"]) == (["owner"], False)
+    d.s.language, d.first_last, d.first_denied, d.first_lock = "en", {}, {}, threading.Lock()
+    d.info = lambda cam: {"name": "Stairs", "description": "the stairs"}
+    d.over_budget, d.session = lambda: False, Agent()
+    d.say_in = lambda lines, lang: lines
+    full = tmp_path / "full.jpg"
+    full.write_bytes(b"x")
+    person = {"name": "person", "frames": 30, "conf": 0.9, "first": [0.1, 0.2, 0.1, 0.4], "last": [0.5, 0.2, 0.1, 0.4],
+              "moved": 0.4, "alive": True}
+    g = {"t_from": time.time() - 6, "t_to": time.time()}
+
+    def verdict(real, label, what="person"):
+        return SimpleNamespace(real=real, label=label, what=what, severity=1 if real else 0,
+                               reason="seen on the stairs")
+
+    def look(cam, what, ep):                  # a look's verdict in the ledger, as Diane.look leaves it
+        return d.ledger.insert("verdicts", event_id=1, camera=cam, model="m", real=1, what=what, episode_id=ep,
+                               created=time.time())
+
+    # 1. the stairs: only the agent is named. The item at once, then the observer's verdict as its update
+    first = d.first_word("stairs", g, {"tracks_all": [person], "best": None, "full": full}, 51, None)
+    first["thread"].join(5)
+    assert not sent and len(items) == 1
+    line, item = items[0]
+    assert re.match(r"\[Diane\] first word: stairs: a person, just now \(\d+ s after the event's start\), by the local",
+                    line)
+    assert (item["kind"], item["camera"], item["place"], item["what"], item["by"]) == \
+        ("first_word", "stairs", "the stairs", "person", "local models")
+    assert item["verdict"] is None and item["needs_answer"] is False and item["answer"] == [] and item["event"] == 51
+    assert item["picture"] == str(full.resolve()) and 5 <= item["seconds_after_start"] <= 60
+    assert item["why"]["rule"] == "first_word" and item["more"][0].endswith("look stairs")
+    vid = look("stairs", "person", 7)
+    d.first_follow(first, "stairs", g, verdict(True, "a guest comes down"), vid, {"id": 7})
+    line, item = items[1]
+    assert "the observer: real, person: a guest comes down" in line and f"(look {vid}, episode 7)" in line
+    assert item["update_of"] == "w1" and item["by"] == "observer" and item["look_id"] == vid and item["episode_id"] == 7
+    assert item["verdict"] == {"real": True, "what": "person", "label": "a guest comes down",
+                               "reason": "seen on the stairs", "severity": 1}
+    assert not sent and "stairs" not in d.first_denied
+
+    # 2. the local models were not sure: the observer's verdict is the first word, once for the kind in the episode
+    del items[:]
+    vis = {"tracks_all": [dict(person, conf=0.5)], "best": None, "full": full}
+    assert d.first_word("door", g, vis, 52, None) is None
+    vid = look("door", "person", 8)
+    d.first_follow(None, "door", g, verdict(True, "two guests at the desk"), vid, {"id": 8}, vis, 52)
+    assert [x[0] for x in sent] == ["Stairs: two guests at the desk"] and sent[0][1] == str(full)
+    assert sent[0][2] == {"episode": 8, "look": vid, "camera": "door", "first": 52}
+    line, item = items[0]
+    assert re.match(r"\[Diane\] first word: door: person, by the observer \(\d+ s after the event's start\): two guests",
+                    line)
+    assert item["by"] == "observer" and item["update_of"] is None
+    assert item["verdict"]["label"] == "two guests at the desk"
+    vid = look("door", "person", 8)
+    d.first_follow(None, "door", g, verdict(True, "the guests leave"), vid, {"id": 8}, vis, 53)
+    assert len(sent) == 1 and len(items) == 1, "the episode had a person already"
+    # ... not for a kind no rule names, a verdict that is not real, or a camera without a rule
+    vid = look("door", "cat_or_dog", 8)
+    d.first_follow(None, "door", g, verdict(True, "a cat", "cat_or_dog"), vid, {"id": 8}, vis, 54)
+    d.first_follow(None, "door", g, verdict(False, "a shadow", "shadow"), 1, {"id": 9}, vis, 55)
+    vid = look("yard", "person", 10)
+    d.first_follow(None, "yard", g, verdict(True, "a walker"), vid, {"id": 10}, vis, 56)
+    assert len(sent) == 1 and len(items) == 1
+
+    # 3. no agent runs: the people's channel has its word all the same
+    d.session = None
+    d.first_last.clear()
+    first = d.first_word("door", g, {"tracks_all": [person], "best": None, "full": full}, 57, None)
+    first["thread"].join(5)
+    assert first["agent"] is None and first["out"] == {"owner": "sent"} and len(items) == 1
 
 
 def test_a_look_says_its_first_word_before_the_observer_is_asked(tmp_path, monkeypatch):
