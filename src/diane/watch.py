@@ -41,6 +41,13 @@ BLIND_AFTER_S = 60        # at the watcher's start: (nearly) none of the cameras
 BLIND_SHARE = 0.75        # ... this share of them or more: told after BLIND_AFTER_S, not camera_gone_after_s
 PLAYED = "cameras-played.json"    # in DATA: the watched cameras that played at the last look, for the next start
 REPEAT_S = 3 * 3600      # a thing told from a camera is not told again from there for this long, unless urgent
+EARLY_TAIL_S = 2.0        # an event that ended within this of its early look was seen whole (Diane.ended)
+EARLY_STALE_S = 30.0      # a begin record older than this (Sara's follow started again) gets no early look
+
+
+def _moment(m) -> float | None:
+    """The time of one of Sara's moments ({"t": ..., "time": ...})."""
+    return m.get("t") if isinstance(m, dict) else None
 
 
 def _kind(what) -> set[str]:
@@ -93,6 +100,8 @@ class Diane:
         self.started = time.time()
         self.pending_lock = threading.Lock()
         self.ready: queue.Queue[str] = queue.Queue()               # cameras with something waiting
+        self.running: dict[str, dict] = {}        # camera -> its motion event that goes on (Diane.begun)
+        self.running_lock = threading.Lock()
         self.verify_q: queue.Queue[int] = queue.Queue()
         self.stop = threading.Event()
         self.cam_info: dict[str, dict] = {}
@@ -318,22 +327,99 @@ class Diane:
             self.unwatched(cam)
             return
         kind = ev.get("kind")
+        if kind == "motion" and ev.get("state") == "begin":
+            self.begun(cam, ev)
+            return
         if kind in ("motion", "sound") and ev.get("state") != "end":
-            return                                    # an event is judged once, by its end record
+            return                                    # an event is judged by its end record (and Diane.early)
+        if kind == "motion" and self.ended(cam, ev):
+            return                                    # its early look saw all of it
+        self.queue(cam, ev, self.s.settle_seconds)
+
+    def queue(self, cam: str, ev: dict, settle: float, early: bool = False) -> int | None:
+        """An event through the free rules into its camera's waiting list; its row, or None when a rule dropped
+        it. early: Diane's own record of an event that goes on (a rule's no is not written: the event's end
+        record is judged by the rules again, and that is the row)."""
         with self.policy_lock:
             pc = self.policy.camera(cam)
             inside = self.episodes.current(cam, time.time(), pc) is not None    # sampling inside takes over the cap
             d = self.policy.decide(cam, ev, 0 if inside else self.ledger.looked_recently(cam))
         if not d.go:
-            self.ledger.add_event(cam, ev, "dropped", d.reason)
-            return
+            if not early:
+                self.ledger.add_event(cam, ev, "dropped", d.reason)
+            return None
         eid = self.ledger.add_event(cam, ev, "queued")
         row = dict(self.ledger.q("SELECT * FROM events WHERE id=?", (eid,))[0])
+        row["early"], row["after_early"] = early, ev.get("after_early")
         with self.pending_lock:
             first = not self.pending[cam]
             self.pending[cam].append(row)
-        if first:
-            threading.Timer(self.s.settle_seconds, self.ready.put, (cam,)).start()
+        if settle <= 0:
+            self.ready.put(cam)                       # at once, with whatever of the camera waits
+        elif first:
+            threading.Timer(settle, self.ready.put, (cam,)).start()
+        return eid
+
+    # -- the early look ([watch] early_look_seconds)
+    def begun(self, cam: str, ev: dict) -> None:
+        """A motion event began. Sara ends an event 5 s after its last motion and Diane judged it by its end
+        record, so the verdict on a person who stayed a minute came after that minute (first site: 15 s after the
+        start for the median event, 26 s for a person, 71 s for one in ten of them). With early_look_seconds the
+        stretch so far is looked at that long after the begin record, like an event (Diane.early)."""
+        wait, t = self.s.early_look_seconds, _moment(ev.get("from"))
+        if wait <= 0 or t is None or self.dry or time.time() - t > EARLY_STALE_S:
+            return
+        with self.running_lock:
+            self.running[cam] = {"from": t, "ev": ev, "row": None, "to": None}
+        timer = threading.Timer(wait, self.early, (cam, t))
+        timer.daemon = True
+        timer.start()
+
+    def early(self, cam: str, t: float) -> None:
+        """The early look at the motion event of camera cam that began at t, if it still goes on: its stretch up
+        to now, as an end record of Diane's own (`"early": true` in the row's record)."""
+        with self.running_lock:
+            run = self.running.get(cam)
+            if run is None or run["from"] != t or self.stop.is_set():
+                return                                # ended meanwhile: its end record is judged, as ever
+            now = time.time()
+            ev = {**run["ev"], "state": "end", "t": round(now, 3), "seconds": round(now - t, 1), "early": True,
+                  "to": {"t": round(now, 3), "time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now))}}
+            run["to"] = now
+            run["row"] = self.queue(cam, ev, 0, early=True)
+
+    def ended(self, cam: str, ev: dict) -> bool:
+        """The end record of a motion event. True when its early look saw all of it (it ended within EARLY_TAIL_S
+        of that look): the look's row takes the end record's facts and nothing is looked at again. An event
+        that went on is looked at again as a whole, a row of its own that names the early one (`after_early`;
+        Diane.again decides whether the episode may count it without a look)."""
+        with self.running_lock:
+            run = self.running.pop(cam, None)
+        if not run or not run["row"] or run["from"] != _moment(ev.get("from")):
+            return False
+        status = self.ledger.q("SELECT status FROM events WHERE id=?", (run["row"],))[0][0]
+        if status in ("error", "expired"):
+            return False                              # the early look failed: the event is looked at as ever
+        if (_moment(ev.get("to")) or 0) > run["to"] + EARLY_TAIL_S:
+            ev["after_early"] = run["row"]
+            return False
+        self.ledger.update(
+            "events", run["row"], t_to=_moment(ev.get("to")), seconds=ev.get("seconds"),
+            found_by=ev.get("found_by"), peak_ratio=ev.get("peak_ratio"), key_pictures=ev.get("key_pictures"),
+            raw=json.dumps({**ev, "early": True, "early_to": round(run["to"], 3)}, ensure_ascii=False))
+        return True
+
+    def again(self, rows: list[dict]) -> bool:
+        """Whether a group holds an event that went on after an early look that did not call it real (or has not
+        answered yet): the whole event gets its own look whatever episode is open. After a real early look the
+        episode's rule decides (a new kind of thing, or the sampling time)."""
+        for r in rows:
+            if r.get("after_early"):
+                st = self.ledger.q("SELECT status, COALESCE(group_id, id) FROM events WHERE id=?", (r["after_early"],))
+                v = self.ledger.q("SELECT real FROM verdicts WHERE event_id=?", (st[0][1],)) if st else []
+                if (v and not v[0][0]) or (not v and st and st[0][0] == "queued"):
+                    return True
+        return False
 
     def take_over(self) -> None:
         """At the start: events the watcher before left waiting (it stopped between an event's arrival and its
@@ -391,7 +477,7 @@ class Diane:
             self._record(None, lead, vis, "vision gate")
             return
         ep = self.episodes.current(cam, g["t_from"], pc)
-        if ep and self.episodes.skip(ep, g["t_from"], vis, pc):
+        if ep and not self.again(rows) and self.episodes.skip(ep, g["t_from"], vis, pc):
             self.episodes.roll(ep, g, vis)
             self.ledger.update("events", lead, status="episode", reason=f"episode {ep['id']}")
             self._record(None, lead, vis, f"episode {ep['id']}")
@@ -494,7 +580,8 @@ class Diane:
                          f"{summary(vis['site_in'])}; elsewhere: {summary(vis['site_out'])}")
         for key, name in (("general", "YOLO26x (COCO)"), ("open", "YOLOE-26x looking for this camera's words")):
             if vis[key] is not None:
-                lines.append(f"- {name}, tracking a clip from 2 s before to 2 s after the event: "
+                lines.append(f"- {name}, tracking a clip from 2 s before "
+                             f"{'the event to now' if g.get('going_on') else 'to 2 s after the event'}: "
                              f"{track_summary(vis[key]['tracks'], g['region'], vis[key]['frames'])}")
         if vis["notes"]:
             lines.append(f"- missing: {'; '.join(vis['notes'])}")

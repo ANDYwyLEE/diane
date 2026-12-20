@@ -97,6 +97,8 @@ def describe(camera: str, cam_info: dict, group: dict, policy_cam: dict, sheet: 
         f"Event: {group['events']} motion record(s) over {max(0.0, group['t_to'] - t0):.1f} s; found by "
         f"{', '.join(sorted(group['found_by'])) or 'unknown'}; largest size ratio {group['peak_ratio'] or 'n/a'}; "
         f"key pictures that changed: {group['key_pictures']}; region {group.get('region') or 'none (sizes alone)'}.",
+        *(["The event still goes on: the pictures are of its beginning, up to now. Judge what they show so far."]
+          if group.get("going_on") else []),
         "",
         "Severity guide for this camera:",
         severity_guide(policy_cam),
@@ -138,7 +140,8 @@ def merge(camera: str, rows: list[dict]) -> dict:
          "t_from": min(r["t_from"] for r in rows), "t_to": max(r["t_to"] for r in rows),
          "found_by": {r["found_by"] for r in rows if r.get("found_by")},
          "peak_ratio": max((r["peak_ratio"] for r in rows if r.get("peak_ratio")), default=None),
-         "key_pictures": sum(r.get("key_pictures") or 0 for r in rows), "region": None, "region_at": None}
+         "key_pictures": sum(r.get("key_pictures") or 0 for r in rows), "region": None, "region_at": None,
+         "going_on": any(r.get("early") for r in rows)}      # an early look (watch.Diane.early)
     with_region = [r for r in rows if r.get("region") and r.get("region_at")]
     if with_region:
         last = max(with_region, key=lambda r: r["region_at"])

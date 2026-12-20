@@ -1065,6 +1065,134 @@ def test_events_left_waiting_by_a_stopped_watcher_are_looked_at_or_closed_at_the
     config.reload()
 
 
+def early_diane(toml: str = '[watch]\nearly_look_seconds = 3\n'):
+    import queue
+    import threading
+    from collections import defaultdict
+    from diane.episodes import Episodes
+    from diane.ledger import Ledger
+    from diane.policy import Policy
+    d = skip_diane(toml)
+    d.ledger, d.dry, d.stop = Ledger(), False, threading.Event()
+    d.policy, d.policy_lock, d.episodes = Policy(), threading.Lock(), Episodes(d.ledger)
+    d.pending, d.pending_lock, d.ready = defaultdict(list), threading.Lock(), queue.Queue()
+    d.running, d.running_lock = {}, threading.Lock()
+    return d
+
+
+def test_an_event_that_goes_on_is_looked_at_before_its_end(monkeypatch):
+    """A verdict came after the event's end record: 15 s after the start of the median event of the first site, a
+    minute after the start for a person who stayed (Sara ends an event 5 s after its last motion). With [watch]
+    early_look_seconds the stretch so far is looked at that long after the begin record."""
+    import json
+    import threading
+    import time
+    from diane import config
+    from diane.observer import describe, merge
+    timers = []
+    monkeypatch.setattr(threading, "Timer", lambda wait, fn, args=(): timers.append((wait, fn, args)) or
+                        type("T", (), {"start": lambda self: None, "daemon": True})())
+    d = early_diane()
+    now = time.time()
+
+    def moment(t):
+        return {"t": round(t, 3), "time": "x"}
+
+    def begin(t, **k):
+        return {"kind": "motion", "state": "begin", "t": t, "from": moment(t), "found_by": "pictures",
+                "region": "0.1,0.1,0.2,0.2", "region_at": moment(t), **k}
+
+    def end(t0, t1, **k):
+        return {"kind": "motion", "state": "end", "t": t1, "from": moment(t0), "to": moment(t1),
+                "seconds": round(t1 - t0, 1), "found_by": "both", "region": "0.1,0.1,0.2,0.2",
+                "region_at": moment(t0), "peak_ratio": 3.1, "key_pictures": 2, **k}
+
+    def row(i):
+        return dict(d.ledger.q("SELECT * FROM events WHERE id=?", (i,))[0])
+
+    def fire():
+        wait, fn, args = timers.pop(0)
+        fn(*args)
+        return wait
+
+    # 1. a short event: it ended before the early look's time; the end record is judged as ever
+    d.take("gate", begin(now - 1))
+    d.take("gate", end(now - 1, now - 0.5))
+    assert fire() == 3 and not d.running, "the early timer finds the event ended"
+    assert [r["status"] for r in map(row, (1,))] == ["queued"] and d.pending["gate"][0]["early"] is False
+    assert fire() == d.s.settle_seconds, "the end record waits for its neighbours as before"
+    d.pending["gate"].clear()
+
+    # 2. an event that goes on: looked at 3 s after its begin record, at once, as its beginning
+    t0 = now - 1
+    d.take("gate", begin(t0))
+    assert fire() == 3
+    early = d.pending["gate"][0]
+    assert early["early"] and d.ready.get_nowait() == "gate" and not timers, "no settle wait for an early look"
+    assert early["t_from"] == round(t0, 3) and abs(early["t_to"] - time.time()) < 2 and early["region"]
+    g = merge("gate", [early])
+    assert g["going_on"] and "still goes on" in describe("gate", {}, g, d.policy.camera("gate"), None, None)[0]["text"]
+    assert "still goes on" not in describe("gate", {}, {**g, "going_on": False}, d.policy.camera("gate"), None,
+                                           None)[0]["text"]
+    d.pending["gate"].clear()
+    # ... it ended within 2 s of that look: the look's row takes the end record's facts, nothing is looked at again
+    d.take("gate", end(t0, early["t_to"] + 1.5))
+    r = row(early["id"])
+    assert not d.pending["gate"] and not timers and d.ledger.q("SELECT COUNT(*) FROM events")[0][0] == 2
+    assert r["t_to"] == round(early["t_to"] + 1.5, 3) and r["found_by"] == "both" and r["key_pictures"] == 2
+    assert json.loads(r["raw"])["early"] is True
+
+    # 3. an event that went on after its early look: its end record is a row of its own, looked at as a whole
+    t0 = time.time() - 1
+    d.take("gate", begin(t0))
+    fire()
+    early = d.pending["gate"].pop()
+    d.ready.get_nowait()
+    d.take("gate", end(t0, early["t_to"] + 30))
+    whole = d.pending["gate"].pop()
+    assert whole["after_early"] == early["id"] and whole["early"] is False and fire() == d.s.settle_seconds
+    assert d.again([whole]), "the early look has not answered yet: the whole event is looked at"
+    d.ledger.update("events", early["id"], status="triaged")
+    vid = d.ledger.insert("verdicts", event_id=early["id"], camera="gate", model="m", real=0, created=time.time())
+    assert d.again([whole]), "the early look called it not real: the whole event is looked at, whatever episode"
+    d.ledger.update("verdicts", vid, real=1)
+    assert not d.again([whole]), "after a real early look the episode's rule decides"
+    assert not d.again([early]) and not d.again([{"id": 99}])
+
+    # 4. an early look that failed (no clip from Sara): the end record is an event like any other
+    t0 = time.time() - 1
+    d.take("gate", begin(t0))
+    fire()
+    early = d.pending["gate"].pop()
+    d.ledger.update("events", early["id"], status="error", reason="clip: failed")
+    d.take("gate", end(t0, early["t_to"] + 1))
+    assert d.pending["gate"].pop()["after_early"] is None and fire() == d.s.settle_seconds
+
+    # 5. the free rules judge the early record too; their no is not written (the end record's row says it)
+    d.policy.data["cameras"]["gate"] = {**d.policy.camera("gate"), "ignore": ["0,0,0.5,0.5"]}
+    before = d.ledger.q("SELECT COUNT(*) FROM events")[0][0]
+    t0 = time.time() - 1
+    d.take("gate", begin(t0))
+    fire()
+    assert not d.pending["gate"] and d.ledger.q("SELECT COUNT(*) FROM events")[0][0] == before
+    d.take("gate", end(t0, time.time()))
+    assert not d.pending["gate"] and not timers
+    last = d.ledger.q("SELECT status, reason FROM events ORDER BY id DESC LIMIT 1")[0]
+    assert tuple(last) == ("dropped", "in the ignored region 0,0,0.5,0.5")
+
+    # 6. an old begin record (Sara's follow began again) gets no early look; nor does any with the setting at 0
+    d.take("gate", begin(time.time() - 120))
+    assert not timers and not d.running
+    d0 = early_diane('[watch]\n')
+    assert d0.s.early_look_seconds == 0
+    d0.take("gate", begin(time.time() - 1))
+    assert not timers and not d0.running
+    d0.take("gate", end(time.time() - 1, time.time()))
+    assert len(d0.pending["gate"]) == 1 and fire() == d0.s.settle_seconds
+    (config.DATA / "diane.toml").unlink()
+    config.reload()
+
+
 def test_a_settings_file_that_is_not_toml_is_said_in_one_line():
     import subprocess
     import sys
