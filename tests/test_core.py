@@ -1509,6 +1509,8 @@ def early_diane(toml: str = '[watch]\nearly_look_seconds = 3\n'):
     d.policy, d.policy_lock, d.episodes = Policy(), threading.Lock(), Episodes(d.ledger)
     d.pending, d.pending_lock, d.ready = defaultdict(list), threading.Lock(), queue.Queue()
     d.running, d.running_lock = {}, threading.Lock()
+    from diane import config, notify
+    d.notifier = notify.Notifier(None, config.DATA)       # no channel, no first word
     return d
 
 
@@ -1880,6 +1882,180 @@ def test_sara_says_what_it_knows_so_far_of_an_event_that_goes_on(monkeypatch):
     assert sara.so_far("gate", 100.2) is None, "a camera of a Sara of before"
     monkeypatch.setattr(sara, "run", lambda args, timeout=60: [])
     assert sara.so_far("gate", 100.2) is None
+
+
+def test_the_local_models_word_goes_first_and_the_observers_follows(tmp_path):
+    """A verdict came 10 s after an event's start on the first site (3.3 s the wait of the early look, 2.4 s the clip
+    and the local models, 4.2 s the observer's answer), and people were told after a second look, later still. A
+    tracker that followed a living person was right in 65 of 66 looks: where a rule of the owner's asks for it, that
+    word goes out at once and the observer's follows."""
+    import threading
+    from types import SimpleNamespace
+    from diane import notify
+    from diane.detector import sure_of
+    d = early_diane()
+    sent = []
+
+    class Chat(notify.Channel):               # (the notifier keeps what a Telegram channel sent; this one does it)
+        chat = property(lambda self: "c-" + self.name)
+
+        def deliver(self, item):
+            sent.append((self.name, item.text, item.picture, item.reply_to, item.ref))
+            d.notifier.remember(self.chat, [100 + len(sent)], item.ref, self.name)
+            return [100 + len(sent)]
+    notify.CHANNELS["chat-test"] = Chat
+    try:
+        d.notifier = notify.Notifier({"channels": [{"type": "chat-test", "name": "owner", "replies": True},
+                                                   {"type": "chat-test", "name": "staff", "language": "fr"}],
+                                      "first_word": [{"cameras": ["door"], "what": ["person"]}]}, tmp_path, "ko")
+    finally:
+        del notify.CHANNELS["chat-test"]
+    d.s.language, d.first_last, d.first_denied, d.first_lock = "ko", {}, {}, threading.Lock()
+    d.info = lambda cam: {"name": "Reception"} if cam == "door" else {}
+    d.over_budget = lambda: False
+    d.say_in = lambda lines, lang: [f"({lang}) {x}" for x in lines]
+    full = tmp_path / "full.jpg"
+    full.write_bytes(b"x")
+
+    def track(**k):
+        return {"name": "person", "frames": 30, "conf": 0.86, "first": [0.1, 0.2, 0.1, 0.4],
+                "last": [0.5, 0.2, 0.1, 0.4], "moved": 0.4, "alive": True, **k}
+    assert sure_of([track()]) == ["person"] and sure_of([track(name="car"), track()]) == ["person", "vehicle"]
+    assert sure_of([track(conf=0.69)]) == sure_of([track(frames=4)]) == sure_of([track(alive=False)]) == []
+    assert sure_of([track(name="couch")]) == sure_of([track(first=[0, 0, 1, 1])]) == []
+    g = {"t_from": time.time() - 5, "t_to": time.time()}
+
+    def vis(*tracks):
+        return {"tracks_all": list(tracks), "best": None, "full": full}
+
+    def verdict(real, label, what="person"):
+        return SimpleNamespace(real=real, label=label, what=what, severity=1 if real else 0)
+
+    # 1. nothing sure, a camera no rule names, a real episode open, a dry run: no first word
+    assert d.first_word("door", g, vis(track(conf=0.5)), 1, None) is None
+    assert d.first_word("yard", g, vis(track()), 1, None) is None
+    assert d.first_word("door", g, vis(track()), 1, {"id": 3, "family": "real"}) is None
+    d.dry = True
+    assert d.first_word("door", g, vis(track()), 1, None) is None and not sent
+    d.dry = False
+    d.first_follow(None, "door", g, verdict(True, "x"), 5, {"id": 3})
+    assert not sent
+
+    # 2. a living person at the door, a false episode open: the line goes out with the picture, each channel in its
+    #    language; then the observer's label follows, as an answer where the channel answers
+    first = d.first_word("door", g, vis(track()), 31, {"id": 2, "family": "false"})
+    first["thread"].join(5)
+    assert first["kind"] == "person" and first["out"] == {"owner": "sent", "staff": "sent"}
+    assert sent == [("owner", "Reception: 방금 사람이 보였어요. 곧 이어서 알려 드릴게요.", str(full), None,
+                     {"first": 31, "camera": "door"}),
+                    ("staff", "Reception : une personne, à l'instant. La suite arrive.", str(full), None,
+                     {"first": 31, "camera": "door"})]
+    del sent[:]
+    d.first_follow(first, "door", g, verdict(True, "손님 두 명이 들어옴"), 40, {"id": 9})
+    ref = {"episode": 9, "look": 40, "camera": "door", "first": 31}
+    assert sent == [("owner", "손님 두 명이 들어옴", None, 101, ref), ("staff", "(fr) 손님 두 명이 들어옴", None, None, ref)]
+    assert d.notifier.about("c-owner", 101) == ref, "an answer to the first word in the chat finds the episode"
+    assert "door" not in d.first_denied
+
+    # 3. the observer takes it back: said so, and no first word from that camera for ten minutes
+    del sent[:]
+    assert d.first_word("door", g, vis(track()), 32, None) is None, "two looks at once: one first word"
+    d.first_last["door"] -= 61
+    first = d.first_word("door", g, vis(track()), 32, None)
+    d.first_follow(first, "door", g, verdict(False, "커튼의 그림자", "shadow"), 41, {"id": 10})
+    assert [x[1] for x in sent] == ["Reception: 방금 사람이 보였어요. 곧 이어서 알려 드릴게요.",
+                                    "Reception : une personne, à l'instant. La suite arrive.",
+                                    "다시 보니 아니에요. 커튼의 그림자", "En regardant mieux : non. (fr) 커튼의 그림자"]
+    d.first_last["door"] -= 61
+    assert d.first_word("door", g, vis(track()), 33, None) is None
+    d.first_denied["door"] -= 601
+    del sent[:]
+
+    # 4. the observer could not look: a plain line; the first message stays about its event; ten minutes as well
+    first = d.first_word("door", g, vis(track()), 34, None)
+    d.first_follow(first, "door", g)
+    assert [x[1] for x in sent][2:] == ["이번에는 자세히 보지 못했어요.", "Je n'ai pas pu regarder de plus près cette fois."]
+    assert sent[2][4] == {"first": 34, "camera": "door"}
+    d.first_last["door"] -= 61
+    assert d.first_word("door", g, vis(track()), 35, None) is None
+
+    # 5. what follows never fails the look: a channel that breaks is an answer, an error inside is logged
+    d.first_last["door"], d.first_denied["door"] = 0, 0
+    d.info = lambda cam: {"name": "rtsp://somewhere"}             # an address is never a name
+    first = d.first_word("door", g, vis(track()), 36, None)
+    first["thread"].join(5)
+    assert sent[-2][1].startswith("door: ")
+    d.notifier.adopt = lambda *a: 1 / 0
+    d.first_follow(first, "door", g, verdict(True, "x"), 42, {"id": 11})
+
+
+def test_a_look_says_its_first_word_before_the_observer_is_asked(tmp_path, monkeypatch):
+    """The whole look with a first-word rule for the door: the line is out before the observer is asked, the
+    observer's label follows, the first message is about the look's episode, and the look after it (the episode
+    is open and real) says nothing."""
+    import threading
+    from types import SimpleNamespace
+    from diane import notify, watch
+    d = early_diane()
+    order = []
+
+    class Chat(notify.Channel):
+        chat = "c1"
+
+        def deliver(self, item):
+            order.append(("sent", item.text))
+            d.notifier.remember(self.chat, [len(order)], item.ref, self.name)
+            return [len(order)]
+    notify.CHANNELS["chat-test"] = Chat
+    try:
+        d.notifier = notify.Notifier({"channels": [{"type": "chat-test", "name": "owner"}],
+                                      "first_word": [{"cameras": ["door"]}]}, tmp_path)
+    finally:
+        del notify.CHANNELS["chat-test"]
+    d.first_last, d.first_denied, d.first_lock = {}, {}, threading.Lock()
+    d.info, d.over_budget, d.operator, d.session = lambda cam: {"name": "Door"}, lambda: False, None, None
+    d.observer = SimpleNamespace(name="m")
+    sheet = tmp_path / "sheet.jpg"
+    sheet.write_bytes(b"x")
+    person = {"name": "person", "frames": 30, "conf": 0.9, "first": [0.1, 0.2, 0.1, 0.4], "last": [0.5, 0.2, 0.1, 0.4],
+              "moved": 0.4, "alive": True}
+    vis = {"full": sheet, "site_in": [], "site_out": [], "general": {"tracks": [person]}, "open": None, "own": None,
+           "tracks_all": [person], "notes": [], "text": "", "clip": None, "best": None, "clip_from": None}
+    d.see = lambda cam, g, pc, folder, stem: dict(vis, notes=[])
+
+    def pictures(*a, **k):
+        for _ in range(200):                      # (the first word goes from a thread of its own)
+            if order:
+                break
+            time.sleep(0.01)
+        return sheet, None, []
+    d.pictures = pictures
+    monkeypatch.setattr(watch, "describe", lambda *a, **k: [{"type": "text", "text": "the event"}])
+
+    def judge(model, content):
+        order.append(("asked", ""))
+        return (SimpleNamespace(real=True, what="person", label="a guest comes in", count=1, severity=1,
+                                confidence=0.9, reason="", escalate=False),
+                SimpleNamespace(usage=SimpleNamespace(input_tokens=1, output_tokens=1), ms=10, cost=0.0, model="m"))
+    monkeypatch.setattr(watch, "judge", judge)
+
+    def row(t):
+        d.take("door", {"kind": "motion", "state": "end", "t": t + 4, "from": {"t": t, "time": "x"},
+                        "to": {"t": t + 4, "time": "x"}, "seconds": 4.0, "found_by": "both",
+                        "region": "0.1,0.1,0.5,0.5", "region_at": {"t": t + 1, "time": "x"}, "peak_ratio": 400.0,
+                        "key_pictures": 3})
+        return d.pending["door"].pop()
+    first = row(time.time() - 10)
+    d.look("door", [first])
+    assert order == [("sent", "Door: a person, just now. More in a moment."), ("asked", ""),
+                     ("sent", "a guest comes in")]
+    ep = d.episodes.open[("door", "real")]
+    assert d.notifier.about("c1", 1) == d.notifier.about("c1", 3) != None
+    assert d.notifier.about("c1", 1)["episode"] == ep["id"] and d.notifier.about("c1", 1)["first"] == first["id"]
+    d.first_last.clear()
+    monkeypatch.setattr(d, "again", lambda rows: True)            # (looked at, whatever the episode's sampling)
+    d.look("door", [row(time.time() - 3)])
+    assert order[3:] == [("asked", "")], "an open real episode: no first word again"
 
 
 def test_saras_seconds_say_whether_a_key_picture_showed_the_event(monkeypatch):

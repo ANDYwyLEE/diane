@@ -218,6 +218,14 @@ model: `[models.chat]`, else the operator's). With an agent you already have as 
    morning message) instead. `video` sends the clip with the picture as one album. What follows an earlier message
    (an episode's end, an answer in a group) comes as a new message, not as a reply quoting it: `replies = true` on a
    channel and `group_replies = true` in `[chat]` quote, which helps only a busy group.
+   **A first word** (`[[notify.first_word]]`, off until a rule names a camera): where the owner wants to hear at
+   once that someone is there, a short line with the picture goes out as soon as the local object models followed a
+   living person or vehicle in the event's clip, before the observer has looked; the observer's line follows some
+   seconds later, or says that it was not so (then that camera gets no first word for ten minutes). A rule names
+   `cameras`, and may name `what` (`person`, `vehicle`), `hours` and `channels`; a channel's `min_severity`, the
+   quiet hours and `skip` do not apply to a first word, so ask the owner for which cameras and hours they want it.
+   One real episode gets one first word. Set `[watch] early_look_seconds` for those cameras too, or the first word
+   waits for the event's end.
 4. The people Diane may meet go in a private file (`[chat] people_file`, chmod 600 on Linux and macOS): name, role,
    language, Telegram id. Only the owners (`[chat] owners_file`) may correct Diane from a chat.
 

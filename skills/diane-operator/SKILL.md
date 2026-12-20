@@ -133,6 +133,9 @@ Write the answers in your notes, in the owner's words; they are the owner's, not
 - How people should hear from you: the language of each channel, how short, replies quoted or not.
 - Whether, in the first days, reports go to the owner alone before a staff group hears anything.
 - What is routine here (pets, vehicles, machines, people at work) and what they want to hear at once.
+- Whether some camera should say a first word: a short line with the picture the moment the local object
+  models follow a person or a vehicle there, seconds before your or the observer's word
+  (`[[notify.first_word]]`: by camera, kind and hours; `docs/INSTALL.md`, 5). Only where the owner asks for it.
 - Where tests and trials go (the owner's private chat, unless they say otherwise).
 
 ## Running it

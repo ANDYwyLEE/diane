@@ -44,6 +44,9 @@ WORDS = {
         "chat_look_which": "Which camera? {cameras}",
         "chat_voice_off": "Voice messages are not set up on this Diane ([chat] voice).",
         "chat_voice_failed": "The voice message could not be heard (Diane's log says why).",
+        "first_person": "{camera}: a person, just now. More in a moment.",
+        "first_vehicle": "{camera}: a vehicle, just now. More in a moment.",
+        "first_not": "Looked closer: not that. {label}", "first_failed": "I could not look closer this time.",
         "chat_help": "I am Diane, I watch the cameras. Ask me in words (in a group: start with {names}, mention me "
             "or reply to one of my messages), by voice, or with a photo. Reply to an alert to ask about it or to "
             "correct me.\n/today  today's real episodes\n/look CAMERA  a picture now\n/cameras  the cameras",
@@ -74,6 +77,9 @@ WORDS = {
         "chat_look_which": "어느 카메라요? {cameras}",
         "chat_voice_off": "이 Diane에는 음성 메시지가 설정되어 있지 않습니다([chat] voice).",
         "chat_voice_failed": "음성 메시지를 알아듣지 못했습니다(이유는 Diane 로그에).",
+        "first_person": "{camera}: 방금 사람이 보였어요. 곧 이어서 알려 드릴게요.",
+        "first_vehicle": "{camera}: 방금 차량이 보였어요. 곧 이어서 알려 드릴게요.",
+        "first_not": "다시 보니 아니에요. {label}", "first_failed": "이번에는 자세히 보지 못했어요.",
         "chat_help": "저는 카메라를 지켜보는 Diane입니다. 글, 음성, 사진으로 물어보세요(그룹에서는 {names}(으)로 "
             "시작하거나, 저를 멘션하거나, 제 메시지에 답장). 알림에 답장하면 그 사건에 대해 묻거나 바로잡을 수 "
             "있습니다.\n/today  오늘의 진짜 사건\n/look 카메라  지금 사진\n/cameras  카메라 목록",
@@ -108,6 +114,10 @@ WORDS = {
         "chat_look_which": "Quelle caméra ? {cameras}",
         "chat_voice_off": "Les messages vocaux ne sont pas configurés sur cette Diane ([chat] voice).",
         "chat_voice_failed": "Le message vocal n'a pas pu être compris (le journal de Diane dit pourquoi).",
+        "first_person": "{camera} : une personne, à l'instant. La suite arrive.",
+        "first_vehicle": "{camera} : un véhicule, à l'instant. La suite arrive.",
+        "first_not": "En regardant mieux : non. {label}",
+        "first_failed": "Je n'ai pas pu regarder de plus près cette fois.",
         "chat_help": "Je suis Diane, je surveille les caméras. Posez-moi vos questions par écrit (dans un groupe : "
             "commencez par {names}, mentionnez-moi ou répondez à un de mes messages), par message vocal ou avec "
             "une photo. Répondez à une alerte pour en savoir plus.\n/today  les épisodes réels du jour\n"

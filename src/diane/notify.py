@@ -66,7 +66,7 @@ TEXTS = {
 
 @dataclass
 class Item:
-    kind: str                       # "episode" | "incident" | "test"
+    kind: str                       # "episode" | "incident" | "test" | "first" (a first word and what follows it)
     camera: str
     title: str                      # one line (the label), in the owner's language
     text: str = ""                  # two or three sentences (the report)
@@ -87,6 +87,7 @@ class Item:
                                     # no title); the title stays for digests and records
 
 
+FIRST_KINDS = ("person", "vehicle")    # what a first word can be about (detector.sure_of)
 PART_OUT = "after a part went out"     # a NotifyError's head when a message in several calls failed after the first
 
 
@@ -710,6 +711,22 @@ class Notifier:
             ch.sleep = sleep
             names.add(name)
             self.channels.append(ch)
+        # [[notify.first_word]]: where a short line goes out at once on the local models' word (Notifier.first_word)
+        self.first: list[dict] = []
+        for r in cfg.get("first_word") or []:
+            if not isinstance(r, dict):
+                continue
+            cams, what, chans = (([v] if isinstance(v, str) else list(v or [])) for v in
+                                 (r.get("cameras"), r.get("what"), r.get("channels")))
+            hours = parse_span(r.get("hours"))
+            unknown = [n for n in chans if n not in names]
+            if not cams or (r.get("hours") and hours is None) or unknown or set(what) - set(FIRST_KINDS):
+                log.warning("notify: a first_word rule is left out (it needs cameras; what is of %s; hours are like "
+                            "23:00-07:00; channels are names of channels here): %s", ", ".join(FIRST_KINDS),
+                            {k: r.get(k) for k in ("cameras", "what", "hours", "channels")})
+                continue
+            self.first.append({"cameras": cams, "what": what or list(FIRST_KINDS), "hours": hours,
+                               "channels": chans or None})
 
 
     @property
@@ -745,6 +762,72 @@ class Notifier:
             except Exception as e:
                 out[ch.name] = "error: " + ch.mask(f"{type(e).__name__}: {e}")[:200]
         return out
+
+    def first_word(self, camera: str, kinds: list[str], now: float | None = None) -> tuple[str, list[str]] | None:
+        """Whether a first word goes out for what the local models are sure of at this camera (kinds, the first
+        that a rule asks for): (the kind, the names of the channels), by the [[notify.first_word]] rules: `cameras`
+        (needed: a first word is asked for by camera), `what` (person, vehicle; left out: both), `hours` (left out:
+        any hour), `channels` (left out: every automatic channel). None when no rule asks. Such a line comes before
+        anything is judged: a channel's severity, quiet hours and skip rules do not apply to it; its rule is the
+        owner's word for that camera."""
+        now = time.time() if now is None else now
+        for kind in kinds:
+            names: list[str] = []
+            for r in self.first:
+                if camera in r["cameras"] and kind in r["what"] and \
+                        (r["hours"] is None or in_span(r["hours"], _minute(now))):
+                    names += r["channels"] if r["channels"] is not None else [c.name for c in self.channels if c.auto]
+            names = list(dict.fromkeys(names))
+            if names:
+                return kind, names
+        return None
+
+    def send_only(self, names: list[str], item: Item) -> dict[str, str]:
+        """The item now on the channels of these names, each in its language, whatever its severity, the hour or
+        the channel's own rules: "sent" or "error: <reason>" for each. Never raises."""
+        out: dict[str, str] = {}
+        for name in names:
+            ch = self.channel(name)
+            if ch is None:
+                out[name] = f"error: no channel {name}"
+                continue
+            try:
+                out[name] = self._deliver(ch, ch.deliver, ch.localized(item))
+            except Exception as e:
+                out[name] = "error: " + ch.mask(f"{type(e).__name__}: {e}")[:200]
+        return out
+
+    def follow(self, names: list[str], item: Item) -> dict[str, str]:
+        """What follows a first word, on the channels that got it: at once, as an answer to the first message
+        about the item's episode where the channel answers so (replies = true). Never raises."""
+        out: dict[str, str] = {}
+        for name in names:
+            ch = self.channel(name)
+            if ch is None:
+                continue
+            try:
+                it, first = ch.localized(item), self.thread_of(ch, item)
+                out[name] = self._deliver(ch, ch.deliver, replace(it, reply_to=first) if first and ch.replies else it)
+            except Exception as e:
+                out[name] = "error: " + ch.mask(f"{type(e).__name__}: {e}")[:200]
+        return out
+
+    def adopt(self, old: dict, ref: dict) -> None:
+        """The messages kept as about `old` are about `ref` from now on (a first word names its event; once the
+        event has an episode, a follow-up finds the first message by it, and a person's answer to it in a chat
+        finds the episode)."""
+        try:
+            with self._lock:
+                lines = self.sent_path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return
+        for ln in lines:
+            try:
+                rec = json.loads(ln)
+            except ValueError:
+                continue
+            if rec.get("ref") == old and rec.get("chat") and rec.get("ids"):
+                self.remember(rec["chat"], rec["ids"], ref, rec.get("channel") or "")
 
     def wants(self, item: Item) -> bool:
         """Whether some automatic channel would take the item now or hold it (before paying for a translation)."""

@@ -16,7 +16,7 @@ from pathlib import Path
 from . import asks, chat, config, llm, media, notify, report, sara, saracfg, session, translate, wake, words
 from .episodes import Episodes, plain_label
 from .detector import (FIXED_WINDOW_S, Vision, anything_found, default_vocab, fixed_names, mark_fixed,
-                       split_by_region, summary, track_summary, track_zoom, zoom_moment, zoom_track)
+                       split_by_region, summary, sure_of, track_summary, track_zoom, zoom_moment, zoom_track)
 from .ledger import Ledger
 from .policy import Policy, parse_region
 from .operator import Operator
@@ -44,6 +44,9 @@ PLAYED = "cameras-played.json"    # in DATA: the watched cameras that played at 
 REPEAT_S = 3 * 3600      # a thing told from a camera is not told again from there for this long, unless urgent
 EARLY_TAIL_S = 2.0        # an event that ended within this of its early look was seen whole (Diane.ended)
 EARLY_STALE_S = 30.0      # a begin record older than this (Sara's follow started again) gets no early look
+FIRST_AGAIN_S = 600.0     # after a first word that the observer took back or could not check: none from that
+                          # camera for this long
+FIRST_GAP_S = 60.0        # and never two from a camera within this (two looks at once; the seconds until the verdict)
 EARLY_AGAIN_S = (2.0,) * 4  # an early look that waits for a key picture to show the event tries again after these
 LONG_CLIP_S = 30.0        # the clip of an event this long goes to the second vision server (detector.Vision): on
                           # the first, both trackers on a 3.4-minute clip took 51 s while three other cameras' looks
@@ -106,6 +109,9 @@ class Diane:
         self.session = None if dry else wake.Wake(self.s) if self.s.session_wake or self.s.session_listen else \
             session.Session(self.s) if self.s.session else None
         self.wake_why: dict[int, dict] = {}     # look -> why it goes to the outside agent (the wake's `why`)
+        self.first_last: dict[str, float] = {}      # camera -> when its last first word went
+        self.first_denied: dict[str, float] = {}    # camera -> when the observer took one back or could not check it
+        self.first_lock = threading.Lock()
         self.started = time.time()
         self.pending_lock = threading.Lock()
         self.ready: queue.Queue[str] = queue.Queue()               # cameras with something waiting
@@ -570,17 +576,20 @@ class Diane:
             self._record(None, lead, vis, f"episode {ep['id']}")
             self.second(cam, g, ep["family"] == "real")     # counted unseen among false causes: as if not real
             return
+        first = self.first_word(cam, g, vis, lead, ep)
         sheet, zoom, more = self.pictures(cam, g, stem, vis["full"], track_zoom(vis["tracks_all"], g["region"]),
                                           zoom_moment(zoom_track(vis["tracks_all"], g["region"]), vis.get("clip_from")))
         vis["notes"] += more
         if sheet is None and zoom is None:
             self.ledger.update("events", lead, status="expired", reason="; ".join(vis["notes"])[:300])
             media.drop_clip(vis.get("clip"))
+            self.first_follow(first, cam, g)
             return
         if self.dry or self.over_budget():
             status = "dry" if self.dry else "over_budget"
             self.ledger.update("events", lead, status=status)
             self._record(None, lead, vis, f"{status}; sheet={sheet or ''}; zoom={zoom or ''}")
+            self.first_follow(first, cam, g)
             return
         content = describe(cam, self.info(cam), g, pc, sheet, zoom)
         content.insert(1, {"type": "text", "text": vis["text"]})
@@ -588,6 +597,7 @@ class Diane:
             v, r = judge(self.observer, content)
         except llm.AskError as e:
             self.ledger.add_spend(e.model or self.observer.name, "triage", e.usage, e.cost)
+            self.first_follow(first, cam, g)
             raise
         usage, ms, cost = r.usage, r.ms, r.cost
         self.ledger.add_spend(r.model, "triage", usage, cost)
@@ -624,6 +634,102 @@ class Diane:
             self.ledger.update("episodes", ep["id"], verified=1)
         elif v.severity >= self.s.verify_min_severity or v.escalate:
             self.ledger.update("verdicts", vid, unverified=why or "no local evidence, unsure")
+        self.first_follow(first, cam, g, v, vid, ep)        # (last: a second look is on its way by now)
+
+    # -- the first word ([[notify.first_word]])
+    def first_word(self, cam: str, g: dict, vis: dict, lead: int, ep: dict | None) -> dict | None:
+        """A short line at once on the local models' word alone, before the observer is asked: "Reception: a
+        person, just now. More in a moment.", with the picture. On the first site a verdict came 10 s after an
+        event's start with the early look (3.3 s the wait, 2.4 s the clip and the local models, 4.2 s the
+        observer's answer), and what people were sent came after a second look, later still; a tracker that
+        followed a living person was right in 65 of 66 looks (detector.sure_of). Only where a rule of the owner's
+        asks for it (Notifier.first_word: by camera, kind, hours), not while a real episode of the camera is open
+        (one happening, one first word), and not for FIRST_AGAIN_S after the observer took one back or could not
+        check it. Sent from a thread of its own: the observer is not kept waiting. What comes back goes to
+        Diane.first_follow."""
+        if not self.notifier.first or self.dry or (ep is not None and ep["family"] == "real"):
+            return None
+        kinds, now = sure_of(vis["tracks_all"]), time.time()
+        if not kinds or self.over_budget():
+            return None
+        want = self.notifier.first_word(cam, kinds, now)
+        if want is None:
+            return None
+        with self.first_lock:
+            if (now - self.first_denied.get(cam, 0.0) < FIRST_AGAIN_S
+                    or now - self.first_last.get(cam, 0.0) < FIRST_GAP_S):
+                return None
+            self.first_last[cam] = now
+        kind, names = want
+        place = self.info(cam).get("name")
+        place = place if isinstance(place, str) and place.strip() and "://" not in place else cam
+        langs = {ch.language for ch in map(self.notifier.channel, names) if ch is not None} | {self.s.language}
+        said = {lang: words.w(f"first_{kind}", lang, camera=place) for lang in langs}
+        best = (vis.get("best") or {}).get("path")
+        item = notify.Item(kind="first", camera=cam, title=said[self.s.language], text=said[self.s.language],
+                           said=True, t_start=g["t_from"], t_end=g["t_to"], what=[kind],
+                           picture=best if best and Path(best).exists() else str(vis["full"]) if vis["full"] else None,
+                           texts={lang: {"title": t, "text": t} for lang, t in said.items()},
+                           ref={"first": lead, "camera": cam})
+        first = {"kind": kind, "names": names, "lead": lead, "out": {}}
+
+        def send():
+            first["out"] = self.notifier.send_only(names, item)
+            log.info("first word %s: %s, %.1f s after the start: %s", cam, kind, time.time() - g["t_from"],
+                     first["out"])
+        first["thread"] = threading.Thread(target=send, name="first-word", daemon=True)
+        first["thread"].start()
+        return first
+
+    def first_follow(self, first: dict | None, cam: str, g: dict, v=None, vid: int | None = None,
+                     ep: dict | None = None) -> None:
+        """What follows a first word, on the channels that got it: the observer's label when the thing is real;
+        that it was not so, with the label, when not; a plain line when the observer could not look (v None); in
+        both of these no first word from that camera for FIRST_AGAIN_S. The first message is about the look's
+        episode from now on: a later word on the episode can answer it, and a person's answer to it finds the
+        episode. Never raises: the look is done by now."""
+        if first is None:
+            return
+        try:
+            self._first_follow(first, cam, g, v, vid, ep)
+        except Exception as e:
+            log.exception("first word %s: what follows it: %s", cam, e)
+
+    def _first_follow(self, first: dict, cam: str, g: dict, v, vid: int | None, ep: dict | None) -> None:
+        if v is None or not v.real:
+            self.first_denied[cam] = time.time()
+        first["thread"].join(60)
+        names = [n for n, out in first["out"].items() if out == "sent"]
+        if not names:
+            return
+        old = {"first": first["lead"], "camera": cam}
+        ref = {"episode": ep["id"], "look": vid, "camera": cam, "first": first["lead"]} if ep else old
+        if ep:
+            self.notifier.adopt(old, ref)
+        site = self.s.language
+        langs = {ch.language for ch in map(self.notifier.channel, names) if ch is not None} | {site}
+        labels = {site: v.label if v is not None else ""}
+        for lang in langs - {site}:                   # the observer wrote its label in the site's language
+            t = self.say_in([labels[site]], lang) if labels[site] else None
+            labels[lang] = t[0] if t else labels[site]
+        said = {lang: words.w("first_failed", lang) if v is None else label if v.real else
+                words.w("first_not", lang, label=label) for lang, label in labels.items()}
+        item = notify.Item(kind="first", camera=cam, title=said[site], text=said[site], said=True,
+                           severity=int(v.severity) if v is not None else 0, t_start=g["t_from"], t_end=g["t_to"],
+                           what=[v.what] if v is not None and v.what else [], thread=True, ref=ref,
+                           texts={lang: {"title": t, "text": t} for lang, t in said.items()})
+        out = self.notifier.follow(names, item)
+        log.info("first word %s followed (%s): %s", cam, "no look" if v is None else "real" if v.real else
+                 "taken back", out)
+
+    def say_in(self, lines: list[str], lang: str) -> list[str] | None:
+        """lines in lang, by the operator's model, by the observer's when it cannot; None when neither could."""
+        for m in ((self.operator.model if self.operator and not self.operator_over_budget() else None),
+                  self.observer):
+            t = translate.translate(m, lines, lang, self.ledger, source=self.s.language) if m is not None else None
+            if t:
+                return t
+        return None
 
     def see(self, cam: str, g: dict, pc: dict, d: Path, stem: str) -> dict:
         """The middle tier: the camera's model for stills (its own, the site's or the general one:
@@ -1003,15 +1109,11 @@ class Diane:
         langs = self.notifier.languages() - {self.s.language}
         if not langs or self.dry or not self.notifier.wants(item):
             return item
-        models = [m for m in ((self.operator.model if self.operator and not self.operator_over_budget() else None),
-                              self.observer) if m is not None]
         texts = {}
         for lang in sorted(langs):
-            for m in models:
-                t = translate.translate(m, [item.title, item.text or ""], lang, self.ledger, source=self.s.language)
-                if t:
-                    texts[lang] = {"title": t[0], "text": t[1]}
-                    break
+            t = self.say_in([item.title, item.text or ""], lang)
+            if t:
+                texts[lang] = {"title": t[0], "text": t[1]}
         return notify.replace(item, texts=texts or None)
 
     def morning_words(self, items: list[notify.Item], language: str, now: float):
@@ -1312,8 +1414,8 @@ class Diane:
                 eid, cam = ref.get("episode"), ref.get("camera")
             except (ValueError, TypeError, AttributeError):
                 continue
-            if rec.get("channel") not in auto or not eid or not cam or t <= now - REPEAT_S:
-                continue
+            if rec.get("channel") not in auto or not eid or not cam or t <= now - REPEAT_S or ref.get("first"):
+                continue                              # (a first word and what followed it: no word of that weight)
             n += 1
             ep = self.ledger.q("SELECT status, severity FROM episodes WHERE id=?", (eid,))
             inc = self.ledger.second_look(ref["look"]) if ref.get("look") else None

@@ -308,6 +308,27 @@ def anything_found(site_in: list[dict], tracks: list[dict], region: str | None, 
                for t in tracks)
 
 
+# What the local models are sure of by themselves, for a first word before the observer has looked (Diane.first_word).
+# Measured on the first site's ledger, a day of looks after the trackers began to say "alive" (635 looks): a living
+# track named person at 0.7 or more over 5 pictures or more stood in 66 looks; the observer called 65 of them a
+# person, 1 another real thing, none nothing real; of the observer's 75 person looks it stood in 65. Vehicles 4 of 4.
+# (The observer reads the trackers' lines, so the two are not independent; a still's detection alone said less: 17
+# of the 75.)
+FIRST_CONF = 0.7
+FIRST_FRAMES = 5
+FIRST_NAMES = {"person": {"person"},
+               "vehicle": {"car", "truck", "bus", "van", "motorcycle", "bicycle", "tractor", "vehicle"}}
+
+
+def sure_of(tracks: list[dict], conf: float = FIRST_CONF, frames: int = FIRST_FRAMES) -> list[str]:
+    """The kinds ("person", "vehicle") of which a tracker followed a living thing surely enough to say so before
+    the observer looks, a person first; [] when none."""
+    names = {str(t.get("name") or "").lower() for t in tracks
+             if alive(t) and t["conf"] >= conf and t["frames"] >= frames
+             and not whole(t["first"]) and not whole(t["last"])}
+    return [kind for kind, known in FIRST_NAMES.items() if names & known]
+
+
 def zoom_track(tracks: list[dict], region: str | None = None, min_conf: float = 0.3) -> dict | None:
     """The track the zoom picture is about: the longest one that travelled; when nothing travelled, the one that
     stayed and stirred the longest, where Sara gave no region (motion found by sizes) or the track lies in it (a

@@ -165,6 +165,17 @@ digest_at = "07:30"               # what was held in the quiet hours goes as one
 # chat_id_file = "~/.config/diane/telegram.owner"
 # auto = false
 
+# A first word: where the owner wants to hear at once that someone is there (a front door, a gate at night), a
+# short line with the picture goes out as soon as the local object models followed a living person or vehicle in the
+# event's clip, before the observer has looked ("Reception: a person, just now. More in a moment."); the observer's
+# one line follows some seconds later, or that it was not so. Asked for by camera; a channel's min_severity, quiet
+# hours and skip rules do not apply to it. It needs the local object models (venv-detect: docs/INSTALL.md, 2).
+# [[notify.first_word]]
+# cameras = ["front_door"]
+# what = ["person"]               # person, vehicle; left out: both
+# hours = "22:00-07:00"           # left out: at any hour
+# channels = ["owner"]            # left out: every channel that hears by itself (not those with auto = false)
+
 # Any other messenger: a command that gets one JSON object on its standard input (kind, camera, title, text,
 # severity, time, picture, video, urgent): ntfy, Slack, e-mail, a webhook with curl.
 # [[notify.channels]]

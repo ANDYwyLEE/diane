@@ -600,3 +600,52 @@ def test_a_video_goes_with_its_shape_length_and_a_thumbnail(tmp_path, stub, toke
     bad = tmp_path / "bad.mp4"
     bad.write_bytes(b"\x00\x00\x00\x18ftypmp42")
     assert notify.video_facts(bad) == ({}, {})
+
+
+def test_a_first_word_goes_where_its_rule_asks_and_what_follows_answers_it(tmp_path, stub, token):
+    """[[notify.first_word]]: a short line on the local models' word, before anything is judged. The channel takes
+    only severity 3 at once, keeps quiet at night and skips the gate's vehicles: none of that applies to a first
+    word, which has a rule of its own, by camera, kind and hours."""
+    cfg = {**NIGHT, "channels": [tg(stub, min_severity=3, replies=True,
+                                    skip=[{"camera": "gate", "what": ["vehicle"], "urgent": True}]),
+                                 tg(stub, name="staff", chat_id="77", auto=False, language="fr")],
+           "first_word": [{"cameras": ["door"], "what": ["person"]},
+                          {"cameras": "gate", "hours": "22:00-06:00", "channels": ["staff", "owner"]}]}
+    n = Notifier(cfg, tmp_path / "state", "ko")
+    assert n.first_word("door", ["person", "vehicle"], at(12)) == ("person", ["owner"])     # the automatic channels
+    assert n.first_word("door", ["vehicle"], at(12)) is None and n.first_word("yard", ["person"], at(12)) is None
+    assert n.first_word("gate", ["vehicle"], at(12)) is None, "its hours"
+    assert n.first_word("gate", ["person", "vehicle"], at(23)) == ("person", ["staff", "owner"])
+    assert n.first_word("gate", ["vehicle"], at(2)) == ("vehicle", ["staff", "owner"])
+    said = Item("first", "gate", "대문: 방금 차량이 보였어요.", "대문: 방금 차량이 보였어요.", said=True, what=["vehicle"],
+                picture=pic(tmp_path, "car.jpg"), ref={"first": 31, "camera": "gate"},
+                texts={"fr": {"title": "Portail : un véhicule.", "text": "Portail : un véhicule."}})
+    assert n.send_only(["staff", "owner", "nobody"], said) == {"staff": "sent", "owner": "sent",
+                                                               "nobody": "error: no channel nobody"}
+    staff, owner = stub.calls[-2], stub.calls[-1]
+    assert staff["method"] == owner["method"] == "sendPhoto"
+    assert staff["fields"]["caption"] == "Portail : un véhicule." and owner["fields"]["caption"] == said.text
+    # the event has an episode now: the first message is about it, and what follows answers it where replies are on
+    ref = {"episode": 9, "look": 40, "camera": "gate", "first": 31}
+    n.adopt({"first": 31, "camera": "gate"}, ref)
+    assert n.about("4242", 1) == ref and n.about("77", 1) == ref
+    then = Item("first", "gate", "배달 차량이 들어옴", "배달 차량이 들어옴", said=True, severity=1, what=["vehicle"],
+                thread=True, ref=ref, texts={"fr": {"title": "Une camionnette entre", "text": "Une camionnette entre"}})
+    assert n.follow(["staff", "owner"], then) == {"staff": "sent", "owner": "sent"}
+    staff, owner = stub.calls[-2]["json"], stub.calls[-1]["json"]
+    assert staff["text"] == "Une camionnette entre" and "reply_parameters" not in staff
+    assert owner["text"] == "배달 차량이 들어옴" and owner["reply_parameters"]["message_id"] == 1
+    assert n.told_in(9) == [("4242", n.told_in(9)[0][1])], "the automatic channel's chat heard of the episode"
+
+
+def test_a_first_word_rule_that_cannot_be_read_is_left_out(tmp_path, stub, token, caplog):
+    cfg = {"channels": [tg(stub)], "first_word": [{"what": ["person"]}, {"cameras": ["a"], "what": ["cat"]},
+                                                  {"cameras": ["a"], "hours": "night"},
+                                                  {"cameras": ["a"], "channels": ["nobody"]}, "door",
+                                                  {"cameras": ["a"]}]}
+    with caplog.at_level(logging.WARNING, logger="diane"):
+        n = Notifier(cfg, tmp_path)
+    assert n.first == [{"cameras": ["a"], "what": ["person", "vehicle"], "hours": None, "channels": None}]
+    assert caplog.text.count("a first_word rule is left out") == 4
+    assert Notifier({"channels": [tg(stub)]}, tmp_path).first == []
+
