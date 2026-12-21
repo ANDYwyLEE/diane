@@ -618,7 +618,7 @@ class Diane:
         self.early(cam, t, again=False, look_now=True)
 
     # -- the ground inside an entrance ([watch.ground], src/diane/ground.py)
-    def ground_watch(self, cam: str, corners: list) -> None:
+    def ground_watch(self, cam: str, corners: ground.Ground) -> None:
         """A thread for one camera: a look at its ground every few seconds for as long as Diane runs. A computer that
         is slow to answer (its GPU taken by another program) is asked less often: the cameras' looks go first."""
         w, failed = ground.Watch(corners), None
@@ -690,14 +690,14 @@ class Diane:
         for key in ("general", "open", "own"):
             if vis.get(key) is None:
                 continue
-            out = [t for t in vis[key]["tracks"] if ground.outside(ground.track_boxes(t), corners, ignored)]
+            out = [t for t in vis[key]["tracks"] if ground.outside(t["name"], ground.track_boxes(t), corners, ignored)]
             vis[key]["tracks"] = [t for t in vis[key]["tracks"] if t not in out]
             best = vis[key].get("best")
             if best and best.get("track") in [t["id"] for t in out]:
                 Path(best["path"]).unlink(missing_ok=True)
                 vis[key]["best"] = None
             gone += [t["name"] for t in out if alive(t)]
-        out = [d for d in vis["site_in"] if ground.outside([d["box"]], corners, ignored)]
+        out = [d for d in vis["site_in"] if ground.outside(d["name"], [d["box"]], corners, ignored)]
         vis["site_in"] = [d for d in vis["site_in"] if d not in out]
         vis["site_out"] = vis["site_out"] + out
         return sorted(set(gone))

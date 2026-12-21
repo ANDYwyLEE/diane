@@ -111,7 +111,8 @@ camera_gone_after_s = 300       # a watched camera without a picture this long: 
 # on it is an event; who passes outside is none. Corners as x,y parts of the picture from its top left; the upper
 # edge runs just below where the wheels of what passes on the road are (docs/INSTALL.md).
 # [watch.ground]
-# gate = "0.66,0.30 0.98,0.30 0.98,0.40 0.66,0.40"
+# gate = "0.66,0.30 0.98,0.30 0.98,0.40 0.66,0.40"            # or a border each, for people and for vehicles:
+# gate = { person = "0.66,0.29 0.98,0.29 0.98,0.40 0.66,0.40", vehicle = "0.66,0.30 0.98,0.30 0.98,0.40 0.66,0.40" }
 
 [vision]                          # the free local object models (venv-detect; see the README)
 enabled = true

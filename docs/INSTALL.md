@@ -168,7 +168,9 @@ says what is wrong). `[watch]` says which cameras, `[site]` holds the rest:
   wheels come; set the upper edge a little below that (0.006 of the height at the first site, whose camera moved by
   0.001 in two months), and the lower edge where Sara's motion begins, or a little under it. It needs the local
   models, costs about 0.2 s of a processor core for each look, and sees what the camera sees: a black night picture
-  shows nobody.
+  shows nobody. People and vehicles can have a border each: `gate = { person = "...", vehicle = "..." }`. Beside a
+  gate post a wall or a hedge hides the feet of whoever is outside, so a person seen down to the feet there is inside,
+  also where the wheels of the road's cars show at the same height.
 - `[sara] recent_minutes`: the cameras' `--recent` in minutes (30 with step 1's line; the example has 10).
 - `[site] vocab`: words of the site the open object model should look for (`["heron", "tractor"]`).
 - `about`: what the place is and what they want watched; every model reads it.

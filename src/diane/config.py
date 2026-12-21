@@ -156,7 +156,7 @@ class Settings:
                                             # its end (Sara ends one 5 s after the last motion); 0: at its end only
     early_look_cameras: list[str] = field(default_factory=list)   # the cameras that get it (empty: every watched one)
     ground: dict = field(default_factory=dict)       # [watch.ground]: camera -> the ground just inside an entrance
-                                            # that Diane watches herself (src/diane/ground.py), as its corners
+                                            # that Diane watches herself (src/diane/ground.py): its corners by kind
     camera_gone_after_s: float = 300.0      # a watched camera without a picture this long is told to the operator (0: off)
     # [vision]: the free local object models (tools/vision_server.py in venv-detect)
     vision: bool = True                     # off, or venv-detect missing: the models judge from pictures alone
@@ -425,12 +425,13 @@ def _still_models(raw) -> dict:
 
 
 def _ground(raw) -> dict:
-    """[watch.ground] as {camera: [(x, y), ...]}; what is no stretch of ground is left out with a line."""
-    from .ground import polygon
+    """[watch.ground] as {camera: {"person": [(x, y), ...], "vehicle": [...]}} (one stretch for both, or one for
+    each); what is no stretch of ground is left out with a line."""
+    from .ground import grounds
     out = {}
     for cam, value in (raw.items() if isinstance(raw, dict) else ()):
         try:
-            out[str(cam)] = polygon(value)
+            out[str(cam)] = grounds(value)
         except (ValueError, TypeError) as e:
             log.warning("settings: [watch.ground] %s is not read (left out): %s", cam, e)
     return out

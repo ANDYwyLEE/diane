@@ -16,35 +16,65 @@ SOMEONE = [0.90, 0.21, 0.02, 0.11]         # beside it, feet at 0.32
 def test_who_is_in_is_told_by_the_feet():
     from diane import ground
     g = ground.polygon(GATE)
-    assert g == ground.polygon([[0.66, 0.303], [0.98, 0.303], [0.98, 0.40], [0.66, 0.40]])
+    both = {"person": g, "vehicle": g}
+    assert ground.grounds(GATE) == both and g == ground.polygon([[0.66, 0.303], [0.98, 0.303], [0.98, 0.40], [0.66, 0.40]])
     assert ground.stands(g, CAR) and ground.stands(g, SOMEONE) and not ground.stands(g, CYCLIST)
     assert not ground.stands(g, [0.30, 0.22, 0.09, 0.10]), "on the same height beside the ground"
-    assert ground.around(g) == (0.62, 0.063, 0.38, 0.357)
+    assert ground.around(both) == (0.62, 0.063, 0.38, 0.357)
     slope = ground.polygon("0.2,0.5 0.8,0.3 0.8,0.9 0.2,0.9")        # a border that runs aslant
     assert ground.stands(slope, [0.65, 0.2, 0.1, 0.2]) and not ground.stands(slope, [0.25, 0.2, 0.1, 0.2])
     for bad in ("0.1,0.1 0.2,0.2", "0.1,0.1 0.2,0.2 1.3,0.4", "gate", [1, 2, 3], 7):
         with pytest.raises((ValueError, TypeError)):
             ground.polygon(bad)
     # the detector's boxes are parts of the piece it saw; told is where they are in the whole picture
-    part = ground.around(g)
+    part = ground.around(both)
     def seen(name, conf, box):
         return {"name": name, "conf": conf, "box": [(box[0] - part[0]) / part[2], (box[1] - part[1]) / part[3],
                                                    box[2] / part[2], box[3] / part[3]]}
     found = ground.standing([seen("car", 0.7, CAR), seen("truck", 0.6, CAR), seen("bicycle", 0.9, CYCLIST),
                              seen("person", 0.9, CYCLIST), seen("person", 0.4, SOMEONE), seen("bench", 0.9, SOMEONE)],
-                            g, part)
+                            both, part)
     assert list(found) == ["vehicle"] and found["vehicle"]["name"] == "car"
     assert found["vehicle"]["box"] == pytest.approx(CAR, abs=0.001)
     # a track is left out when it was outside each time; one that came in, or drove on into the yard, is not
     road = [(0.0, 0.0, 1.0, 0.3333)]
-    assert ground.outside([CYCLIST, CYCLIST], g, road)
-    assert not ground.outside([CYCLIST, CAR], g, road) and not ground.outside([CYCLIST, [0.6, 0.3, 0.2, 0.3]], g, road)
+    assert ground.outside("bicycle", [CYCLIST, CYCLIST], both, road)
+    assert not ground.outside("bicycle", [CYCLIST, CAR], both, road)
+    assert not ground.outside("car", [CYCLIST, [0.6, 0.3, 0.2, 0.3]], both, road)
+
+
+def test_people_can_have_a_border_of_their_own(caplog):
+    """At the first site the owner stood beside the gate post, feet at 0.300, in front of the wall that hides whoever
+    is behind it; cars on the road show their wheels at the same height there."""
+    from diane import ground
+    people = "0.74,0.272 0.785,0.272 0.797,0.299 0.98,0.299 0.98,0.40 0.66,0.40 0.66,0.303 0.74,0.303"
+    d = early_diane(f'[watch]\n[watch.ground]\ngate = {{ person = "{people}", vehicle = "{GATE}" }}\n'
+                    f'door = {{ person = "{GATE}" }}\nyard = {{ dog = "{GATE}" }}\n')
+    g = d.s.ground["gate"]
+    assert list(d.s.ground) == ["gate", "door"] and "dog" in caplog.text and list(d.s.ground["door"]) == ["person"]
+    beside, behind = [0.775, 0.200, 0.026, 0.100], [0.762, 0.214, 0.025, 0.050]      # feet at 0.300; hidden: 0.264
+    passing, walker = [0.755, 0.232, 0.070, 0.060], [0.81, 0.193, 0.03, 0.100]       # a car's, a walker's on the road
+    assert ground.stands(g["person"], beside) and not ground.stands(g["vehicle"], beside)
+    for box in (behind, walker):
+        assert not ground.stands(g["person"], box)
+    part = ground.around(g)
+    assert part[1] == pytest.approx(0.032) and part[1] + part[3] == pytest.approx(0.42)
+
+    def seen(name, box):
+        return {"name": name, "conf": 0.9, "box": [(box[0] - part[0]) / part[2], (box[1] - part[1]) / part[3],
+                                                  box[2] / part[2], box[3] / part[3]]}
+    assert list(ground.standing([seen("person", beside), seen("car", passing)], g, part)) == ["person"]
+    assert not ground.standing([seen("person", walker), seen("person", behind), seen("car", passing)], g, part)
+    assert not ground.standing([seen("car", CAR)], d.s.ground["door"], part), "only people are watched there"
+    road = [(0.0, 0.0, 1.0, 0.3333)]
+    assert ground.outside("car", [passing], g, road) and not ground.outside("person", [beside], g, road)
+    assert ground.outside("person", [walker], g, road) and not ground.outside("dog", [beside], g, road)
 
 
 def test_two_pictures_make_an_event_and_a_passer_by_none():
     from diane import ground
     car, person = {"name": "car", "conf": 0.9, "box": CAR}, {"name": "person", "conf": 0.8, "box": SOMEONE}
-    w = ground.Watch(ground.polygon(GATE))
+    w = ground.Watch(ground.grounds(GATE))
     assert w.see(100, {}) == ({}, {}) and w.wait() == ground.EVERY_S
     assert w.see(103, {"vehicle": car}) == ({}, {}) and w.wait() == ground.SURE_S, "seen once: asked again soon"
     assert w.see(104, {}) == ({}, {}) and w.wait() == ground.EVERY_S
@@ -66,7 +96,7 @@ def test_two_pictures_make_an_event_and_a_passer_by_none():
 
 def test_the_ground_is_read_from_the_settings(caplog):
     d = early_diane('[watch]\n[watch.ground]\ngate = "' + GATE + '"\ndoor = "0.1,0.1 0.2"\nyard = 3\n')
-    assert list(d.s.ground) == ["gate"] and d.s.ground["gate"][0] == (0.66, 0.303)
+    assert list(d.s.ground) == ["gate"] and d.s.ground["gate"]["person"][0] == (0.66, 0.303)
     assert sum("[watch.ground]" in r.message for r in caplog.records) == 2
     assert early_diane("[watch]\n").s.ground == {}
 
