@@ -26,8 +26,8 @@
                                   the operator's own rules on what reaches it (alone: the list); diane quiet CAMERA
                                   [--for SPAN] holds back and counts; diane expect CAMERA --within SPAN tells when
                                   it happened and when it did not
-  diane site [NAME ARGS...]       this site's own tools (a folder outside the repository: [site] tools): the
-                                  list, or one of them run
+  diane site [NAME ARGS...]       this site's own tools and feeds (a folder outside the repository: [site]
+                                  tools): the list, or one of the tools run
   diane telegram-setup [--wait S] after writing to your bot once (or while waiting S s for it): saves the chat
                                   id (never shown) for [notify]
   diane prune                     deletes pictures and media older than the settings keep
@@ -777,6 +777,11 @@ def cmd_now(a, only_hearing: bool = False) -> None:
         for e in reply["ended"]:
             print(f"  ep{e['id']} {e['camera']}: {hm(e['from'])}-{hm(e['to'])} ({e['ago_minutes']:.0f} min ago): "
                   f"{', '.join(e['what']) or '?'}: {e['label'] or '?'}")
+        if reply.get("site_events"):
+            print("from the site's feeds:")
+        for e in reply.get("site_events") or []:
+            print(f"  {hm(e['at'])} ({e['ago_minutes']:.0f} min ago) {e['feed']}: {e['camera']}: {e['text']}"
+                  + ("" if e["told"] else " (not told)"))
         if reply["usual"]:
             print("usual within the next hour at this time of day:")
         for u in reply["usual"]:
@@ -799,18 +804,25 @@ def cmd_now(a, only_hearing: bool = False) -> None:
 
 
 def cmd_site(a) -> None:
-    """This site's own tools (src/diane/sitetools.py): alone the list, with a name that tool is run."""
+    """This site's own tools and feeds (src/diane/sitetools.py): alone the list, with a name that tool is run."""
     from diane import sitetools
     try:
         if not a.tool:
-            known = sitetools.tools()
+            known, feeds = sitetools.tools(), sitetools.feeds()
             if a.json:
                 return _print_json({"ok": True, "folder": str(sitetools.folder()),
-                                    "tools": [{"name": n, "about": t["about"]} for n, t in sorted(known.items())]})
+                                    "tools": [{"name": n, "about": t["about"]} for n, t in sorted(known.items())],
+                                    "feeds": [{"name": n, "about": t["about"], "camera": t["camera"]}
+                                              for n, t in sorted(feeds.items())]})
             print(f"this site's own tools ({sitetools.folder()}):" if known else
                   f"this site has no tools of its own ({sitetools.none_because()})")
             for n, t in sorted(known.items()):
                 print(f"  diane site {n}: {t['about']}")
+            if feeds:
+                print("its feeds (other eyes than the cameras; diane run follows them, their events reach the "
+                      "operator as they happen):")
+            for n, t in sorted(feeds.items()):
+                print(f"  {n} (camera {t['camera']}): {t['about']}")
             return
         sys.exit(sitetools.run(a.tool, a.args))
     except ValueError as e:

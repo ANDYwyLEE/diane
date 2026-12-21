@@ -86,6 +86,9 @@ def _end_goes(told: dict | None, adds: bool | None, severity: int) -> bool:
     return severity != told["severity"]
 
 
+FEED_OLD_S = 600.0              # an event of a site's feed older than this is kept and not told: old news
+
+
 class Diane:
     def __init__(self, dry: bool = False):
         self.s = config.current()
@@ -750,7 +753,7 @@ class Diane:
         line); the item, with its id when the transport gave one, or None when no agent runs."""
         session_ = getattr(self, "session", None)
         if session_ is None or not session_.submit("[Diane] " + line, item):
-            log.info("first word: no operator runs to hear it")
+            log.info("no operator runs to hear it (%s)", item.get("kind"))
             return None
         return item
 
@@ -1453,6 +1456,52 @@ class Diane:
             except Exception as e:
                 log.exception("closer: %s", e)
 
+    # -- the site's feeds: other eyes than the cameras (src/diane/sitetools.py)
+    def feed_threads(self) -> list:
+        from . import sitetools
+        try:
+            feeds = sitetools.feeds()
+        except ValueError as e:
+            log.warning("the site's feeds: %s", e)
+            return []
+        return [threading.Thread(target=sitetools.follow_feed, name=f"feed-{n}", daemon=True,
+                                 args=(n, spec, self.stop, lambda ev, n=n: self.site_event(n, ev),
+                                       lambda n=n: self.feed_since(n)))
+                for n, spec in feeds.items()]
+
+    def feed_since(self, feed: str) -> float | None:
+        r = self.ledger.q("SELECT MAX(t) AS t FROM site_events WHERE feed=?", (feed,))
+        return r[0]["t"] if r and r[0]["t"] is not None else None
+
+    def site_event(self, feed: str, ev: dict, now: float | None = None) -> dict | None:
+        """An event of a feed: kept, and told to the operator's agent at once unless a rule of its own holds it back
+        or it is old news (FEED_OLD_S: a feed that says again what it missed telling). The item, or None."""
+        now = time.time() if now is None else now
+        if ev["id"] is not None and self.ledger.q("SELECT 1 FROM site_events WHERE feed=? AND ext_id=? LIMIT 1",
+                                                  (feed, ev["id"])):
+            return None
+        rid = self.ledger.insert("site_events", feed=feed, ext_id=ev["id"], t=ev["t"], camera=ev["camera"],
+                                 what=ev["what"], moment=ev["moment"], text=ev["text"],
+                                 data=json.dumps(ev["data"], ensure_ascii=False), told=0, created=now)
+        age = max(0.0, now - ev["t"])
+        log.info("site event %s: %s %s (%s), %.0f s old", feed, ev["camera"], ev["what"], ev["moment"], age)
+        if age > FEED_OLD_S:
+            return None
+        with self.first_lock:
+            att = self.attention.decide(ev["camera"], ev["what"], ev["moment"], True, now)
+        if not att["tell"]:
+            return None
+        try:
+            info = self.info(ev["camera"])
+        except Exception:
+            info = {}
+        item = self.first_to_agent(f"site event ({feed}): {ev['camera']}: {ev['text']} ({age:.0f} s ago)."
+                                   + self.att_words(att) + " Nothing is asked.",
+                                   wake.site_event_item(feed, ev, info, att, now))
+        if item is not None:
+            self.ledger.update("site_events", rid, told=1)
+        return item
+
     def attention_over(self, now: float | None = None) -> None:
         """The operator's rules whose time is over: one line for a quiet or a pace that held something back, one
         for an expectation that did not happen."""
@@ -1647,6 +1696,7 @@ class Diane:
         threads += [threading.Thread(target=self.verifier, name="verify", daemon=True),
                     threading.Thread(target=self.reviews, name="review", daemon=True),
                     threading.Thread(target=self.closer, name="episodes", daemon=True)]
+        threads += self.feed_threads()
         if self.s.chat:
             try:
                 model = None if self.dry or no_model(self.s.chat_role) else llm.Model(self.s.chat_role)

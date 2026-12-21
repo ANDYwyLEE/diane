@@ -71,6 +71,18 @@ CREATE INDEX IF NOT EXISTS episodes_cam ON episodes(camera, t_start);
 """
 
 
+SITE_EVENTS = """
+CREATE TABLE IF NOT EXISTS site_events (            -- what a feed of the site's own told (src/diane/sitetools.py)
+    id INTEGER PRIMARY KEY, feed TEXT NOT NULL, ext_id TEXT,       -- ext_id: the event's own name at its source
+    t REAL NOT NULL, camera TEXT NOT NULL, what TEXT NOT NULL, moment TEXT NOT NULL,
+    text TEXT NOT NULL, data TEXT,                  -- data: JSON, whatever a later reader needs
+    told INTEGER NOT NULL DEFAULT 0,                -- 1: handed to the operator's agent
+    created REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS site_events_t ON site_events(t);
+CREATE INDEX IF NOT EXISTS site_events_ext ON site_events(feed, ext_id);
+"""
+
 def day_of(t: float | None = None) -> str:
     return time.strftime("%Y-%m-%d", time.localtime(t if t is not None else time.time()))
 
@@ -82,7 +94,7 @@ class Ledger:
                                   isolation_level=None, timeout=30)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.executescript(SCHEMA + asks.SCHEMA + attention.SCHEMA)
+        self.db.executescript(SCHEMA + asks.SCHEMA + attention.SCHEMA + SITE_EVENTS)
         for table, col in (("verdicts", "unverified"), ("detections", "tracks"), ("verdicts", "episode_id"),
                            ("detections", "best"), ("detections", "clip"), ("episodes", "media"),
                            ("incidents", "message"), ("episodes", "message")):                    # added later

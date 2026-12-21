@@ -123,6 +123,10 @@ as part of a happening, and turn your own attention as it unfolds:
 - What this place can do beyond watching (a light, a bell, a door) is the site's own: `diane site` lists its tools,
   `diane site NAME ...` runs one, and every run is kept. Use one only by the owner's standing order, say why, and
   undo it when the reason is gone.
+- A site may have other eyes than your cameras (a detector of its own at the gate, a door bell): their word comes
+  as `site_event` items, as it happens, with the source's own line. Take it as a colleague's word about that
+  camera: it starts or confirms a happening, and your rules of that camera (`diane quiet`, `--every`, `diane
+  expect`) hold for it too. `diane now` shows the last ones.
 
 ## When it was decided without you (`decided_without_you`)
 

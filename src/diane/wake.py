@@ -45,7 +45,8 @@ WAIT_LOCK, WAIT_BEAT = "wait.lock", "wait.beat"     # held and touched by a runn
 LISTEN_GRACE_S = 300.0      # a `diane wait` that ended this lately: its agent is at an item and will wait again
 RECALL_S = 2 * 86400        # what is read again of it
 SMALL_PX = 960              # picture_small: at most this many pixels on its long side
-KINDS = ("second_look", "decided_without_you", "episode", "episode_update", "message", "note", "first_word")
+KINDS = ("second_look", "decided_without_you", "episode", "episode_update", "message", "note", "first_word",
+         "site_event")
 _NO_WINDOW = 0x08000000     # Windows: CREATE_NO_WINDOW
 _NEW_GROUP = 0x00000200     # Windows: CREATE_NEW_PROCESS_GROUP
 _seq = itertools.count(1)
@@ -176,6 +177,7 @@ WHY = {
     "chat": "A message in Diane's chat.",
     "first_word": "A first-word rule of the site names this camera, this kind of thing and you.",
     "asked": "You asked to hear of this (diane hear, diane expect).",
+    "site_feed": "A feed of this site's own reported it (diane site lists the feeds).",
 }
 
 
@@ -309,6 +311,18 @@ def asked(item: dict, att: dict | None) -> dict:
         if att.get("asked"):
             item["why"] = why("asked", [item["why"]["rule"]] if item.get("why") else None)
     return item
+
+
+def site_event_item(feed: str, ev: dict, info: dict | None, att: dict | None = None,
+                    now: float | None = None) -> dict:
+    """What a feed of the site's own reported (src/diane/sitetools.py): another eye than Diane's cameras. `text` is
+    the feed's line, `data` what its source gave; nothing is asked."""
+    now = time.time() if now is None else now
+    item = _base("site_event", ev["camera"], info, ev["t"])
+    item.update({"feed": feed, "what": ev["what"], "moment": ev["moment"], "text": ev["text"], "data": ev["data"],
+                 "seconds_ago": round(max(0.0, now - ev["t"]), 1), "needs_answer": False, "answer": [],
+                 "why": why("site_feed"), "more": [f"{diane()} now", f"{diane()} site"]})
+    return asked(item, att)
 
 
 def attention_item(rule: dict, outcome: str, now: float) -> dict:

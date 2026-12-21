@@ -547,8 +547,9 @@ def now(minutes=None) -> dict:
     when, what kinds of thing, the newest look's label, how long ago its last motion), what ended in the last
     `minutes` (`ended`, default 30), what usually begins within the next hour at this time of day (`usual`, from the
     ledger's last 14 days), what the operator's agent hears (`hearing`: the site's first-word rules that name
-    it, and the rules it set itself with diane hear, quiet and expect), and the site's own tools (`site_tools`:
-    what this place can do beyond watching, run with diane site NAME)."""
+    it, and the rules it set itself with diane hear, quiet and expect), what the site's feeds told in the last
+    `minutes` (`site_events`: other eyes than Diane's cameras, at most the newest 30), and the site's own tools
+    (`site_tools`: what this place can do beyond watching, run with diane site NAME)."""
     from . import attention
     try:
         n = bounded(minutes, "minutes", *NOW_MINUTES)
@@ -556,7 +557,7 @@ def now(minutes=None) -> dict:
         return f.reply
     t = time.time()
     out = {"ok": True, "now": moment(t), "going_on": [], "ended": [], "usual": [], "hearing": {"site": [], "own": []},
-           "site_tools": []}
+           "site_events": [], "site_tools": []}
     try:
         from . import sitetools
         out["site_tools"] = [{"name": k, "about": v["about"]} for k, v in sorted(sitetools.tools().items())]
@@ -587,6 +588,11 @@ def now(minutes=None) -> dict:
                 "minutes": round((r["t_last"] - r["t_start"]) / 60, 1), "ago_minutes": round((t - r["t_last"]) / 60, 1),
                 "what": _kinds(rd, r["id"]), "label": _newest_label(rd, r), "severity": r.get("severity")})
         out["usual"] = usual(rd, t)
+        if rd.cols("site_events"):
+            rows = rd.q("SELECT * FROM site_events WHERE t>=? ORDER BY t DESC, id DESC LIMIT 30", (t - n * 60,))
+            out["site_events"] = [{"feed": r["feed"], "camera": r["camera"], "what": r["what"], "moment": r["moment"],
+                                   "at": moment(r["t"]), "ago_minutes": round((t - r["t"]) / 60, 1),
+                                   "text": r["text"], "told": bool(r["told"])} for r in reversed(rows)]
         if rd.cols("attention"):
             for r in rd.q("SELECT * FROM attention WHERE ended IS NULL AND (t_until IS NULL OR t_until>?) ORDER BY id",
                           (t,)):

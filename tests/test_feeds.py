@@ -1,0 +1,167 @@
+"""A site's feeds: other eyes than Diane's cameras, told to the operator as they happen (src/diane/sitetools.py)."""
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+@pytest.fixture(autouse=True)
+def data(tmp_path, monkeypatch):
+    monkeypatch.setenv("DIANE_DATA", str(tmp_path / "data"))
+    monkeypatch.setenv("PYTHONPATH", str(ROOT / "src") + os.pathsep + os.environ.get("PYTHONPATH", ""))
+    import importlib
+    from diane import config
+    importlib.reload(config)
+    monkeypatch.setattr(config, "DATA", tmp_path / "data")
+    (tmp_path / "data").mkdir()
+    return tmp_path
+
+
+def diane_cmd(*args):
+    return subprocess.run([sys.executable, "-m", "diane", *args], capture_output=True, text=True, timeout=60)
+
+
+def site(tmp_path, feed_py: str, more: str = "") -> Path:
+    from diane import config
+    folder = tmp_path / "my-site"
+    folder.mkdir(exist_ok=True)
+    (folder / "feed.py").write_text(feed_py, encoding="utf-8")
+    (folder / "site.toml").write_text(
+        f'[feeds.gate]\nrun = [{json.dumps(sys.executable)}, "-u", "feed.py"]\n'
+        f'about = "the gate\'s own detector"\ncamera = "drive"\n{more}', encoding="utf-8")
+    (config.DATA / "diane.toml").write_text(f"[site]\ntools = {json.dumps(str(folder))}\n", encoding="utf-8")
+    import importlib
+    importlib.reload(config)
+    return folder
+
+
+def test_a_line_of_a_feed_is_an_event_or_a_heartbeat():
+    from diane import sitetools
+    spec = {"camera": "drive"}
+    ev = sitetools.feed_event("gate", spec, json.dumps({"text": " a car\ncame in ", "what": "vehicle", "t": 100.5,
+                                                        "id": 17, "data": {"direction": "in"}}), now=200.0)
+    assert ev == {"id": "17", "t": 100.5, "camera": "drive", "what": "vehicle", "moment": "start",
+                  "text": "a car came in", "data": {"direction": "in"}}
+    ev = sitetools.feed_event("gate", {}, '{"text": "x", "what": "tractor", "moment": "end", "camera": "yard", '
+                                          '"t": "soon", "data": 3}', now=200.0)
+    assert ev == {"id": None, "t": 200.0, "camera": "yard", "what": "other", "moment": "end", "text": "x", "data": {}}
+    assert sitetools.feed_event("gate", {}, '{"text": "x"}', now=1.0)["camera"] == "gate"
+    assert sitetools.feed_event("gate", spec, '{"hb": true}') is None
+    for bad in ("hello", "[1, 2]", "17"):
+        with pytest.raises(ValueError):
+            sitetools.feed_event("gate", spec, bad)
+
+
+def test_a_feeds_program_is_followed_started_again_and_ended_with_diane(tmp_path):
+    """The program runs for as long as Diane runs: its lines come as events, lines that are none are passed over,
+    it finds the moment of the newest event Diane holds, it is started again when it ends, and it ends with Diane."""
+    from diane import sitetools
+    runs = tmp_path / "runs.txt"
+    site(tmp_path, f'''import json, os, sys, time
+open({str(runs)!r}, "a").write(os.environ.get("DIANE_FEED", "?") + " " + os.environ.get("DIANE_FEED_SINCE", "-") + "\\n")
+n = len(open({str(runs)!r}).read().splitlines())
+print("starting up, not JSON")
+print(json.dumps({{"hb": True}}))
+print(json.dumps({{"text": f"a car came in ({{n}})", "what": "vehicle", "id": n, "t": time.time()}}))
+if n >= 2:
+    time.sleep(60)
+''')
+    feeds = sitetools.feeds()
+    assert feeds == {"gate": {"run": [sys.executable, "-u", "feed.py"], "about": "the gate's own detector",
+                              "timeout": 30.0, "camera": "drive"}}
+    got, stop = [], threading.Event()
+    t = threading.Thread(target=sitetools.follow_feed, daemon=True, args=(
+        "gate", feeds["gate"], stop, got.append, lambda: got[-1]["t"] if got else None, (0.2, 0.4)))
+    t.start()
+    for _ in range(100):
+        if len(got) >= 2:
+            break
+        time.sleep(0.1)
+    assert [e["text"] for e in got] == ["a car came in (1)", "a car came in (2)"]
+    assert got[0]["camera"] == "drive" and got[0]["what"] == "vehicle" and got[0]["id"] == "1"
+    lines = runs.read_text().splitlines()
+    assert lines[0] == "gate -" and lines[1] == f"gate {got[0]['t']!r}", "the second run knows where the first ended"
+    stop.set()
+    t.join(10)
+    assert not t.is_alive(), "the sleeping program was ended with Diane"
+
+
+def test_an_event_of_a_feed_is_kept_and_told_unless_the_operator_holds_it_back(tmp_path):
+    """The gate's own detector says a car came in: the operator's agent has it at once as an item of its own kind,
+    the ledger keeps it, diane now shows it; a quiet of the agent's holds it back, what it expects comes through,
+    the same event said again is dropped, old news is kept and not told."""
+    from test_core import early_diane
+    from diane import attention, read
+    d = early_diane()
+    items = []
+
+    class Agent:
+        def submit(self, line, item=None, limit=1500):
+            item["id"] = f"w{len(items) + 1}"
+            items.append((line, item))
+            return True
+    d.first_lock, d.session, d.info = threading.Lock(), Agent(), lambda cam: {"name": "The drive"}
+    t = time.time()
+    ev = {"id": "a1", "t": t - 2, "camera": "drive", "what": "vehicle", "moment": "start", "text": "a car came in",
+          "data": {"direction": "in", "known": True}}
+    item = d.site_event("gate", ev, t)
+    line, got = items[0]
+    assert item is got and line == "[Diane] site event (gate): drive: a car came in (2 s ago). Nothing is asked."
+    assert got["kind"] == "site_event" and got["feed"] == "gate" and got["camera"] == "drive"
+    assert got["what"] == "vehicle" and got["moment"] == "start" and got["text"] == "a car came in"
+    assert got["data"] == {"direction": "in", "known": True} and got["seconds_ago"] == 2.0
+    assert got["why"]["rule"] == "site_feed" and got["needs_answer"] is False and got["place"]
+    assert d.site_event("gate", ev, t) is None and len(items) == 1, "said again after a break: dropped"
+    assert d.feed_since("gate") == t - 2 and d.feed_since("bell") is None
+
+    attention.add(d.ledger, "quiet", ["drive"], t_until=t + 600, why="the delivery is unloading", now=t - 1)
+    assert d.site_event("gate", {**ev, "id": "a2", "t": t, "text": "a van came in"}, t) is None
+    attention.add(d.ledger, "expect", ["drive"], ["person"], t_until=t + 600, why="the driver walks to the door",
+                  now=t - 1)
+    d.site_event("gate", {**ev, "id": "a3", "t": t, "what": "person", "text": "a person walks in"}, t)
+    assert len(items) == 2 and items[1][1]["expected"] is True
+    assert "You expected it: the driver walks to the door." in items[1][0]
+    assert d.site_event("gate", {**ev, "id": "a4", "t": t - 3600, "text": "a car went out"}, t) is None, "old news"
+    rows = d.ledger.q("SELECT ext_id, told, what FROM site_events ORDER BY id")
+    assert [(r["ext_id"], r["told"]) for r in rows] == [("a1", 1), ("a2", 0), ("a3", 1), ("a4", 0)]
+
+    now = read.now(30)
+    assert [(e["text"], e["told"]) for e in now["site_events"]] == [
+        ("a car came in", True), ("a van came in", False), ("a person walks in", True)]
+    out = diane_cmd("now").stdout
+    assert "from the site's feeds:" in out and "gate: drive: a van came in (not told)" in out
+
+
+def test_diane_site_names_the_feeds_and_a_running_diane_follows_them(tmp_path):
+    from test_core import early_diane
+    site(tmp_path, 'import json, time\nprint(json.dumps({"text": "the bell rang", "id": 1}))\ntime.sleep(60)\n')
+    out = diane_cmd("site").stdout
+    assert "its feeds (other eyes than the cameras" in out and "  gate (camera drive): the gate's own detector" in out
+    assert json.loads(diane_cmd("site", "--json").stdout)["feeds"] == [
+        {"name": "gate", "about": "the gate's own detector", "camera": "drive"}]
+    from diane import config
+    d = early_diane((config.DATA / "diane.toml").read_text(encoding="utf-8"))
+    d.first_lock, d.info = threading.Lock(), lambda cam: {}
+    d.session = type("A", (), {"submit": lambda self, line, item=None, limit=1500: True})()
+    threads = d.feed_threads()
+    assert [t.name for t in threads] == ["feed-gate"]
+    for t in threads:
+        t.start()
+    for _ in range(100):
+        if d.ledger.q("SELECT 1 FROM site_events"):
+            break
+        time.sleep(0.1)
+    d.stop.set()
+    for t in threads:
+        t.join(10)
+    (row,) = d.ledger.q("SELECT * FROM site_events")
+    assert (row["feed"], row["camera"], row["what"], row["text"], row["told"]) == (
+        "gate", "drive", "other", "the bell rang", 1)
+    assert not threads[0].is_alive()

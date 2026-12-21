@@ -396,6 +396,22 @@ The owner says it in the chat; a model writes it down:
   `diane site` lists them, `diane site switch hall on --why "a guest came down"` runs one with its arguments, and
   every run is a line in `DATA/site-tools.jsonl`. Diane knows nothing of what a tool does: whoever installs the
   site writes it, and the operator uses it by the owner's standing orders. `diane now` names the tools.
+- **Other eyes than the cameras** (a detector of the site's own at the gate, a door bell, an alarm panel): a feed
+  in the same folder brings what they see to the operator as it happens:
+
+  ```
+  [feeds.gate]
+  run = ["python3", "gate_feed.py"]     # runs for as long as Diane runs; started again when it ends
+  about = "the gate's own detector: vehicles and people with their direction"
+  camera = "gate"                       # the camera its events belong to (default: the feed's name)
+  ```
+
+  The program prints one JSON object per line: `{"text": "a car came in", "what": "vehicle", "t": 1766275200.5,
+  "id": "a17", "data": {...}}` (`text` is needed; an object without it is a heartbeat; an `id` the ledger already
+  holds from this feed is dropped; `DIANE_FEED_SINCE` in its environment is the moment of the newest event Diane
+  holds from it). Each event is kept in the ledger and reaches the operator's agent at once as an item of kind
+  `site_event` ([WAKE.md](WAKE.md)), under the agent's own rules of that camera (`diane quiet`, a pace,
+  `diane expect`). `diane site` lists the feeds; `diane now` shows what they told lately.
 
 ## What stays on your machine
 

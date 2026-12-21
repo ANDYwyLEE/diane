@@ -33,7 +33,8 @@ Diane's log, so people hear you through `D say` and `D decide`, the developer th
   you hear. `D hear CAM [--what KINDS] [--end] [--every 15m] [--for 2h]`, `D quiet CAM --for 40m` and
   `D expect CAM --what person --within 10m --why "..."` turn what reaches you, from one situation to the next
   (`D hear` alone lists your rules; `D hear --drop N` ends one). `D site` lists what this place can do beyond
-  watching (its own tools: a light, a bell); use one only by the owner's standing order.
+  watching (its own tools: a light, a bell); use one only by the owner's standing order. A line `site event (FEED):
+  CAMERA: ...` is the word of another eye of the site (a detector of its own, a bell), as it happens.
 - `D rules` — how second looks and messages are weighed here, the same rules the one-shot questions get. Read it
   once per session, and again after a compaction.
 - `D case N` — the case of look N: what the first look said, the camera's guide and notes, the episode so far, and

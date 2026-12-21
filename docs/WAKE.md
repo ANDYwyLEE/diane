@@ -95,7 +95,7 @@ get it), `skill` (the path of the skill file, when the checkout has it), `needs_
 
 | field | in | what |
 |---|---|---|
-| `kind` | all | `second_look` (a decision is asked), `decided_without_you`, `episode`, `episode_update`, `message`, `note`, `first_word` |
+| `kind` | all | `second_look` (a decision is asked), `decided_without_you`, `episode`, `episode_update`, `message`, `note`, `first_word`, `site_event` |
 | `id`, `update_of` | all | this wake's id; the id of the earlier wake on the same episode, when this is a later word |
 | `episode_id`, `look_id` | looks, episodes | the episode and the first look (`diane episode N`, `diane case N`) |
 | `camera`, `place` | looks, episodes | Sara's camera id; the owner's line on where it is (`description` in Sara), else its name. Never an address |
@@ -117,7 +117,8 @@ get it), `skill` (the path of the skill file, when the checkout has it), `needs_
 | `answer_within_s`, `if_no_answer` | `second_look` | how long Diane waits for this look (`answer_seconds`, 240 s; `urgent_answer_seconds`, 90 s, for severity 3); what happens then, in a sentence |
 | `outcome`, `waited_s`, `if_you_disagree` | `decided_without_you` | what stands (`by`: the operator's model or the first look; `confirmed`, `severity`, `label`, `notify_now`); how long Diane waited; the commands to say otherwise |
 | `teach`, `more` | episodes; all | commands to teach Diane (`diane label`, `diane note`) and to look further (`diane case N`, `diane episode N --json`, `sara look ID`) |
-| `asked`, `expected`, `held` | `first_word`, `episode` | the agent's own rules that asked for this item (`[{"id", "mode", "why"}]`: `diane hear`, `diane expect`); whether it had said this would happen; how many like it its pace held back before this one |
+| `feed`, `what`, `moment`, `text`, `data`, `seconds_ago` | `site_event` | which feed of the site's own told it (`diane site` lists them); the kind of thing (person, vehicle, animal, bird, cat_or_dog, other); `start` or `end`; the feed's own line; what its source gave beside it (an object, the feed's own fields); how old it was when handed on |
+| `asked`, `expected`, `held` | `first_word`, `episode`, `site_event` | the agent's own rules that asked for this item (`[{"id", "mode", "why"}]`: `diane hear`, `diane expect`); whether it had said this would happen; how many like it its pace held back before this one |
 | `usual` | `first_word` | `{"days", "of_days", "usually_at", "usually_seconds"}`: on how many of the days the ledger knows (at most 14) such a thing began at this camera within half an hour of this time of day; `days` 0: never; null: no earlier day is known |
 | `attention` | `note` | a rule of the agent's own whose time is over: `{"id", "mode", "outcome", "cameras", "what", "moments", "held", "last", "from", "until", "why"}`; `outcome` `over` (a quiet or a pace that held `held` items back) or `missed` (an expectation that did not happen) |
 | `by`, `seconds_after_start`, `event`, `verdict` | `first_word` | who says it (`local models`, `observer`); how long after the event's start; Diane's number of the event; the observer's `real`, `what`, `label`, `reason`, `severity` (null until it has looked) |
@@ -132,7 +133,8 @@ region), `escalate` (the first look asked for a second one at a low severity), `
 episode), `first_after_quiet` (a new episode), `night` (in the quiet hours), `watch_region` (the camera has watched
 regions, and this is inside one), `episode_end`, `dwell` (it went on a minute or more), `urgent`, `changed` (what
 changed since the last word on the episode), `no_answer`, `chat`, `first_word` (a first-word rule names the camera,
-the kind and the agent), `asked` (the agent's own rule asked for it). The first is the rule that made the wake;
+the kind and the agent), `asked` (the agent's own rule asked for it), `site_feed` (a feed of the site's own
+reported it). The first is the rule that made the wake;
 `also` holds the others that were true.
 
 ## The kinds
@@ -155,6 +157,11 @@ the kind and the agent), `asked` (the agent's own rule asked for it). The first 
   without `update_of`: the local models were not sure and the observer's verdict is the first word. Once per kind in
   a real episode. Nothing is asked: what to do is the agent's, by the owner's standing orders ("tell me when the
   guests come down in the morning"); `picture` is the moment, `sara look ID` the scene now.
+- **`site_event`**: something another eye of the site saw, told by a feed of the site's own (a detector at the
+  gate, a door bell: `[feeds.NAME]` in the site folder's `site.toml`, docs/INSTALL.md 9). It comes as it happens,
+  with the feed's line in `text` and its source's fields in `data`; `camera` is the camera the feed belongs to, so
+  `diane quiet`, a pace and `diane expect` of that camera hold for it too. Nothing is asked. An event older than
+  ten minutes (a feed that tells what it missed) is kept and not told; `diane now` shows the last ones.
 - **`note`**: any other word of Diane's. A camera without a picture (`camera_state`: `gone`) or giving pictures
   again (`back`) is a note with `camera_state`, `since` and `cameras` (`[{"camera", "place", "since", "minutes"}]`;
   several gone within two minutes of each other come in one); `camera` is set when there is one.

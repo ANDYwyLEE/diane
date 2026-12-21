@@ -12,20 +12,50 @@ on its machine. The folder ([site] tools in the settings; default DATA/site) hol
 `diane site` lists the tools with their `about`; `diane site NAME ARGS...` runs one in that folder with the
 arguments, passes its output and exit code on, and keeps one line in DATA/site-tools.jsonl (when, which tool, its
 arguments, the exit code, how long it took): what a site's tool was asked to do can be read afterwards. Diane knows
-nothing of what a tool does; the operator's agent decides when to use one, by the owner's standing orders."""
+nothing of what a tool does; the operator's agent decides when to use one, by the owner's standing orders.
+
+A site also has other eyes than its cameras (a detector of its own at the gate, a door bell, an alarm panel). A
+**feed** brings what they see to Diane as it happens:
+
+    [feeds.gate]
+    run = ["python3", "gate_feed.py"]   # a program that runs for as long as Diane runs
+    about = "the gate's own detector: vehicles and people with their direction"
+    camera = "gate"                     # the camera its events belong to (default: the feed's name)
+
+`diane run` starts the program in the site's folder and reads its output, one JSON object per line:
+
+    {"text": "a car came in", "what": "vehicle", "t": 1766275200.5, "id": "a17", "moment": "start", "data": {...}}
+
+`text` is the line the operator reads (an object without it is a heartbeat and is passed over); `what` one of person,
+vehicle, animal, bird, cat_or_dog, other (default other); `t` the moment in seconds (default: now); `id` the event's
+own name at its source (one the ledger already holds from this feed is dropped: a feed may say a thing again after
+a break); `camera` and `moment` (start or end) as above; `data` whatever a later reader needs. The program finds
+the moment of the newest event Diane holds from it in the environment (`DIANE_FEED_SINCE`, seconds; absent when
+there is none), so that it can ask its source for what came after. When the program ends, Diane starts it again
+after a pause that grows from 5 s to 5 min.
+
+Each event is kept in the ledger (`site_events`) and told to the operator's agent at once as an item of kind
+`site_event` (docs/WAKE.md), unless a rule of the agent's own holds it back (`diane quiet`, a pace) or it is older
+than ten minutes; what the agent expects (`diane expect`) comes through. `diane now` shows the last ones."""
 from __future__ import annotations
 
 import json
+import logging
 import os
 import subprocess
+import threading
 import time
 import tomllib
 from pathlib import Path
 
 from . import config
 
+log = logging.getLogger("diane.site")
 LOG = "site-tools.jsonl"
 TIMEOUT_S = 30.0
+FEED_KINDS = ("person", "vehicle", "animal", "bird", "cat_or_dog", "other")     # attention.KINDS
+FEED_PAUSE = (5.0, 300.0)       # between two runs of a feed's program: at first, at most
+FEED_LONG_S = 60.0              # a run that lasted this long was a good one: the pause is small again
 
 
 def folder() -> Path:
@@ -33,14 +63,12 @@ def folder() -> Path:
     return Path(told).expanduser() if told else config.DATA / "site"
 
 
-def tools() -> dict[str, dict]:
-    """The site's tools by name: {"run": [...], "about": "...", "timeout": seconds}; {} when the site has none. A
-    file that cannot be read raises ValueError with the reason."""
+def _tables(key: str) -> dict[str, dict]:
     f = folder() / "site.toml"
     if not f.is_file():
         return {}
     try:
-        raw = tomllib.loads(f.read_text(encoding="utf-8")).get("tools") or {}
+        raw = tomllib.loads(f.read_text(encoding="utf-8")).get(key) or {}
     except (OSError, tomllib.TOMLDecodeError) as e:
         raise ValueError(f"{f}: {e}") from e
     out = {}
@@ -48,10 +76,109 @@ def tools() -> dict[str, dict]:
         run = t.get("run") if isinstance(t, dict) else None
         run = [run] if isinstance(run, str) else run
         if not run or not all(isinstance(x, str) for x in run):
-            raise ValueError(f"{f}: [tools.{name}] needs run = [\"program\", \"argument\", ...]")
+            raise ValueError(f"{f}: [{key}.{name}] needs run = [\"program\", \"argument\", ...]")
         out[str(name)] = {"run": list(run), "about": str(t.get("about") or "").strip(),
-                          "timeout": float(t.get("timeout") or TIMEOUT_S)}
+                          "timeout": float(t.get("timeout") or TIMEOUT_S), "camera": str(t.get("camera") or name)}
     return out
+
+
+def tools() -> dict[str, dict]:
+    """The site's tools by name: {"run": [...], "about": "...", "timeout": seconds}; {} when the site has none. A
+    file that cannot be read raises ValueError with the reason."""
+    return _tables("tools")
+
+
+def feeds() -> dict[str, dict]:
+    """The site's feeds by name: {"run": [...], "about": "...", "camera": "..."}; {} when the site has none."""
+    return _tables("feeds")
+
+
+def feed_event(name: str, spec: dict, line: str, now: float | None = None) -> dict | None:
+    """One line of a feed as an event {"id", "t", "camera", "what", "moment", "text", "data"}; None for a heartbeat
+    (an object without text). ValueError for a line that is no JSON object."""
+    try:
+        o = json.loads(line)
+    except ValueError:
+        raise ValueError("not JSON") from None
+    if not isinstance(o, dict):
+        raise ValueError("not a JSON object")
+    text = " ".join(str(o.get("text") or "").split())
+    if not text:
+        return None
+    now = time.time() if now is None else now
+    try:
+        t = float(o["t"]) if o.get("t") is not None else now
+    except (TypeError, ValueError):
+        t = now
+    return {"id": None if o.get("id") is None else str(o["id"])[:200], "t": t,
+            "camera": str(o.get("camera") or spec.get("camera") or name),
+            "what": o["what"] if o.get("what") in FEED_KINDS else "other",
+            "moment": "end" if o.get("moment") == "end" else "start", "text": text[:500],
+            "data": o["data"] if isinstance(o.get("data"), dict) else {}}
+
+
+def follow_feed(name: str, spec: dict, stop: threading.Event, on_event, since=lambda: None,
+                pause: tuple[float, float] = FEED_PAUSE) -> None:
+    """A feed's program, run for as long as `stop` is not set: each event of its output goes to on_event(event);
+    when it ends it is started again after a pause that grows (and is small again after a run of a minute)."""
+    current: list = [None]
+
+    def end():
+        stop.wait()
+        p = current[0]
+        if p is not None and p.poll() is None:
+            try:
+                p.terminate()
+            except OSError:
+                pass
+    threading.Thread(target=end, name=f"feed-{name}-end", daemon=True).start()
+    wait = pause[0]
+    while not stop.is_set():
+        t0, bad, got = time.time(), 0, 0
+        env = {**os.environ, "DIANE_FEED": name}
+        env.pop("DIANE_FEED_SINCE", None)
+        try:
+            s = since()
+            if s is not None:
+                env["DIANE_FEED_SINCE"] = repr(float(s))
+            proc = subprocess.Popen(spec["run"], cwd=folder(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    text=True, encoding="utf-8", errors="replace", env=env)
+        except Exception as e:
+            log.warning("feed %s: its program cannot be started: %s", name, e)
+            proc = None
+        code = None
+        if proc is not None:
+            current[0] = proc
+            if stop.is_set():
+                end()
+            log.info("feed %s: its program runs", name)
+            for line in proc.stdout:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    ev = feed_event(name, spec, line)
+                except ValueError:
+                    bad += 1
+                    continue
+                if ev is None:
+                    continue
+                got += 1
+                try:
+                    on_event(ev)
+                except Exception as e:
+                    log.exception("feed %s: an event could not be taken: %s", name, e)
+            code = proc.wait()
+            current[0] = None
+        if stop.is_set():
+            return
+        ran = time.time() - t0
+        if ran >= FEED_LONG_S:
+            wait = pause[0]
+        log.warning("feed %s: its program ended (exit %s) after %.0f s, %d events%s; again in %.0f s", name, code, ran,
+                    got, f", {bad} lines that were no JSON" if bad else "", wait)
+        stop.wait(wait)
+        wait = min(pause[1], wait * 2)
 
 
 def none_because() -> str:
