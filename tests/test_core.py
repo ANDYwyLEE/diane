@@ -1559,7 +1559,7 @@ def early_diane(toml: str = '[watch]\nearly_look_seconds = 3\n'):
     d.ledger, d.dry, d.stop = Ledger(), False, threading.Event()
     d.policy, d.policy_lock, d.episodes = Policy(), threading.Lock(), Episodes(d.ledger)
     d.pending, d.pending_lock, d.ready = defaultdict(list), threading.Lock(), queue.Queue()
-    d.running, d.running_lock = {}, threading.Lock()
+    d.running, d.running_lock, d.just_ended = {}, threading.Lock(), {}
     from diane import config, notify, outage
     d.observer = None
     d.outage = outage.Outage(d)
@@ -2113,6 +2113,42 @@ def test_an_event_that_goes_on_is_looked_at_again_until_a_look_finds_the_thing(t
 
     while not d.ready.empty():
         d.ready.get_nowait()
+
+    # ... it ended while the local models were at the look again: what they found is told at once, and the end record
+    #     is judged after it; once the whole event's look has begun, the look again is late and adds nothing
+    see = d.see
+    for whole_first in (False, True):
+        d.episodes.open.clear()
+        d.first_last.clear()
+        timers.clear()
+        seen[0], real[0] = [], False
+        t0 = time.time() - 1
+        d.take("door", begin(t0))
+        fire()
+        early = taken()
+        d.look("door", [early])
+        fire()
+        again = taken()
+        seen[0], real[0] = [person], True
+
+        def ends_meanwhile(cam, *a):
+            d.see = see
+            d.take("door", end(t0, time.time() + 30))
+            whole = d.pending["door"].pop()
+            assert whole["after_early"] == early["id"] and d.again([whole])
+            if whole_first:
+                d.look("door", [whole])
+            return see(cam, *a)
+        d.see = ends_meanwhile
+        order.clear()
+        d.look("door", [again])
+        assert status(again) == (("same", "look again: the event ended meanwhile") if whole_first else ("triaged", ""))
+        assert [o[0] for o in order] == ["sent", "asked", "sent"], "told once either way"
+        timers.clear()
+        while not d.ready.empty():
+            d.ready.get_nowait()
+    d.episodes.open.clear()
+    real[0] = False
 
     # 4. Sara does not say where the event is by now (a Sara of before 2026-12-20): no look this time, the next
     #    one is armed; and with the local models off nothing is looked at again

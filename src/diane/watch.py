@@ -150,6 +150,7 @@ class Diane:
         self.pending_lock = threading.Lock()
         self.ready: queue.Queue[str] = queue.Queue()               # cameras with something waiting
         self.running: dict[str, dict] = {}        # camera -> its motion event that goes on (Diane.begun)
+        self.just_ended: dict[str, dict] = {}     # camera -> the last one that ended, until its look as a whole
         self.running_lock = threading.Lock()
         self.verify_q: queue.Queue[int] = queue.Queue()
         self.stop = threading.Event()
@@ -562,11 +563,16 @@ class Diane:
         """What the local models have in this look of the camera's event that goes on and had in none of its looks
         before: the names of things that moved (episodes.seen_names) and the kinds they followed surely
         (detector.sure_of, as "a sure person"). Kept with the event. None when the look is of no event that goes
-        on now (it ended meanwhile, or the look is of another)."""
+        on now (it ended meanwhile and is looked at as a whole by now, or the look is of another).
+        One that ended while the local models were at this look counts until its look as a whole begins. What the
+        look had found was thrown away before, and found once more from the start: a person who switched the lights
+        on was in a look's tracks 0.3 s after the event's end record came, and the first word went 12 s later; of
+        the 5 looks that lost their event so in the first afternoon, 2 had a person."""
         have = seen_names(vis) | {f"a sure {k}" for k in sure_of(vis["tracks_all"])}
         with self.running_lock:
-            run = self.running.get(cam)
-            if run is None or not g.get("going_on") or abs(run["from"] - g["t_from"]) > 0.01:
+            run = next((r for r in (self.running.get(cam), self.just_ended.get(cam))
+                        if r is not None and abs(r["from"] - g["t_from"]) <= 0.01), None)
+            if run is None or not g.get("going_on"):
                 return None
             new = have - run["seen"]
             run["seen"] |= have
@@ -709,6 +715,8 @@ class Diane:
         Diane.again)."""
         with self.running_lock:
             run = self.running.pop(cam, None)
+            if run:
+                self.just_ended[cam] = run
         if not run or not run["row"] or run["from"] != _moment(ev.get("from")):
             return False
         status = self.ledger.q("SELECT status FROM events WHERE id=?", (run["row"],))[0][0]
@@ -811,6 +819,9 @@ class Diane:
             for r in rows:                            # before the local models are asked: the end record is judged
                 self.ledger.update("events", r["id"], status="same", reason="look again: the event ended meanwhile")
             return
+        if not all(r.get("early") for r in rows):     # an event as a whole: a look again at it is late now (news)
+            with self.running_lock:
+                self.just_ended.pop(cam, None)
         g = merge(cam, rows)
         lead = rows[0]["id"]
         for r in rows[1:]:
