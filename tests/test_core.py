@@ -1750,7 +1750,7 @@ def test_an_event_that_began_by_sizes_gets_its_early_look_once_a_key_picture_sho
     assert watch.early_again(600) is None and watch.early_again(86400) is None
     for age, wait in ((60, [5.0]), (700, [])):
         t0 = time.time() - age
-        d.running["gate"] = {"from": t0, "ev": begin(t0), "row": None, "to": None}
+        d.running["gate"] = {"from": t0, "ev": begin(t0), "row": None, "to": None, "looking": {}, "known": False}
         answers[:] = [None]
         d.early("gate", t0)
         assert [w for w, _, _ in timers] == wait and not answers and not d.pending["gate"]
@@ -1976,8 +1976,8 @@ def test_an_event_that_goes_on_is_looked_at_again_until_a_look_finds_the_thing(t
     person = {"name": "person", "frames": 30, "conf": 0.9, "first": [0.1, 0.2, 0.1, 0.4], "last": [0.5, 0.2, 0.1, 0.4],
               "moved": 0.4, "alive": True}
     faint = dict(person, conf=0.5)                           # followed, not surely
-    seen = [[]]                                              # the tracks of the next look
-    d.see = lambda cam, g, pc, folder, stem: {
+    seen, looks = [[]], []                                   # the tracks of the next look; the local models' looks
+    d.see = lambda cam, g, pc, folder, stem: looks.append(stem) or {
         "full": sheet, "site_in": [], "site_out": [], "general": {"tracks": seen[0]}, "open": None, "own": None,
         "tracks_all": seen[0], "notes": [], "text": "", "clip": None, "best": None, "clip_from": None}
 
@@ -2088,24 +2088,29 @@ def test_an_event_that_goes_on_is_looked_at_again_until_a_look_finds_the_thing(t
     d.pending["door"].clear()
     timers.clear()
 
-    # 3. the event ended while its look again waited: the end record is judged, the look again is dropped
+    # 3. the event ended while its look again waited: the end record is judged, the look again is dropped before the
+    #    local models are asked
     d.episodes.open.clear()
     seen[0], real[0] = [], False
     t0 = time.time() - 1
     d.take("door", begin(t0))
     fire()
     early = taken()
+    d.look("door", [early])
     fire()
     again = taken()
     d.take("door", end(t0, time.time() + 30))
     seen[0] = [person]
-    n = len(order)
+    n, m = len(order), len(looks)
     d.look("door", [again])
-    assert status(again) == ("same", "look again: the event ended meanwhile") and len(order) == n
+    assert status(again) == ("same", "look again: the event ended meanwhile") and (len(order), len(looks)) == (n, m)
     assert fire() and len(d.pending["door"]) == 1 and [w for w, _, _ in timers] == [d.s.settle_seconds], \
         "the next look again finds the event ended and arms none; the end record waits for its neighbours"
     fire()
     assert len(d.pending["door"]) == 1 and d.pending["door"].pop()["after_early"] == early["id"]
+
+    while not d.ready.empty():
+        d.ready.get_nowait()
 
     # 4. Sara does not say where the event is by now (a Sara of before 2026-12-20): no look this time, the next
     #    one is armed; and with the local models off nothing is looked at again
@@ -2113,12 +2118,71 @@ def test_an_event_that_goes_on_is_looked_at_again_until_a_look_finds_the_thing(t
     known[0] = None
     d.take("door", begin(t0))
     fire()
-    taken()
+    seen[0] = []
+    d.look("door", [taken()])
     fire()
     assert not d.pending["door"] and [a[-1] for _, _, a in timers] == [2]
     d.take("door", end(t0, time.time() + 30))
     d.pending["door"].clear()
     timers.clear()
+    # 5. no second look beside one under way, unless its local models are done and had nothing. (Until the noon of
+    #    2026-12-21 the look at 8 s went to every event that lasted: the early look's answer comes at 11 s.)
+    d.episodes.open.clear()
+    d.first_last.clear()
+    known[0] = {"found_by": "both", "region": "0.5,0.2,0.2,0.3", "region_at": moment(time.time()), "seconds": 7.0}
+
+    def started():
+        t = time.time() - 1
+        d.take("door", begin(t))
+        fire()
+        return t, taken()
+
+    def over(t):
+        d.take("door", end(t, time.time() + 30))
+        d.pending["door"].clear()
+        timers.clear()
+        d.episodes.open.clear()
+    # ... the early look still waits for a worker (the computer is busy): the look again waits for its end
+    t0, early = started()
+    fire()
+    assert not d.pending["door"] and not timers and d.running["door"]["due"] == 1
+    d.look("door", [early])
+    again = taken()
+    assert again["look_again"] == 1 and d.running["door"]["due"] is None, "not real: it goes at once now"
+    over(t0)
+    # ... the observer is asked and the local models had something: the look again waits, and is not needed (real)
+    seen[0], real[0] = [faint], True
+    t0, early = started()
+    ask = watch.judge
+
+    def meanwhile(model, content):
+        fire()                                               # the look again's time comes while the observer looks
+        assert not d.pending["door"] and d.running["door"]["due"] == 1
+        return ask(model, content)
+    monkeypatch.setattr(watch, "judge", meanwhile)
+    d.look("door", [early])
+    assert not d.pending["door"] and not timers and d.running["door"]["known"]
+    over(t0)
+    # ... they had nothing (a light went on): it goes beside the observer's look
+    seen[0], real[0] = [], False
+    t0, early = started()
+
+    def beside(model, content):
+        fire()
+        assert d.pending["door"][-1]["look_again"] == 1
+        return ask(model, content)
+    monkeypatch.setattr(watch, "judge", beside)
+    d.look("door", [early])
+    taken()
+    over(t0)
+    monkeypatch.setattr(watch, "judge", ask)
+    # ... cameras wait for a worker: none this time, the next is armed
+    t0, early = started()
+    d.look("door", [early])
+    d.ready.put("yard")
+    fire()
+    assert not d.pending["door"] and [a[-1] for _, _, a in timers] == [2] and d.ready.get_nowait() == "yard"
+    over(t0)
     d.vision.enabled = False
     d.take("door", begin(time.time() - 1))
     assert fire() == 3 and taken()["early"] and not timers

@@ -419,7 +419,8 @@ class Diane:
         if self.s.early_look_cameras and cam not in self.s.early_look_cameras:
             return
         with self.running_lock:
-            self.running[cam] = {"from": t, "ev": ev, "row": None, "to": None, "seen": set(), "known": False}
+            self.running[cam] = {"from": t, "ev": ev, "row": None, "to": None, "seen": set(), "known": False,
+                                 "looking": {}, "due": None}
         timer = threading.Timer(wait, self.early, (cam, t))
         timer.daemon = True
         timer.start()
@@ -452,6 +453,9 @@ class Diane:
             run = running()
             if run is None or (nth and run["known"]):
                 return                                # ended meanwhile: its end record is judged, as ever
+            if nth and any(have is None or have for have in run["looking"].values()):
+                run["due"] = nth                      # (Diane.looked goes on with it: see Diane.look_again)
+                return
             begin = run["ev"]
         def later():
             if nth:
@@ -468,6 +472,8 @@ class Diane:
         shown = known = None
         with self.policy_lock:
             pc = self.policy.camera(cam)
+        if nth and self.ready.qsize():                # cameras wait for a worker: no work of this kind now
+            return later()
         if nth:
             try:
                 known = sara.so_far(cam, t)
@@ -506,6 +512,8 @@ class Diane:
                 ev.update(found_by=known.get("found_by") or "both", region=known["region"],
                           region_at=known.get("region_at"), so_far=known)
             row = self.queue(cam, ev, 0, early=True)
+            if row is not None:
+                run["looking"][row] = None
             if not nth:
                 run["to"], run["row"] = now, row
             refused = known is not None and row is None
@@ -528,7 +536,14 @@ class Diane:
         models' alone (Diane.look: the observer is asked only when they have something its looks before had not;
         Diane.news). Replayed on 20 hours of the first site's ledger: 185 events a day went on after an early look
         with nothing real, 273 looks again a day, 40 of them with something new; the three people were followed
-        surely at the first one, 8 s after the begin. Not where the local models are off: nothing could be new."""
+        surely at the first one, 8 s after the begin. Not where the local models are off: nothing could be new.
+        That replay counted the events whose early look had ended with nothing real, but the early look's answer
+        comes 11 s after the begin: the look at 8 s went to every event that lasted (2,000 a day, two of three at
+        hens the early look had already seen), and when the computer's GPUs were taken by another program the
+        looks waited up to 25 minutes. So since the noon of 2026-12-21: while a look of the event is under way, one
+        goes beside it only when that look's local models are done and had nothing (a light went on; the observer
+        is still asked): else the next look waits for its end (Diane.looked). None while cameras wait for a worker,
+        and one whose event ended before its turn costs no local model (Diane.look)."""
         if not self.vision.enabled:
             return
         age = time.time() - t
@@ -550,7 +565,32 @@ class Diane:
                 return None
             new = have - run["seen"]
             run["seen"] |= have
+            for i in g.get("ids") or []:
+                if i in run["looking"]:
+                    run["looking"][i] = have
         return new
+
+    def goes_on(self, cam: str, t: float) -> bool:
+        """Whether the motion event of camera cam that began at t still goes on."""
+        with self.running_lock:
+            run = self.running.get(cam)
+            return run is not None and abs(run["from"] - t) <= 0.01
+
+    def looked(self, cam: str, rows: list[dict]) -> None:
+        """A look is over, however it ended: a look again that waited for it (Diane.early, nth) goes now, when the
+        event goes on and no look found the thing."""
+        with self.running_lock:
+            run = self.running.get(cam)
+            if run is None:
+                return
+            for r in rows:
+                run["looking"].pop(r["id"], None)
+            nth, t = run["due"], run["from"]
+            if nth is None or run["looking"]:
+                return
+            run["due"] = None
+        if not self.stop.is_set():
+            self.early(cam, t, False, False, nth)
 
     def second(self, cam: str, g: dict, real: bool) -> None:
         """After the verdict of an early look without a region (Diane.early) that found nothing real: when the
@@ -671,6 +711,16 @@ class Diane:
         log.info("look %s: cut by the stop; %d event(s) wait for the next start", cam, n)
 
     def look(self, cam: str, rows: list[dict]) -> None:
+        try:
+            self.look_at(cam, rows)
+        finally:
+            self.looked(cam, rows)
+
+    def look_at(self, cam: str, rows: list[dict]) -> None:
+        if all(r.get("look_again") and not self.goes_on(cam, r["t_from"]) for r in rows):
+            for r in rows:                            # before the local models are asked: the end record is judged
+                self.ledger.update("events", r["id"], status="same", reason="look again: the event ended meanwhile")
+            return
         g = merge(cam, rows)
         lead = rows[0]["id"]
         for r in rows[1:]:

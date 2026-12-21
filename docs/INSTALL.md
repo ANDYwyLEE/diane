@@ -153,7 +153,8 @@ says what is wrong). `[watch]` says which cameras, `[site]` holds the rest:
   or the event ends. A person who switches the light on and walks in a few seconds later is a light change at 3 s
   and a person at 8 s. These looks are the local models' alone and cost nothing: the observer is asked only when
   they have something that the event's looks before had not (a thing that moved, a person or a vehicle followed
-  surely). The ledger keeps each as an event row with `"look_again": N` in its record; one with nothing new has
+  surely). While a look of the event is under way, another goes beside it only when the local models had nothing in
+  that one, and none goes while cameras wait for their look (a busy computer). The ledger keeps each as an event row with `"look_again": N` in its record; one with nothing new has
   the status `same` and is not counted among a camera's events. It needs the local models, and for the event's
   place by now the same Sara as above.
 - `[sara] recent_minutes`: the cameras' `--recent` in minutes (30 with step 1's line; the example has 10).
