@@ -1242,6 +1242,57 @@ def test_events_left_waiting_by_a_stopped_watcher_are_looked_at_or_closed_at_the
     d.dry, d.pending = True, defaultdict(list)                     # a dry run leaves them for the real watcher
     d.take_over()
     assert not d.pending and status(fresh)[0] == "queued"
+    # ... a look again at an event that went on then (Diane.look_again) has nothing to add now
+    d.dry = False
+    again = d.ledger.add_event("gate", {**ev(now - 20), "early": True, "look_again": 2}, "queued")
+    d.take_over()
+    assert tuple(status(again)) == ("same", "look again: the watcher stopped")
+    assert again not in [r["id"] for r in d.pending["gate"]]
+    (config.DATA / "diane.toml").unlink()
+    config.reload()
+
+
+def test_a_look_that_the_stop_cut_is_no_error_and_waits_for_the_next_start(caplog, monkeypatch):
+    """The watcher's stop ends the observer's process under a running look: its call fails. That was an error with
+    a traceback at every restart (the first site's operator found one in her log check each time). The events
+    stay 'queued' for the next watcher; a look that fails while the watcher runs is an error as before."""
+    import logging
+    import queue
+    import threading
+    from collections import defaultdict
+    from diane import config, watch
+    from diane.ledger import Ledger
+    monkeypatch.setattr(watch, "STOP_GRACE_S", 0.01)
+    d = skip_diane('[watch]\n')
+    d.ledger, d.dry, d.stop = Ledger(), False, threading.Event()
+    d.pending, d.pending_lock, d.ready = defaultdict(list), threading.Lock(), queue.Queue()
+    now = time.time()
+
+    def waiting(cam, n):
+        for i in range(n):
+            eid = d.ledger.add_event(cam, {"kind": "motion", "state": "end", "from": {"t": now - 9 + i},
+                                           "to": {"t": now - 5 + i}}, "queued")
+            d.pending[cam].append(dict(d.ledger.q("SELECT * FROM events WHERE id=?", (eid,))[0]))
+        d.ready.put(cam)
+        return [r["id"] for r in d.pending[cam]]
+
+    def status(i):
+        return tuple(d.ledger.q("SELECT status, reason, group_id FROM events WHERE id=?", (i,))[0])
+    failed, cut = waiting("yard", 1), waiting("gate", 2)
+
+    def look(cam, rows):
+        if cam == "gate":                                  # as Diane.look leaves a group when the observer is asked
+            d.ledger.update("events", rows[1]["id"], status="merged", group_id=rows[0]["id"])
+            d.stop.set()
+        raise RuntimeError(f"the observer's call failed at {cam}")
+    d.look = look
+    with caplog.at_level(logging.INFO, logger="diane"):
+        d.worker()
+    assert status(failed[0])[:2] == ("error", "the observer's call failed at yard")
+    assert [status(i)[::2] for i in cut] == [("queued", None)] * 2, "the group is undone: both wait again"
+    errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    assert errors == ["look yard: the observer's call failed at yard"], "the cut look writes no error"
+    assert "look gate: cut by the stop; 2 event(s) wait for the next start" in caplog.text
     (config.DATA / "diane.toml").unlink()
     config.reload()
 

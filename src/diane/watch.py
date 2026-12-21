@@ -53,6 +53,7 @@ EARLY_AGAIN = ((30.0, 2.0), (120.0, 5.0), (None, 15.0))
                           # event goes on: every 2 s in the event's first 30 s, every 5 s up to two minutes, then
                           # every 15 s (early_again)
 EARLY_AGAIN_UNTIL_S = 600.0   # ... and no longer than this: then the event is left to its end record
+STOP_GRACE_S = 0.5        # a look that fails within this of the watcher's stop was cut by it (Diane.worker)
 LOOK_AGAIN_AFTER_S = 5.0  # an event that goes on is looked at again this long after its early look, and then each
                           # time it is twice as old as at the look before (look_again_at): 8, 16, 32 ... s after
                           # its begin with the early look at 3 s
@@ -619,6 +620,9 @@ class Diane:
         oldest = time.time() - self.s.sara_recent_minutes * 60
         cams, gone = [], 0
         for r in [dict(r) for r in self.ledger.q("SELECT * FROM events WHERE status='queued' ORDER BY id")]:
+            if '"look_again"' in (r["raw"] or ""):    # a look again at an event that went on then: nothing to add now
+                self.ledger.update("events", r["id"], status="same", reason="look again: the watcher stopped")
+                continue
             if (r["t_to"] or 0) < oldest or not self.watched(r["camera"]):
                 self.ledger.update("events", r["id"], status="expired",
                                    reason="waiting when the watcher stopped; not looked at after its restart")
@@ -646,9 +650,25 @@ class Diane:
                 try:
                     self.look(cam, rows)
                 except Exception as e:
+                    if self.stop.wait(STOP_GRACE_S):
+                        self.cut(cam, rows)
+                        continue
                     log.exception("look %s: %s", cam, e)
                     for r in rows:
                         self.ledger.update("events", r["id"], status="error", reason=str(e)[:300])
+
+    def cut(self, cam: str, rows: list[dict]) -> None:
+        """A look that the watcher's stop cut: the stop ends the observer's process under it and its call fails,
+        which was written as an error with its traceback at every restart (first site: one at each of two restarts
+        of a morning, in the operator's log check each time). No error: the events that had no verdict yet wait as
+        'queued', and the next watcher looks at them (Diane.take_over)."""
+        n = 0
+        for r in rows:
+            st = self.ledger.q("SELECT status FROM events WHERE id=?", (r["id"],))
+            if st and st[0][0] in ("queued", "merged"):
+                self.ledger.update("events", r["id"], status="queued", group_id=None)
+                n += 1
+        log.info("look %s: cut by the stop; %d event(s) wait for the next start", cam, n)
 
     def look(self, cam: str, rows: list[dict]) -> None:
         g = merge(cam, rows)
