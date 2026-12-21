@@ -31,6 +31,12 @@ Sara's motion and sound events (--events)
 Severity: 0 nothing real (light, shadow, rain, insects, screens), 1 routine, 2 of interest for the report,
 3 urgent. Your own guide replaces it in the settings.
 
+When the internet is away, or only the models or only Telegram, Diane goes on watching. Sara and the local object
+models are on your machine; what the observer would have been asked waits with its pictures and its clip, also over a
+restart, and is asked in order when an answer comes again. What happened meanwhile then comes as one message with its
+times, not as a row of alarms, and messages that found no connection come together the same way
+([INSTALL.md](docs/INSTALL.md#when-the-internet-is-away)).
+
 ## What you get
 
 - **Each real episode's keepsake** in `DATA/media/DAY/epN/` (`DATA/`: Diane's data folder, [Settings](#settings)): `picture.jpg` (the best moment of the look that shows
@@ -173,6 +179,7 @@ The per-camera policy the operator writes lives in `DATA/policy.json`; every cha
 | `src/diane/observer.py`, `src/diane/operator.py` | the observer (first look); the operator (second look, episodes, reviews) |
 | `src/diane/policy.py` | each camera's policy and free filter, the site's words, the owner's notes |
 | `src/diane/episodes.py` | what a person would call one happening |
+| `src/diane/outage.py` | when the models cannot be reached: looks wait with their pictures, are judged afterwards and told as one |
 | `src/diane/detector.py`, `tools/vision_server.py` | the local object models behind one process (venv-detect) |
 | `src/diane/media.py` | keepsakes, timelapses, pruning |
 | `src/diane/report.py`, `src/diane/words.py` | the day's report and page, the morning summary; Diane's words (en, ko, fr; others translated once) |

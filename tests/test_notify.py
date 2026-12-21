@@ -359,7 +359,8 @@ def test_errors_never_show_the_token(tmp_path, stub, token, caplog):
 
     gone = Notifier({"channels": [tg(stub, api_base="http://127.0.0.1:9")]}, tmp_path / "state")
     r3 = gone.send(it, now=at(12))["owner"]
-    assert r3.startswith("error: sendMessage: ")
+    assert r3 == "held" and "no connection" in caplog.text                 # (kept: Notifier.late)
+    assert gone.send_to("owner", it).startswith("error: sendMessage: no connection: ")
     bad = Notifier({"channels": [tg(stub, api_base="http://127.0.0.1:9/a b")]}, tmp_path / "state")
     r4 = bad.send(it, now=at(12))["owner"]                                 # http.client quotes the URL in its message
     assert r4.startswith("error: ") and "<token>" in r4
@@ -654,3 +655,43 @@ def test_a_first_word_rule_that_cannot_be_read_is_left_out(tmp_path, stub, token
     assert n.first_word("a", ["person"], at(12)) == ("person", ["operator", "owner"])
     assert n.send_only(["operator"], Item("first", "a", "x")) == {"operator": "error: no channel operator"}
 
+
+
+def test_what_found_no_connection_goes_as_one_message_when_there_is_one(tmp_path, stub, token):
+    """Each such message was an error in the log and never came (until 2026-12-21). Now it is kept, whatever the
+    number, and goes as one that says when each thing was: by day and in the quiet hours, and not in the digest."""
+    state, dead = tmp_path / "state", "http://127.0.0.1:9"
+    cfg = {"quiet_hours": "23:00-07:00", "digest_at": "07:00", "channels": [tg(stub, api_base=dead)]}
+    n = Notifier(cfg, state)
+    a = Item("incident", "gate", "A van at the gate", "A white van waits.", severity=3, t_start=at(12), urgent=True,
+             picture=pic(tmp_path, "van"), ref={"episode": 1})
+    b = Item("episode", "etang", "Ducks", "I saw ducks on the bank.", severity=3, t_start=at(12, 30), said=True,
+             ref={"episode": 2})
+    assert n.send(a, now=at(12)) == {"owner": "held"}
+    assert n.send(b, now=at(12, 30)) == {"owner": "held"}
+    assert n.send(Item("episode", "etang", "Leaves", severity=1), now=at(12, 31)) == {"owner": "skipped"}
+    assert n.late(at(12, 40)) == {} and n.held() == {}, "still none; the digest knows nothing of them"
+
+    back = Notifier({**cfg, "channels": [tg(stub)]}, state)            # (also after a restart)
+    assert back.late(at(13, 10)) == {"owner": "sent"}
+    assert stub.methods() == ["getMe", "sendMessage", "sendPhoto"]
+    text = stub.calls[1]["json"]["text"].splitlines()
+    assert text == ["I had no connection to you from 12:00 to 13:10. What I wanted to say meanwhile (2):",
+                    "12:00 A van at the gate", "12:30 I saw ducks on the bank."]
+    assert back.late(at(13, 20)) == {} and (state / "notify-held.jsonl").read_text() == ""
+
+    stub.calls.clear()
+    assert n.send(a, now=at(23, 30)) == {"owner": "held"}
+    assert back.tick(at(23, 40)) == {}, "no digest in the quiet hours"
+    assert stub.methods() == ["getMe", "sendPhoto"], "one alone goes as itself, with its picture"
+    assert stub.calls[1]["fields"]["caption"].startswith("Not sent at 23:30 (no connection), only now:\n[")
+    assert "A white van waits." in stub.calls[1]["fields"]["caption"]
+
+
+def test_a_message_that_may_have_arrived_is_not_kept(tmp_path, stub, token):
+    """A refusal, a server's error and an answer that did not come in time: sent twice would be worse."""
+    n = Notifier({"channels": [tg(stub)]}, tmp_path / "state", sleep=lambda s: None)
+    stub.plan("sendMessage", (500, b"oops"), (500, b"oops"), (403, {"ok": False, "error_code": 403, "description": "x"}))
+    for _ in range(2):
+        assert n.send(Item("incident", "gate", "Someone", severity=3), now=at(12))["owner"].startswith("error: ")
+    assert not (tmp_path / "state" / "notify-held.jsonl").exists()

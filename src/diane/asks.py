@@ -148,7 +148,7 @@ def unsend(led, ask_id: int, token: str) -> None:
                        (int(ask_id), token))
 
 
-NOT_OUT = re.compile(r": 4\d\d\b|Errno (111|101|113|-2|-3|-5)\b|Connection refused|Name or service not known|"
+NOT_OUT = re.compile(r": 4\d\d\b|no connection|Errno (111|101|113|-2|-3|-5)\b|Connection refused|Name or service not known|"
                      r"Temporary failure in name resolution|Network is unreachable|No route to host|^error: no channel|"
                      r"cannot run |not configured|no token|no chat")
 

@@ -76,6 +76,7 @@ def cmd_status(a) -> None:
     rows = led.q("SELECT status, COUNT(*) n FROM events WHERE received>? GROUP BY status", (t0,))
     named = {"episode": "counted (an episode goes on)", "triaged": "looked at", "dry": "dry run", "queued": "waiting",
              "dropped": "dropped by the free filter", "error": "failed",
+             "waiting": "waiting for the observer (no connection)",
              "same": "looked at again while going on: nothing new"}
     print("events today:", {named.get(r["status"], r["status"]): r["n"] for r in rows})
     rows = led.q("SELECT camera, COUNT(*) n, SUM(real) r FROM verdicts WHERE created>? GROUP BY camera ORDER BY n DESC", (t0,))
@@ -841,6 +842,8 @@ def cmd_wait(a) -> None:
     background command: its end wakes the agent, which handles the item and runs diane wait again. While it runs,
     the watcher knows somebody listens."""
     from diane import asks, wake
+    if a.check:
+        sys.exit(0 if wake.listening() or wake.held() else 1)
     held = config.hold(wake.WAIT_LOCK)
     if held is None:
         sys.exit("another diane wait listens already: its end will wake you")
@@ -853,6 +856,9 @@ def cmd_wait(a) -> None:
             if os.getppid() != parent or not all(_alive(p) for p in above):   # its agent is gone (a crash, an end
                 sys.exit("diane wait: the program that started it ended")      # that left its shell behind)
             beat.touch()
+            if wake.held():              # what the agent runs on cannot be reached: nothing wakes it until it can
+                time.sleep(1)
+                continue
             r = next_item(led)
             if r is not None:
                 if a.json:
@@ -1157,6 +1163,8 @@ def main() -> None:
     p.add_argument("--json", action="store_true"); p.set_defaults(f=cmd_site)
     p = sub.add_parser("wait", help="block until an item for the operator is there, print it, end")
     p.add_argument("--timeout", type=float, default=6600); p.add_argument("--json", action="store_true")
+    p.add_argument("--check", action="store_true", help="only say, by the exit code, whether a diane wait listens (0), "
+                                                        "or need not now: what the operator runs on is out of reach")
     p.set_defaults(f=cmd_wait)
     p = sub.add_parser("dev", help="the session's word to Diane's developer (TEXT, or - for standard input)")
     p.add_argument("text", nargs="+"); p.set_defaults(f=cmd_dev)

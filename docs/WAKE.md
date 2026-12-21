@@ -50,7 +50,9 @@ The agent runs `diane wait` as a background command. It blocks until an item for
 line, `[Diane] <kind> <file>`, and ends; the end of a background command wakes the agent, which reads the file (the
 item, the same JSON as a wake), answers, and runs `diane wait` again. Nothing is typed into a screen a person uses.
 `diane wait --json` prints the item itself; `--timeout S` (default 6600) ends it with "nothing in S s", and the
-agent simply starts it again. Only one runs at a time.
+agent simply starts it again. Only one runs at a time. While the models cannot be
+reached it hands on nothing and does not end either: an agent woken then would lose its turn, and listen no more.
+`diane wait --check` only says, by its exit code, whether somebody listens or need not now (0), or nobody does (1).
 
 While `diane wait` runs, or ended in the last five minutes (its agent is at an item), Diane knows somebody listens.
 When nobody listens and no wake command is set, the fallback answers at once instead of waiting the whole time. A
@@ -122,6 +124,7 @@ get it), `skill` (the path of the skill file, when the checkout has it), `needs_
 | `asked`, `expected`, `held` | `first_word`, `episode`, `site_event` | the agent's own rules that asked for this item (`[{"id", "mode", "why"}]`: `diane hear`, `diane expect`); whether it had said this would happen; how many like it its pace held back before this one |
 | `usual` | `first_word` | `{"days", "of_days", "usually_at", "usually_seconds"}`: on how many of the days the ledger knows (at most 14) such a thing began at this camera within half an hour of this time of day; `days` 0: never; null: no earlier day is known |
 | `attention` | `note` | a rule of the agent's own whose time is over: `{"id", "mode", "outcome", "cameras", "what", "moments", "held", "last", "from", "until", "why"}`; `outcome` `over` (a quiet or a pace that held `held` items back) or `missed` (an expectation that did not happen) |
+| `outage` | `note` | the models could not be reached and what waited is judged now: `{"from", "until", "minutes", "why", "looks": {"judged", "counted", "lost", "over_budget"}, "real", "site_events", "passed_over", "episodes": [{"episode_id", "camera", "place", "at", "until", "severity", "events", "looks", "label", "report", "picture", "clip"}]}` (the 30 that weigh most, by time) |
 | `by`, `seconds_after_start`, `event`, `verdict` | `first_word` | who says it (`local models`, `observer`); how long after the event's start; Diane's number of the event; the observer's `real`, `what`, `label`, `reason`, `severity` (null until it has looked) |
 | `from`, `where`, `mention`, `voice`, `files` | `message` | who wrote (as Diane's people list names them), the channel or `private`, whether Diane was addressed, a transcribed voice message, the pictures' paths |
 
@@ -165,7 +168,10 @@ reported it). The first is the rule that made the wake;
   ten minutes (a feed that tells what it missed) is kept and not told; `diane now` shows the last ones.
 - **`note`**: any other word of Diane's. A camera without a picture (`camera_state`: `gone`) or giving pictures
   again (`back`) is a note with `camera_state`, `since` and `cameras` (`[{"camera", "place", "since", "minutes"}]`;
-  several gone within two minutes of each other come in one); `camera` is set when there is one.
+  several gone within two minutes of each other come in one); `camera` is set when there is one. A note with
+  `outage` comes once, after a time without the models: all that happened in it, judged now, with nothing told to
+  people yet. None of it is now: whether and how people hear of it, in one message, is the agent's. First words and
+  site events of that time that nobody was given are not handed on any more (`passed_over`: how many).
 
 ## What the agent sets itself to hear
 

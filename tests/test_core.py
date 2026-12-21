@@ -1560,7 +1560,9 @@ def early_diane(toml: str = '[watch]\nearly_look_seconds = 3\n'):
     d.policy, d.policy_lock, d.episodes = Policy(), threading.Lock(), Episodes(d.ledger)
     d.pending, d.pending_lock, d.ready = defaultdict(list), threading.Lock(), queue.Queue()
     d.running, d.running_lock = {}, threading.Lock()
-    from diane import config, notify
+    from diane import config, notify, outage
+    d.observer = None
+    d.outage = outage.Outage(d)
     d.notifier = notify.Notifier(None, config.DATA)       # no channel, no first word
     from diane.attention import Attention
     d.attention = Attention(d.ledger)

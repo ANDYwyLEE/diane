@@ -14,7 +14,7 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-from . import (asks, attention, chat, config, ground, llm, media, notify, report, sara, saracfg, session, sitetools,
+from . import (asks, attention, chat, config, ground, llm, media, notify, outage, report, sara, saracfg, session, sitetools,
                translate, wake, words)
 from .episodes import Episodes, plain_label, seen_names
 from .detector import (FIXED_WINDOW_S, Vision, alive, anything_found, default_vocab, fixed_names, mark_fixed,
@@ -122,6 +122,9 @@ class Diane:
         self.policy = Policy.load()
         self.dry = dry                     # dry: no model calls (pictures, detector and ledger only)
         self.observer = None if dry else llm.Model(self.s.observer)          # any provider: src/diane/llm.py
+        if self.observer is not None and self.observer.provider == "claude-code" and self.observer.timeout is None:
+            self.observer.timeout = outage.OBSERVER_WAIT_S
+        self.outage = outage.Outage(self)       # looks wait while the observer cannot be reached
         self.vision = Vision()
         self.episodes = Episodes(self.ledger)
         self.storm_reviewed: set[int] = set()
@@ -733,7 +736,7 @@ class Diane:
         for r in rows:
             if r.get("after_early"):
                 st = self.ledger.q("SELECT status, COALESCE(group_id, id) FROM events WHERE id=?", (r["after_early"],))
-                if st and (st[0][0] == "queued" or self.ledger.q("SELECT 1 FROM verdicts WHERE event_id=?",
+                if st and (st[0][0] in ("queued", "waiting") or self.ledger.q("SELECT 1 FROM verdicts WHERE event_id=?",
                                                                  (st[0][1],))):
                     return True
         return False
@@ -856,24 +859,28 @@ class Diane:
             return
         content = describe(cam, self.info(cam), g, pc, sheet, zoom)
         content.insert(1, {"type": "text", "text": vis["text"]})
+        asked = time.time()
         try:
+            if self.outage.on:                  # nobody answers now: asked again when somebody does
+                raise outage.Away("the observer gives no answer now")
             v, r = judge(self.observer, content)
         except llm.AskError as e:
             self.ledger.add_spend(e.model or self.observer.name, "triage", e.usage, e.cost)
-            self.first_follow(first, cam, g)
-            raise
-        usage, ms, cost = r.usage, r.ms, r.cost
-        self.ledger.add_spend(r.model, "triage", usage, cost)
-        vid = self.ledger.insert(
-            "verdicts", event_id=lead, camera=cam, model=r.model, t_from=g["t_from"], t_to=g["t_to"],
-            region=g["region"], real=int(v.real), what=v.what, label=v.label, count=v.count, severity=v.severity,
-            confidence=v.confidence, reason=v.reason, escalate=int(v.escalate), sheet=str(sheet or ""),
-            zoom=str(zoom or ""), input_tokens=usage.input_tokens, output_tokens=usage.output_tokens, cost=cost,
-            ms=ms, created=time.time())
+            if not e.later:
+                self.first_follow(first, cam, g)
+                raise
+            if not isinstance(e, outage.Away):
+                self.outage.failed(str(e)[:160], asked)
+            if all(x.get("look_again") for x in rows):   # the whole event will wait, or be judged when it ends
+                self.ledger.update("events", lead, status="same", reason="look again: the observer gave no answer")
+                self._record(None, lead, vis, "look again: the observer gave no answer")
+            else:
+                self.outage.put_by(cam, g, lead, vis, sheet, zoom)
+            self.first_follow(first, cam, g, waits=True)
+            return
+        vid = self.verdict(cam, g, lead, v, r, sheet, zoom)
         self.ledger.update("events", lead, status="triaged")
         self._record(vid, lead, vis, "", keep_clip=v.real)
-        log.info("%s %s: %s s%d c%.2f %s (%d ms, $%.4f)", cam, time.strftime("%H:%M:%S", time.localtime(g["t_from"])),
-                 v.label, v.severity, v.confidence, "real" if v.real else "false", ms, cost)
         ep, new_ep = self.episodes.add_look(cam, g, v, vis, vid, pc)
         self.second(cam, g, bool(v.real))
         rose = new_ep or v.severity > ep.get("prev_severity", 0)
@@ -898,6 +905,20 @@ class Diane:
         elif v.severity >= self.s.verify_min_severity or v.escalate:
             self.ledger.update("verdicts", vid, unverified=why or "no local evidence, unsure")
         self.first_follow(first, cam, g, v, vid, ep, vis, lead)   # (last: a second look is on its way by now)
+
+    def verdict(self, cam: str, g: dict, event: int, v, r, sheet, zoom, unverified: str | None = None) -> int:
+        """The observer's answer on an event in the ledger (its row's number), its cost and a line in the log."""
+        self.ledger.add_spend(r.model, "triage", r.usage, r.cost)
+        vid = self.ledger.insert(
+            "verdicts", event_id=event, camera=cam, model=r.model, t_from=g["t_from"], t_to=g["t_to"],
+            region=g["region"], real=int(v.real), what=v.what, label=v.label, count=v.count, severity=v.severity,
+            confidence=v.confidence, reason=v.reason, escalate=int(v.escalate), sheet=str(sheet or ""),
+            zoom=str(zoom or ""), input_tokens=r.usage.input_tokens, output_tokens=r.usage.output_tokens, cost=r.cost,
+            ms=r.ms, created=time.time(), unverified=unverified)
+        log.info("%s %s: %s s%d c%.2f %s (%d ms, $%.4f)%s", cam,
+                 time.strftime("%H:%M:%S", time.localtime(g["t_from"])), v.label, v.severity, v.confidence,
+                 "real" if v.real else "false", r.ms, r.cost, f", {unverified}" if unverified else "")
+        return vid
 
     # -- the first word ([[notify.first_word]])
     def first_word(self, cam: str, g: dict, vis: dict, lead: int, ep: dict | None) -> dict | None:
@@ -1027,22 +1048,24 @@ class Diane:
         return item
 
     def first_follow(self, first: dict | None, cam: str, g: dict, v=None, vid: int | None = None,
-                     ep: dict | None = None, vis: dict | None = None, lead: int | None = None) -> None:
+                     ep: dict | None = None, vis: dict | None = None, lead: int | None = None,
+                     waits: bool = False) -> None:
         """After the look. A first word went: what follows it, on the channels and to the agent that got it: the
         observer's label when the thing is real; that it was not so, with the label, when not; a plain line when
-        the observer could not look (v None); in the last two, and when the observer saw another kind of thing, no
+        the observer could not look (v None; waits: it will, when it can be reached); in the last two, and when the observer saw another kind of thing, no
         first word from that camera for FIRST_AGAIN_S. None went (the local models were not sure): the observer's
         verdict is the first word when it is real, of a kind a rule names, and the first of that kind in its
         episode (Diane.first_by_observer). Never raises: the look is done by now."""
         try:
             if first is not None:
-                self._first_follow(first, cam, g, v, vid, ep)
+                self._first_follow(first, cam, g, v, vid, ep, waits)
             elif v is not None and ep is not None:
                 self.first_by_observer(cam, g, vis or {}, lead, v, vid, ep)
         except Exception as e:
             log.exception("first word %s: what follows it: %s", cam, e)
 
-    def _first_follow(self, first: dict, cam: str, g: dict, v, vid: int | None, ep: dict | None) -> None:
+    def _first_follow(self, first: dict, cam: str, g: dict, v, vid: int | None, ep: dict | None,
+                      waits: bool = False) -> None:
         if v is None or not v.real or v.what != first["kind"]:
             self.first_denied[cam] = time.time()
         first["thread"].join(60)
@@ -1052,7 +1075,8 @@ class Diane:
                 follow == "changes" and (v is None or not v.real or v.what != first["kind"]))):
             verdict = None if v is None else {"real": bool(v.real), "what": v.what, "label": v.label,
                                               "reason": getattr(v, "reason", ""), "severity": int(v.severity)}
-            line = ("the observer could not look." if v is None else
+            line = ("the observer cannot be reached; it looks when it can." if waits else
+                    "the observer could not look." if v is None else
                     f"the observer: {'real' if v.real else 'not real'}, {v.what}: {v.label}"
                     + (f" (look {vid}, episode {ep['id']})." if ep else "."))
             self.first_to_agent(
@@ -1067,7 +1091,7 @@ class Diane:
         if ep:
             self.notifier.adopt(old, ref)
         said = self.labels(names, v.label if v is not None else "")
-        said = {lang: words.w("first_failed", lang) if v is None else label if v.real else
+        said = {lang: words.w("first_waits" if waits else "first_failed", lang) if v is None else label if v.real else
                 words.w("first_not", lang, label=label) for lang, label in said.items()}
         site = self.s.language
         item = notify.Item(kind="first", camera=cam, title=said[site], text=said[site], said=True,
@@ -1075,7 +1099,7 @@ class Diane:
                            what=[v.what] if v is not None and v.what else [], thread=True, ref=ref,
                            texts={lang: {"title": t, "text": t} for lang, t in said.items()})
         out = self.notifier.follow(names, item)
-        log.info("first word %s followed (%s): %s", cam, "no look" if v is None else "real" if v.real else
+        log.info("first word %s followed (%s): %s", cam, "waits" if waits else "no look" if v is None else "real" if v.real else
                  "taken back", out)
 
     def labels(self, names: list[str], label: str) -> dict[str, str]:
@@ -1836,9 +1860,15 @@ class Diane:
         if ep["family"] == "real" and (ep["looks"] >= 2 or lasted >= 60) and self.operator and not self.operator_over_budget():
             if told is not None:
                 told = {**told, "talk": self.talk_since(ep["id"])}
-            out, cost, sheet = self.operator.tell(ep, self.info(cam), told)
-            label, rep, sev, urgent, by = out.label, out.report, out.severity, out.notify_now, self.operator.model.name
-            hint, msg, adds = out.best_look or None, out.message.strip(), out.adds
+            try:
+                if self.outage.on and self.outage.covers(self.operator.model.provider):
+                    raise outage.Away("the operator's model cannot be reached now")
+                out, cost, sheet = self.operator.tell(ep, self.info(cam), told)
+                label, rep, sev, urgent, by = (out.label, out.report, out.severity, out.notify_now,
+                                               self.operator.model.name)
+                hint, msg, adds = out.best_look or None, out.message.strip(), out.adds
+            except llm.AskError as e:       # told plainly; before 2026-12-21 it stayed open until the next start
+                log.warning("episode %s is told without the operator's model: %s", ep["id"], str(e)[:160])
         elif ep["family"] == "real":
             v = self.ledger.q("SELECT label, reason FROM verdicts WHERE id=?", (ep["first_verdict"],))
             if v and ep["looks"] == 1:
@@ -1977,6 +2007,8 @@ class Diane:
                     threading.Thread(target=self.reviews, name="review", daemon=True),
                     threading.Thread(target=self.closer, name="episodes", daemon=True)]
         threads += self.feed_threads()
+        if not self.dry:
+            threads.append(threading.Thread(target=self.outage.run, name="outage", daemon=True))
         if self.s.ground and not self.dry:
             if self.vision.enabled:
                 threads += [threading.Thread(target=self.ground_watch, args=(c, g), name=f"ground-{c}", daemon=True)

@@ -5,6 +5,7 @@ import os
 import socket
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -482,6 +483,16 @@ if mode == "killed":                       # Diane stopping: the call is ended b
     os.kill(os.getpid(), signal.SIGTERM)
 elif mode == "crash":
     sys.exit("Error: something broke")
+elif mode == "silent":                     # a line that takes the question and gives nothing back
+    import time
+    time.sleep(60)
+elif mode in ("offline", "busy"):          # claude's own tries: no answer at all, or an answer that it is full
+    for n in range(1, 6):
+        print(json.dumps({"type": "system", "subtype": "api_retry", "attempt": n, "max_retries": 10,
+                          "error_status": None if mode == "offline" else 529, "error": "unknown"}), flush=True)
+    if mode == "offline":
+        import time
+        time.sleep(60)
 elif mode == "login":
     sys.exit("Invalid API key. Please run /login")
 if mode in ("gave-up", "gave-up-once"):   # Claude Code's own tries to fit the schema ran out
@@ -642,3 +653,57 @@ def test_claude_code_that_could_not_fit_its_answer_is_asked_once_more(fake_claud
         m.ask("s", [llm.text("q")], Bird)
     assert calls() == 2 and stand.asked == 0 and not e.value.unavailable
     assert llm.GAVE_UP in str(e.value) and e.value.usage.output_tokens == 900
+
+
+@pytest.mark.parametrize("mode, words", [("offline", "no network"), ("silent", "no answer in 1 s")])
+def test_claude_code_without_a_network_is_ended_soon_and_can_be_asked_later(fake_claude, monkeypatch, mode, words):
+    """Claude Code tries for three minutes by itself: with no answer of any kind it is ended at the fourth try, and
+    one that says nothing at the time set for it."""
+    monkeypatch.setenv("FAKE_MODE", mode)
+    m = llm.Model({"provider": "claude-code", "model": "claude-haiku-5-5", "command": str(fake_claude),
+                   "timeout": 1 if mode == "silent" else 30})
+    m.fallback = Stand()
+    t = time.monotonic()
+    with pytest.raises(llm.AskError) as e:
+        m.ask("s", [llm.text("q")], Bird)
+    assert time.monotonic() - t < 15 and words in str(e.value)
+    assert e.value.later and not e.value.unavailable and m.fallback.asked == 0
+
+
+def test_claude_code_that_gets_through_after_tries_answers(fake_claude, monkeypatch):
+    monkeypatch.setenv("FAKE_MODE", "busy")
+    m = llm.Model({"provider": "claude-code", "model": "claude-haiku-5-5", "command": str(fake_claude)})
+    assert m.ask("s", [llm.text("q")], Bird).parsed.answer == "a heron"
+
+
+def test_a_question_nobody_answered_can_be_asked_later_and_one_answered_badly_not(fake_claude, monkeypatch, stub):
+    class APIConnectionError(Exception):
+        pass
+
+    def client(error):
+        def parse(**kw):
+            raise error
+        return type("C", (), {"messages": type("M", (), {"parse": staticmethod(parse)})})()
+    m = llm.Model({"model": "claude-haiku-5-5"}, client=client(APIConnectionError("no route")))
+    with pytest.raises(llm.AskError) as e:
+        m.ask("s", [llm.text("q")], Bird)
+    assert e.value.later
+    m = llm.Model({"model": "claude-haiku-5-5"}, client=client(ValueError("a bad question")))
+    with pytest.raises(ValueError):
+        m.ask("s", [llm.text("q")], Bird)
+    m = llm.Model({"provider": "openai", "model": "x", "base_url": "http://127.0.0.1:9/v1", "retries": 0})
+    with pytest.raises(llm.AskError) as e:
+        m.ask("s", [llm.text("q")], Bird)
+    assert e.value.later
+
+    monkeypatch.setenv("FAKE_MODE", "limit")            # the subscription is at its limit and the fallback has no key
+    m = llm.Model({"provider": "claude-code", "model": "claude-haiku-5-5", "command": str(fake_claude)})
+    m.fallback = llm.Model({"model": "claude-haiku-5-5"}, client=client(TypeError("no key")))
+    with pytest.raises(llm.AskError) as e:
+        m.ask("s", [llm.text("q")], Bird)
+    assert e.value.later and "no key" in str(e.value)
+    monkeypatch.setenv("FAKE_MODE", "crash")
+    m.fallback = None
+    with pytest.raises(llm.AskError) as e:
+        m.ask("s", [llm.text("q")], Bird)
+    assert not e.value.later

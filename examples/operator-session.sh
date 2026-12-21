@@ -102,6 +102,8 @@ echo "operator-session: started in tmux -L $sock (conversation $(cat "$state/ses
 # server is the session, so it ends with this script.
 trap 'tmux -L "$sock" kill-server 2>/dev/null; echo "operator-session: ended on request" >&2; exit 0' TERM INT
 told=""
+round=0
+unheard=0
 while tmux -L "$sock" has-session -t operator 2>/dev/null; do
     sleep 10 &
     wait $!
@@ -120,6 +122,22 @@ while tmux -L "$sock" has-session -t operator 2>/dev/null; do
             fi ;;
         *) told="" ;;
     esac
+    # Nobody listens: the turn that would have started diane wait again failed (Anthropic's API out of reach longer
+    # than Claude Code tries), and nothing in the session itself starts another. Looked at once a minute; after ten
+    # such minutes in a row, with an empty input box and no turn under way, it is told in one line. Nothing is typed
+    # while the API still cannot be reached (diane wait --check then says that all is well).
+    round=$((round + 1))
+    [ $((round % 6)) -eq 0 ] && command -v diane >/dev/null || continue
+    if diane wait --check >/dev/null 2>&1; then unheard=0; continue; fi
+    unheard=$((unheard + 1))
+    [ "$unheard" -ge "${DIANE_UNHEARD_MIN:-10}" ] || continue
+    case "$screen" in *"esc to interrupt"*) continue ;; esac
+    box=$(printf '%s\n' "$screen" | grep '❯' | tail -n 1)
+    [ -n "$box" ] && [ -z "$(printf '%s' "${box##*❯}" | LC_ALL=C tr -d ' \302\240')" ] || continue
+    tmux -L "$sock" send-keys -t operator -l -- "[Diane] Nobody listens for me: run diane pending, then start diane wait in the background."
+    tmux -L "$sock" send-keys -t operator Enter
+    echo "operator-session: nobody listened for $unheard min: the session was told" >&2
+    unheard=0
 done
 echo "operator-session: Claude Code ended" >&2
 exit 1

@@ -132,6 +132,12 @@ class Ledger:
             key_pictures=ev.get("key_pictures"), raw=json.dumps(ev, ensure_ascii=False), received=time.time(),
             status=status, reason=reason)
 
+    def link_look(self, event_id: int, verdict_id: int) -> None:
+        """What the local models found at an event belongs to this verdict, given later (src/diane/outage.py)."""
+        with self.lock:
+            self.db.execute("UPDATE detections SET verdict_id=? WHERE event_id=? AND verdict_id IS NULL",
+                            (verdict_id, event_id))
+
     def earlier_detections(self, camera: str, since: float) -> list[tuple[float, list[dict]]]:
         """What the still's detector found at the camera's looks since then, as (when, detections): every look
         counts, also one with nothing (detector.mark_fixed)."""

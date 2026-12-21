@@ -39,12 +39,14 @@ def seen_names(vis: dict, min_conf: float = 0.35) -> set[str]:
 
 
 class Episodes:
-    def __init__(self, ledger):
+    def __init__(self, ledger, fresh: bool = False):
+        """fresh: with none of the ledger's open episodes (the looks that waited out an outage have episodes of their
+        own: src/diane/outage.py)."""
         self.ledger = ledger
         self.lock = threading.Lock()
         self.open: dict[tuple[str, str], dict] = {}
         self._closing: list[dict] = []                     # replaced by a new one before the closer saw them
-        for r in ledger.q("SELECT * FROM episodes WHERE status='open'"):
+        for r in [] if fresh else ledger.q("SELECT * FROM episodes WHERE status='open'"):
             ep = dict(r)
             ep["labels"] = Counter(json.loads(ep["labels"] or "{}"))
             ep["seen"] = set(json.loads(ep["seen"] or "[]"))

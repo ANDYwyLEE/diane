@@ -55,6 +55,10 @@ _sleep = time.sleep    # tests replace it
 # What the Claude subscription said last (Claude Code's rate_limit_event), shared by every claude-code model: the
 # account's windows are shared with the owner's other Claude sessions.
 QUOTA: dict = {"info": None, "at": 0.0, "list_usd": 0.0, "calls": 0}
+# Claude Code tries a request ten times by itself, for three minutes in all, whatever is wrong. One that got no answer
+# of any kind (its api_retry event names no HTTP status: no network, or this one destination out of reach) is ended at
+# this try, about 5 s after the first.
+UNANSWERED_TRIES = 4
 _LIMIT_WORDS = re.compile(r"limit|quota|429|overloaded|log ?in|logged|oauth|credential|authenticat", re.I)
 
 
@@ -129,6 +133,8 @@ GAVE_UP = "error_max_structured_output_retries"
 
 class AskError(RuntimeError):
     unavailable = False      # claude-code: the subscription refused (a limit, the sign-in): the fallback may answer
+    later = False            # nobody answered (no network, the service away or full, the subscription at its limit):
+                             # the same question can be asked again when that is over (src/diane/outage.py)
 
     """A model gave no usable answer. What the failed call used is kept, so the spend can still be counted."""
 
@@ -137,6 +143,11 @@ class AskError(RuntimeError):
         self.usage = usage or Usage()
         self.cost = cost
         self.model = model
+
+
+def _later(e: AskError) -> AskError:
+    e.later = True
+    return e
 
 
 def _known(model: str) -> str | None:
@@ -337,7 +348,7 @@ class Model:
             if self.fallback and used is not None and used >= self.quota_stop:
                 self._say(f"the subscription is {used:.0%} full (stop at {self.quota_stop:.0%}): "
                           f"{self.fallback.provider}:{self.fallback.name} answers for {self.name}")
-                return self.fallback.ask(system, content, schema)
+                return self._ask_fallback(system, content, schema)
             for again in (True, False):
                 try:
                     parsed, usage, model = self._ask_claude_code(system, content, schema)
@@ -346,7 +357,7 @@ class Model:
                     if self.fallback and e.unavailable:
                         self._say(f"the subscription refused ({str(e)[:120]}): {self.fallback.provider}:"
                                   f"{self.fallback.name} answers for {self.name}")
-                        return self.fallback.ask(system, content, schema)
+                        return self._ask_fallback(system, content, schema)
                     if not (again and GAVE_UP in str(e)):
                         raise
                     log.info("%s: Claude Code could not fit its answer to the form (%s): asked once more",
@@ -359,6 +370,17 @@ class Model:
             parsed, usage, model = self._ask_openai(system, content, schema)
         return Reply(without_markup(parsed), usage, self._cost(model, usage), int((time.monotonic() - t) * 1000),
                      model)
+
+    def _ask_fallback(self, system: str, content: list[dict], schema: type[BaseModel]) -> Reply:
+        """The fallback's answer. When it has none either (no key set, no network), the question can be asked again
+        once the subscription answers."""
+        try:
+            return self.fallback.ask(system, content, schema)
+        except AskError as e:
+            raise _later(e)
+        except Exception as e:
+            raise _later(AskError(f"{self.fallback.provider}: {type(e).__name__}: {str(e)[:160]}",
+                                  model=self.fallback.name)) from None
 
     _said: dict = {}
 
@@ -388,10 +410,12 @@ class Model:
         env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
         env.update(DISABLE_AUTOUPDATER="1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1")
         try:
-            p = subprocess.run(args, input=json.dumps(message) + "\n", capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=work,
-                               env=env, timeout=self.timeout or 180)
+            p, retried = self._run_claude(args, json.dumps(message) + "\n", work, env)
         except subprocess.TimeoutExpired:
-            raise self._fail(f"claude-code: no answer in {self.timeout or 180:.0f} s", Usage(), self.name) from None
+            raise _later(self._fail(f"claude-code: no answer in {self.timeout or 180:.0f} s", Usage(),
+                                    self.name)) from None
+        except ConnectionError as e:
+            raise _later(self._fail(f"claude-code: {e}", Usage(), self.name)) from None
         except OSError as e:
             err = self._fail(f"claude-code: cannot run {self.command}: {e.strerror or e}", Usage(), self.name)
             err.unavailable = True
@@ -418,7 +442,7 @@ class Model:
             # streams a rate_limit_event, which is no refusal: a stopped call was once taken for one, 12-18)
             said = (p.stderr or "").strip().splitlines()[-3:] + [ln for ln in p.stdout.splitlines()[-3:]
                                                                   if not ln.lstrip().startswith("{")]
-            err.unavailable = bool(_LIMIT_WORDS.search(" ".join(said)))
+            err.unavailable = err.later = bool(_LIMIT_WORDS.search(" ".join(said)))
             raise err
         u = result.get("usage") or {}
         usage = Usage(int(u.get("input_tokens") or 0), int(u.get("output_tokens") or 0),
@@ -430,6 +454,7 @@ class Model:
             text = str(result.get("result") or result.get("subtype") or "error")
             err = AskError(f"claude-code: {text[:200]}", usage, 0.0, model)
             err.unavailable = bool(_LIMIT_WORDS.search(text))
+            err.later = err.unavailable or retried        # its own tries were used up
             raise err
         data = result.get("structured_output")
         if data is None:
@@ -441,6 +466,63 @@ class Model:
             return schema.model_validate(data), usage, model
         except ValidationError as e:
             raise AskError(f"claude-code: the answer does not fit: {_problem(e)}", usage, 0.0, model) from None
+
+    def _run_claude(self, args: list[str], message: str, work, env: dict):
+        """One run of Claude Code, its output read as it comes: (the finished process with its stdout and stderr,
+        whether it had to try a request again). subprocess.TimeoutExpired when it takes too long, ConnectionError when
+        its requests get no answer at all (UNANSWERED_TRIES)."""
+        limit = self.timeout or 180
+        p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             encoding="utf-8", errors="replace", cwd=work, env=env)
+        late, err = threading.Event(), []
+
+        def write():
+            try:
+                with p.stdin:
+                    p.stdin.write(message)
+            except (OSError, ValueError):            # it ended before it had read all: its own words say why
+                pass
+
+        def out_of_time():
+            late.set()
+            p.kill()
+        helpers = [threading.Thread(target=write, daemon=True),
+                   threading.Thread(target=lambda: err.append(p.stderr.read()), daemon=True)]
+        timer = threading.Timer(limit, out_of_time)
+        timer.daemon = True
+        for h in (*helpers, timer):
+            h.start()
+        lines, retried, unanswered = [], False, 0
+        try:
+            for line in p.stdout:
+                lines.append(line)
+                if '"api_retry"' not in line:
+                    continue
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if r.get("type") == "system" and r.get("subtype") == "api_retry":
+                    retried = True
+                    unanswered = 0 if r.get("error_status") else unanswered + 1
+                    if unanswered >= UNANSWERED_TRIES:
+                        p.kill()
+                        break
+            p.wait()
+        finally:
+            timer.cancel()
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+            for h in helpers:
+                h.join(5)
+            p.stdout.close()
+            p.stderr.close()
+        if late.is_set():
+            raise subprocess.TimeoutExpired(args, limit)
+        if unanswered >= UNANSWERED_TRIES:
+            raise ConnectionError(f"no answer to {unanswered} requests (no network, or the API is out of reach)")
+        return subprocess.CompletedProcess(args, p.returncode, "".join(lines), "".join(err)), retried
 
     def _cost(self, model: str, usage: Usage) -> float:
         # The owner's price is for the model they named; a known model that answered in its place has its own.
@@ -468,10 +550,16 @@ class Model:
             kw["output_config"] = {"effort": self.effort}
         if self.timeout is not None:
             kw["timeout"] = self.timeout
-        if self.fallbacks:
-            resp = client.beta.messages.parse(betas=[FALLBACK_BETA], fallbacks="default", **kw)
-        else:
-            resp = client.messages.parse(**kw)
+        try:
+            if self.fallbacks:
+                resp = client.beta.messages.parse(betas=[FALLBACK_BETA], fallbacks="default", **kw)
+            else:
+                resp = client.messages.parse(**kw)
+        except Exception as e:            # the SDK has tried again by then: no connection, no answer, or a full service
+            if type(e).__name__ in ("APIConnectionError", "APITimeoutError") or \
+                    getattr(e, "status_code", None) in _RETRY_STATUS | {529}:
+                raise _later(AskError(f"{type(e).__name__}: {str(e)[:160]}", model=self.name)) from None
+            raise
         usage = _usage_anthropic(getattr(resp, "usage", None))
         model = getattr(resp, "model", None) or self.name
         stop = getattr(resp, "stop_reason", None)
@@ -553,15 +641,17 @@ class Model:
                 if e.code in _RETRY_STATUS and attempt < self.retries:
                     _sleep(_backoff(attempt, e.headers.get("Retry-After") if e.headers else None))
                     continue
-                raise AskError(f"HTTP {e.code} from {where}: {excerpt}", model=self.name) from None
+                err = AskError(f"HTTP {e.code} from {where}: {excerpt}", model=self.name)
+                err.later = e.code in _RETRY_STATUS
+                raise err from None
             except (urllib.error.URLError, OSError) as e:
                 reason = getattr(e, "reason", e)
                 if isinstance(reason, TimeoutError):    # a slow model stays slow: asking again only waits longer
-                    raise AskError(f"no answer from {where} within {timeout:g} s", model=self.name) from None
+                    raise _later(AskError(f"no answer from {where} within {timeout:g} s", model=self.name)) from None
                 if attempt < self.retries:
                     _sleep(_backoff(attempt, None))
                     continue
-                raise AskError(f"cannot reach {where}: {reason}", model=self.name) from None
+                raise _later(AskError(f"cannot reach {where}: {reason}", model=self.name)) from None
         try:
             out = json.loads(raw)
         except ValueError:

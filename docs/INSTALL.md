@@ -294,6 +294,27 @@ Code's sign-in is in the login keychain, which only that session opens; on Windo
 session with their own rights), so a machine that should run Diane without a person logs in by itself (the
 owner's setting).
 
+### When the internet is away
+
+Nothing has to be set. Diane notices it by a question that gets no answer: within about 5 seconds when connections
+fail, after 45 seconds when they open and nothing comes back (`timeout` of `[models.observer]` changes that).
+
+- **The models out of reach** (no network, that one destination, the service full, the subscription at its limit with
+  no fallback that answers): the looks wait, `waiting` in `diane status`, with their pictures and clips. The oldest is
+  asked again once a minute. With the first answer the others follow in the order they happened; what happened is
+  entered in the report under its own time, and one message tells the whole: to the operator's agent as a note
+  ([WAKE.md](WAKE.md#what-a-wake-holds), `outage`), without one to the channels, by their own rules. A look that has
+  waited a day is not judged any more; its pictures stay. A first word still goes out if Telegram is there; what
+  follows it says that the closer look comes later.
+- **Telegram out of reach**: a message that found no connection is kept, tried again once a minute, and all of them go
+  as one that says when each thing was. First words are not kept: they tell of a moment.
+- **The operator's agent** mostly runs on the same line as the observer: `diane wait` hands it nothing while that is
+  away. A console session whose turn failed all the same, so that nobody listens any more, is told so in one line by
+  its launcher after ten minutes.
+
+To see it work without pulling a cable, start a test Diane (its own `DIANE_DATA`) with
+`HTTPS_PROXY=http://127.0.0.1:9`: every call to the models is refused.
+
 ## 7. The operator
 
 The operator as one lasting Claude Code session ([why](OPERATOR.md#why-one-lasting-session)), with

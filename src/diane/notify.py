@@ -48,6 +48,7 @@ LINE_MAX = 300                  # one digest line or picture caption
 HTTP_TIMEOUT_S = 60.0
 RETRY_DEFAULT_S = 2.0           # wait before the one retry when Telegram does not say how long
 RETRY_CAP_S = 30.0
+LATE_TRY_S = 60             # what could not go out for want of a connection is tried again this often
 DIGEST_RETRY_S = 600            # a digest that failed is tried again ten minutes later, not at every tick
 SENT_KEEP = 3000                # lines of notify-sent.jsonl kept (the newest)
 COMMAND_TIMEOUT_S = 60.0
@@ -55,12 +56,18 @@ COMMAND_TIMEOUT_S = 60.0
 TEXTS = {
     "en": {"severity": "[severity {n}]", "urgent": "[URGENT]", "digest": "Overnight: {n} items",
            "digest_one": "Overnight: 1 item", "more": "... and {n} more", "test": "Diane test message",
-           "test_text": "If you read this, the channel {name} works."},
+           "test_text": "If you read this, the channel {name} works.",
+           "late_one": "Not sent at {a} (no connection), only now:",
+           "late": "I had no connection to you from {a} to {b}. What I wanted to say meanwhile ({n}):"},
     "ko": {"severity": "[경중 {n}]", "urgent": "[긴급]", "digest": "밤사이 {n}건", "digest_one": "밤사이 1건",
-           "more": "... 외 {n}건", "test": "Diane 알림 시험", "test_text": "이 메시지가 보이면 {name} 채널이 작동합니다."},
+           "more": "... 외 {n}건", "test": "Diane 알림 시험", "test_text": "이 메시지가 보이면 {name} 채널이 작동합니다.",
+           "late_one": "{a}에 연결이 끊겨 보내지 못한 소식이에요:",
+           "late": "{a}부터 {b}까지 연결이 끊겨 보내지 못한 소식 {n}건이에요:"},
     "fr": {"severity": "[gravité {n}]", "urgent": "[URGENT]", "digest": "Cette nuit : {n} événements",
            "digest_one": "Cette nuit : 1 événement", "more": "... et {n} de plus", "test": "Message de test de Diane",
-           "test_text": "Si vous lisez ceci, le canal {name} fonctionne."},
+           "test_text": "Si vous lisez ceci, le canal {name} fonctionne.",
+           "late_one": "Pas envoyé à {a} (pas de connexion), seulement maintenant :",
+           "late": "Je n'avais pas de connexion de {a} à {b}. Ce que je voulais dire entre-temps ({n}) :"},
 }
 
 
@@ -94,6 +101,7 @@ PART_OUT = "after a part went out"     # a NotifyError's head when a message in 
 
 class NotifyError(Exception):
     """A channel could not deliver; the message is the short reason shown after "error: "."""
+    unreached = False           # there was no connection: it surely did not go out
 
 
 class Disabled(Exception):
@@ -231,16 +239,18 @@ def digest_text(items: list[Item], lang: str, now: float) -> tuple[str, str]:
     """(header, whole text) of a digest: the header, then one line per item by time, within TEXT_MAX."""
     t = _texts(lang)
     title = t["digest_one"] if len(items) == 1 else t["digest"].format(n=len(items))
-    lines = [line(it, lang, now) for it in sorted(items, key=lambda i: i.t_start)]
-    text = title
+    return title, _within(title, [line(it, lang, now) for it in sorted(items, key=lambda i: i.t_start)], t["more"])
+
+
+def _within(text: str, lines: list[str], more_: str) -> str:
+    """The text and the lines under it, as many as fit in one message; the rest as a number."""
     for k, ln in enumerate(lines):
         rest = len(lines) - k
-        more = "\n" + t["more"].format(n=rest - 1) if rest > 1 else ""
+        more = "\n" + more_.format(n=rest - 1) if rest > 1 else ""
         if _units(text + "\n" + ln + more) > TEXT_MAX:
-            text += "\n" + t["more"].format(n=rest)
-            break
+            return text + "\n" + more_.format(n=rest)
         text += "\n" + ln
-    return title, text
+    return text
 
 
 def _payload(item: Item, now: float | None = None) -> dict:
@@ -365,6 +375,10 @@ def _post(url: str, body: bytes, ctype: str, timeout: float, method: str,
         return e.code, (e.headers.get("Retry-After") if e.headers else None), raw
     except Exception as e:                      # the URL holds the token: the reason is masked, the chain dropped
         reason = getattr(e, "reason", None) or e
+        if isinstance(e, urllib.error.URLError):     # it never got there whole; a read that fails is no URLError
+            err = NotifyError(mask(f"{method}: no connection: {reason}")[:200])
+            err.unreached = True
+            raise err from None
         raise NotifyError(mask(f"{method}: {reason}")[:200]) from None
 
 
@@ -495,6 +509,10 @@ class Channel:
         whose pictures go under it, as she chose them (else the weightiest)."""
         raise NotImplementedError
 
+    def reachable(self) -> bool:
+        """Whether what this channel sends through answers now."""
+        return True
+
     def deliver_test(self) -> None:
         t = _texts(self.lang)
         self.deliver(Item(kind="test", camera="", title=t["test"], text=t["test_text"].format(name=self.name),
@@ -553,6 +571,13 @@ class TelegramChannel(Channel):
 
     def _call(self, method: str, **kw):
         return _api(self.api_base, self._token, method, timeout=self.timeout, sleep=self.sleep, **kw)
+
+    def reachable(self) -> bool:
+        try:
+            _api(self.api_base, self._token, "getMe", timeout=10, sleep=self.sleep)
+        except NotifyError as e:
+            return not e.unreached
+        return True
 
     @staticmethod
     def _id(result) -> list[int]:
@@ -688,6 +713,7 @@ class Notifier:
         self.sent_path = self.state_dir / "notify-sent.jsonl"
         self._lock = threading.Lock()
         self._tick_lock = threading.Lock()
+        self._late_at = 0.0         # when what waits for a connection was last tried
         self.channels: list[Channel] = []
         names: set[str] = set()
         for k, c in enumerate(cfg.get("channels") or []):
@@ -738,7 +764,8 @@ class Notifier:
         return in_span(self.quiet, _minute(now))
 
     def send(self, item: Item, now: float | None = None) -> dict[str, str]:
-        """Each channel's answer for this item: "sent", "held", "skipped" or "error: <reason>". Never raises."""
+        """Each channel's answer for this item: "sent", "held", "skipped" or "error: <reason>". Never raises. An
+        item for which there is no connection is held too, and goes when there is one again (Notifier.late)."""
         now = time.time() if now is None else now
         out: dict[str, str] = {}
         for ch in self.channels:
@@ -752,15 +779,15 @@ class Notifier:
                 if ch.skips(item):
                     out[ch.name] = "skipped"
                 elif item.urgent and ch.urgent:
-                    out[ch.name] = self._deliver(ch, ch.deliver, it)
+                    out[ch.name] = self._deliver_or_keep(ch, it, now)
                 elif first:                  # a follow-up of what was told (a correction): at once, whatever its weight
-                    out[ch.name] = self._deliver(ch, ch.deliver, it)
+                    out[ch.name] = self._deliver_or_keep(ch, it, now)
                 elif int(item.severity) < ch.min_severity:
                     out[ch.name] = self._hold(ch, item, now) if ch.for_digest(item) else "skipped"
                 elif self.quiet_at(now):
                     out[ch.name] = self._hold(ch, item, now)
                 else:
-                    out[ch.name] = self._deliver(ch, ch.deliver, it)
+                    out[ch.name] = self._deliver_or_keep(ch, it, now)
             except Exception as e:
                 out[ch.name] = "error: " + ch.mask(f"{type(e).__name__}: {e}")[:200]
         return out
@@ -886,6 +913,7 @@ class Notifier:
         """Once a day, when digest_at has passed and quiet hours are over, each channel's held items go as one
         digest and are cleared. The channels that had one to send, with their answer."""
         now = time.time() if now is None else now
+        self.late(now)
         if self.quiet_at(now) or _minute(now) < self.digest_at:
             return {}
         if not self._tick_lock.acquire(blocking=False):
@@ -923,6 +951,36 @@ class Notifier:
             return {}
         finally:
             self._tick_lock.release()
+
+    def late(self, now: float) -> dict[str, str]:
+        """What could not go out for want of a connection, once there is one: one message to a channel, whatever
+        the number, that says when each thing was."""
+        if now - self._late_at < LATE_TRY_S:
+            return {}
+        kept = self._read_held(late=True)
+        if not kept:
+            return {}
+        self._late_at, out = now, {}
+        for ch in self.channels:
+            mine = sorted(((raw, it) for raw, name, it in kept if name == ch.name), key=lambda x: x[1].t_start)
+            if not mine or not ch.reachable():
+                continue
+            items = [it for _, it in mine]
+            since = min(float(json.loads(raw).get("held_at") or now) for raw, _ in mine)
+            t = _texts(ch.lang)
+            if len(items) == 1:
+                it = items[0]
+                text = t["late_one"].format(a=_when(since, now)) + "\n" + message(it, ch.lang)
+                out[ch.name] = self._deliver(ch, ch.deliver, replace(it, text=text, said=True))
+            else:
+                head_ = t["late"].format(a=_when(since, now), b=_hm(now), n=len(items))
+                text = _within(head_, [cut(f"{_when(it.t_start, now)} {it.title if not it.said else it.text or it.title}",
+                                           LINE_MAX) for it in items], t["more"])
+                out[ch.name] = self._deliver(ch, ch.deliver_digest, items, now, text)
+            if out[ch.name] == "sent":
+                self._unhold([raw for raw, _ in mine])
+                log.info("notify %s: %d kept while there was no connection, sent", ch.name, len(mine))
+        return out
 
     def _due(self, raw: str, now: float) -> bool:
         """Whether a held item goes in the digest due now: one held in the quiet hours does, and one held outside
@@ -1001,7 +1059,7 @@ class Notifier:
             text = ch.mask(text)
         return text
 
-    def _deliver(self, ch: Channel, fn: Callable, *args) -> str:
+    def _deliver(self, ch: Channel, fn: Callable, *args, tell_unreached: bool = False) -> str:
         try:
             ids = fn(*args)
             if ids and isinstance(ch, TelegramChannel) and args and isinstance(args[0], Item):
@@ -1009,17 +1067,32 @@ class Notifier:
                               ch.name)
             return "sent"
         except NotifyError as e:
+            if tell_unreached and e.unreached:
+                raise
             reason = ch.mask(str(e))
         except Exception as e:
             reason = ch.mask(f"{type(e).__name__}: {e}")[:200]
         log.warning("notify %s: %s", ch.name, reason)
         return "error: " + reason
 
-    def _hold(self, ch: Channel, item: Item, now: float) -> str:
-        rec = json.dumps({"channel": ch.name, "held_at": now, "item": asdict(item)}, ensure_ascii=False)
+    def _deliver_or_keep(self, ch: Channel, item: Item, now: float) -> str:
+        """The item on the channel now; when there is no connection it is kept, and goes when there is one."""
+        if now - self._late_at < LATE_TRY_S and any(name == ch.name for _, name, _ in self._read_held(late=True)):
+            return self._hold(ch, item, now, late=True)          # tried within the minute: no connection
+        try:
+            return self._deliver(ch, ch.deliver, item, tell_unreached=True)
+        except NotifyError as e:
+            self._late_at = now
+            log.warning("notify %s: %s; kept until there is a connection", ch.name, ch.mask(str(e)))
+            return self._hold(ch, item, now, late=True)
+
+    def _hold(self, ch: Channel, item: Item, now: float, late: bool = False) -> str:
+        """Kept for the day's digest; late: for the moment there is a connection again."""
+        rec = json.dumps({"channel": ch.name, "held_at": now, "item": asdict(item), **({"late": True} if late else {})},
+                         ensure_ascii=False)
         eid = (item.ref or {}).get("episode")
         if eid:                                     # the newer word on an episode replaces the one held
-            self._unhold([raw for raw, name, it in self._read_held()
+            self._unhold([raw for raw, name, it in self._read_held(late)
                           if name == ch.name and (it.ref or {}).get("episode") == eid])
         try:
             with self._lock:
@@ -1030,7 +1103,8 @@ class Notifier:
             return f"error: cannot hold it: {e.strerror or e}"
         return "held"
 
-    def _read_held(self) -> list[tuple[str, str, Item]]:
+    def _read_held(self, late: bool = False) -> list[tuple[str, str, Item]]:
+        """What is held for the digest; late: what waits for a connection."""
         with self._lock:
             try:
                 raws = self.held_path.read_text(encoding="utf-8").splitlines()
@@ -1042,7 +1116,8 @@ class Notifier:
                 continue
             try:
                 rec = json.loads(raw)
-                out.append((raw, str(rec["channel"]), _item(rec["item"])))
+                if bool(rec.get("late")) == late:
+                    out.append((raw, str(rec["channel"]), _item(rec["item"])))
             except (ValueError, KeyError, TypeError):
                 log.warning("notify: a line of %s cannot be read: left there", self.held_path.name)
         return out

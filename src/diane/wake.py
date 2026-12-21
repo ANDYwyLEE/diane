@@ -32,6 +32,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import Callable
 
 from . import asks, commands, config, session
 
@@ -42,6 +43,8 @@ WAKES = "wakes.jsonl"       # DATA: one line per run (no content), read again at
 ITEMS = "items"             # DATA/items/<id>.json: each item kept whole (0600, in a 0700 folder) before any wake
 ITEMS_KEEP_S = 7 * 86400    # how long a kept item stays
 WAIT_LOCK, WAIT_BEAT = "wait.lock", "wait.beat"     # held and touched by a running `diane wait`
+OUTAGE = "outage.json"      # in DATA while the observer's line, which the agent hangs on too, gives no answer
+OUTAGE_FRESH_S = 300.0      # it is touched at each try (once a minute): older than this, its writer is gone
 LISTEN_GRACE_S = 300.0      # a `diane wait` that ended this lately: its agent is at an item and will wait again
 RECALL_S = 2 * 86400        # what is read again of it
 SMALL_PX = 960              # picture_small: at most this many pixels on its long side
@@ -279,6 +282,39 @@ def episode_item(kind: str, ep: dict, info: dict | None, label: str, report: str
     return item
 
 
+def outage_item(a: float, b: float, why_: str, done: dict, shown: list, real: int, site: int, passed: int,
+                info: Callable[[str], dict]) -> dict:
+    """The observer could not be reached from a to b, and what waited is judged now (src/diane/outage.py): a note
+    with all of it. done: how many looks were judged, counted into those, lost, over the budget; shown: the real
+    episodes (of `real`) that weigh most, by time."""
+    item = _base("note", None, None, b)
+    item.update({"needs_answer": False, "answer": [], "outage": {
+        "from": moment(a), "until": moment(b), "minutes": max(1, round((b - a) / 60)), "why": why_, "looks": done,
+        "real": real, "site_events": site, "passed_over": passed,
+        "episodes": [{"episode_id": int(e["id"]), "camera": e["camera"], "place": place_of(info(e["camera"])),
+                      "at": moment(e["t_start"]), "until": moment(e["t_last"]), "severity": int(e["severity"]),
+                      "events": e["events"], "looks": e["looks"], "label": e["label"], "report": e["report"],
+                      "picture": existing(e["kept"].get("picture")), "clip": existing(e["kept"].get("clip"))}
+                     for e in shown]}, "more": [f"{diane()} episode N --json", f"{diane()} now"]})
+    return item
+
+
+def pass_over(led, a: float, b: float) -> int:
+    """First words and site events kept for the agent between a and b that no `diane wait` gave out: they told of a
+    moment that is over, and are marked as given. How many."""
+    n = 0
+    for r in led.q("SELECT id, path FROM asks WHERE kind='word' AND given IS NULL AND path IS NOT NULL AND "
+                   "created BETWEEN ? AND ?", (a, b)):
+        try:
+            kind = json.loads(Path(r["path"]).read_text(encoding="utf-8")).get("kind")
+        except (OSError, ValueError):
+            continue
+        if kind in ("first_word", "site_event"):
+            led.update("asks", r["id"], given=time.time())
+            n += 1
+    return n
+
+
 def first_item(camera: str, info: dict | None, t_from: float, what: str, by: str, after_s: float, picture,
                event: int | None, verdict: dict | None = None, look: int | None = None, episode: int | None = None,
                update_of: str | None = None, att: dict | None = None, usual: dict | None = None) -> dict:
@@ -354,6 +390,16 @@ def message_item(who: str, where: str, mention: bool, text: str, files: list[str
 
 
 # ---------------------------------------------------------------------- the transport
+
+def held(now: float | None = None) -> bool:
+    """Whether the agent is better not woken now: what it runs on cannot be reached (src/diane/outage.py keeps
+    DATA/outage.json fresh meanwhile). An item that wakes it then costs it a turn that fails, and an agent whose turn
+    failed listens no more."""
+    try:
+        return (time.time() if now is None else now) - (config.DATA / OUTAGE).stat().st_mtime < OUTAGE_FRESH_S
+    except OSError:
+        return False
+
 
 def listening() -> bool:
     """A `diane wait` runs now, or ended lately (its agent is at an item and will wait again)."""
@@ -564,6 +610,8 @@ class Wake:
                 obj = self.q.get(timeout=60)
             except queue.Empty:
                 return                          # submit() starts another when something comes
+            while held():                # the agent hangs on a line that is away: woken when it is back
+                time.sleep(2)
             try:
                 self.run(obj)
             except Exception as e:
