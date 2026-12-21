@@ -290,6 +290,31 @@ def track_summary(tracks: list[dict], region: str | None, frames: int) -> str:
     return "; ".join(parts)
 
 
+LIGHT_MOVED = 0.2     # a strong light went through the dark picture (tools/vision_server.py, Light: "moved")
+
+
+def travelling_light(light: dict | None) -> bool:
+    return bool(light) and light["moved"] >= LIGHT_MOVED
+
+
+def light_words(light: dict | None, clip_from: float | None) -> str | None:
+    """A strong light's way through a dark clip, for the observer; None when none travelled. A car that comes in by
+    night before a camera without a lamp of its own is glare to every model and in every still: on a wet evening the
+    object models saw "a cat" in it, and the observer an insect at the lens; the sheet's stills, 4 s apart, had
+    missed the second in which two lamps crossed the picture. The light's way was the same at every arrival that was
+    measured (four), and the other way round at the two departures."""
+    if not travelling_light(light):
+        return None
+    def at(t):
+        return time.strftime("%H:%M:%S", time.localtime(clip_from + t)) if clip_from is not None else f"{t:.1f} s"
+    way = ", ".join(f"{at(t)} at ({x:.2f},{y:.2f})" for t, x, y in light["path"])
+    return (f"a strong light travelled through the dark picture (measured on all pictures of the clip; it took up to "
+            f"{light['part']:.0%} of it): {way}. Something with lamps went through the view along this way (a vehicle; "
+            f"on foot, somebody with a torch): real, also when the stills show glare alone and no body. A beam from a "
+            f"far road, a reflection, a lamp switched on and an insect at the lens do not travel like this. Which way it "
+            f"went says whether it came or left.")
+
+
 def zoom_moment(track: dict | None, clip_from: float | None) -> float | None:
     """The moment the tracker saw the zoom's track best (largest and surest), as a time of day: the clip's real
     start (Sara begins a clip at the key picture before the moment asked for, up to seconds earlier, and says so)

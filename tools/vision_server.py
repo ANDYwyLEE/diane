@@ -29,6 +29,9 @@ when it travels.
 With best_image the clip's best picture of its main thing (the longest track that travels, else the longest that
 is alive) is written there with every track's box drawn, and "best" says which: {"path", "track", "name", "t",
 "box", "conf"}.
+"light" (null when there was none): a strong light that shone in a dark picture, {"moved", "part", "path"}: how far
+its centre went from its first to its last picture (as "moved" of a track), the most of the picture it took, and up
+to 6 of its places [seconds, x, y].
 
     vision_server.py [--device auto|cpu|0|1] [--conf C] [--imgsz N] [--site-model PATH] [--general-model PATH]
                      [--open-model PATH] [--model NAME=PATH ...]
@@ -55,6 +58,14 @@ STIR_PART = 0.05      # the picture changed under a box when this part of the bo
 STIR_OVER = 4.0       # that is also this many times the part that changed outside it (a light changes both)
 STIR = 0.2            # a track that stays is alive when this part of its frames stirred,
 STIR_FRAMES = 3       # and at least this many
+# A strong light in a dark picture: a car at night is glare to a camera whose own lamp is off, no box and no body.
+# Measured on 1,540 kept clips of all cameras between 16:30 and 9:00, 100 of them dark: a light over 1 % of the
+# picture travelled over 0.2 (as "moved") at one gate only, and was a car each time; lamps that go on one after the
+# other in rooms stay at 0.17 and below.
+LIGHT_DARK = 20.0     # the picture's middle grey (of 255) in its darkest moment, at most
+LIGHT_LEVEL = 235     # a pixel this bright shines
+LIGHT_PART = 0.01     # it is a strong light when this part of the picture shines (a clock in the picture is less),
+LIGHT_FRAMES = 4      # in at least this many pictures
 DRIFT_FRAMES = 5      # a track that travels over this many frames and the picture never changed under it: a box
                       # drifting on a fixed thing
 
@@ -64,6 +75,7 @@ class Change:
 
     def __init__(self):
         self.past = []
+        self.grey = None          # the last picture, small and grey
 
     def step(self, img):
         """(mask of changed pixels, the part of the picture that changed); (None, 0) for the first pictures. The
@@ -74,6 +86,7 @@ class Change:
         h, w = img.shape[:2]
         small = cv2.resize(img, (STIR_WIDTH, max(1, round(STIR_WIDTH * h / w))), interpolation=cv2.INTER_AREA)
         grey = cv2.GaussianBlur(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY) if small.ndim == 3 else small, (3, 3), 0)
+        self.grey = grey
         self.past.append(grey)
         if len(self.past) <= STIR_BACK:
             return None, 0.0
@@ -93,6 +106,34 @@ class Change:
         part = float(mask[y0:y1, x0:x1].mean())
         outside = max(0.0, wide * w * h - part * area) / max(1, w * h - area)
         return part >= STIR_PART, part >= STIR_PART and part >= STIR_OVER * outside
+
+
+class Light:
+    """The way of a strong light through a dark clip: the centre of all that shines, picture by picture. Small lights
+    that are there from the first picture on (the clock in the picture, a lamp far off) are no part of it."""
+
+    def __init__(self):
+        self.dark, self.way, self.fixed = 255.0, [], None
+
+    def step(self, grey, t: float) -> None:
+        import numpy as np
+        self.dark = min(self.dark, float(np.median(grey)))
+        shines = grey >= LIGHT_LEVEL
+        if self.fixed is None:
+            self.fixed = shines if shines.mean() < LIGHT_PART else shines & False
+        shines = shines & ~self.fixed
+        part = float(shines.mean())
+        if part >= LIGHT_PART:
+            y, x = np.nonzero(shines)
+            self.way.append((t, float(x.mean() + 0.5) / grey.shape[1], float(y.mean() + 0.5) / grey.shape[0], part))
+
+    def told(self) -> dict | None:
+        if self.dark > LIGHT_DARK or len(self.way) < LIGHT_FRAMES:
+            return None
+        a, z, n = self.way[0], self.way[-1], len(self.way)
+        some = [self.way[round(i * (n - 1) / 5)] for i in range(6)] if n > 6 else self.way
+        return {"moved": round(math.dist(a[1:3], z[1:3]) / math.sqrt(2), 3), "part": round(max(w[3] for w in self.way), 3),
+                "path": [[round(t, 1), round(x, 2), round(y, 2)] for t, x, y, _ in some]}
 
 
 def inside(box, region) -> float:
@@ -153,12 +194,13 @@ class Eyes:
     def track(self, req):
         m = self.model(req["model"], req.get("vocab"))
         tracks, frames, fps = {}, 0, req.get("fps") or 10
-        change, ignore = Change(), req.get("ignore") or []
+        change, light, ignore = Change(), Light(), req.get("ignore") or []
         limit, cut = int(req.get("max_frames") or 0), False
         for r in m.track(req["video"], stream=True, persist=False, tracker=req.get("tracker", "bytetrack.yaml"),
                          conf=self.conf, device=self.device, verbose=False,
                          **({"imgsz": self.imgsz} if self.imgsz else {})):
             mask, wide = change.step(r.orig_img)
+            light.step(change.grey, frames / fps)
             for d in self._boxes(r):
                 if d["id"] is None:
                     continue
@@ -204,7 +246,7 @@ class Eyes:
                         "t0": round(t["t"][0], 2), "t1": round(t["t"][-1], 2),
                         "best": {"t": round(best[1] / fps, 2), "box": best[2], "conf": best[3]} if best else None})
         out.sort(key=lambda t: (-t["frames"], -t["conf"]))
-        res = {"tracks": out, "frames": frames, "best": None, "cut": cut}
+        res = {"tracks": out, "frames": frames, "best": None, "cut": cut, "light": light.told()}
         if req.get("best_image"):
             res["best"] = self._best_picture(req["video"], req["best_image"], tracks, out, fps)
         return res

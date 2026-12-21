@@ -316,6 +316,45 @@ def test_vision_server_change_under_a_box():
     assert vs.inside([0.1, 0.6, 0.1, 0.1], [0.5, 0.0, 0.5, 0.5]) == 0.0
 
 
+def test_a_strong_light_that_travels_through_a_dark_picture_is_told():
+    """A car that came in by night in the rain was glare in every still, "a cat" to the object models and "insect or
+    web" to the observer (2026-12-21); its lights had crossed the picture."""
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    import importlib.util
+    from diane import detector
+    spec = importlib.util.spec_from_file_location("vision_server", Path(__file__).parent.parent / "tools" /
+                                                  "vision_server.py")
+    vs = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(vs)
+
+    def clip(places, base=4, size=60):
+        """10 pictures a second, a shining square at each of these places in turn (None: none there)."""
+        change, light = vs.Change(), vs.Light()
+        for i, at in enumerate([None] * 5 + places + [None] * 5):
+            img = np.full((360, 640, 3), base, np.uint8)
+            img[4:14, 560:630] = 255                       # the clock in the picture
+            if at:
+                x, y = int(at[0] * 640), int(at[1] * 360)
+                img[max(0, y - size // 2):y + size // 2, max(0, x - size // 2):x + size // 2] = 255
+            change.step(img)
+            light.step(change.grey, i / 10)
+        return light.told()
+    way = [(0.85 - 0.75 * i / 29, 0.25 + 0.55 * i / 29) for i in range(30)]
+    light = clip(way)
+    assert light["moved"] == pytest.approx(0.65, abs=0.03) and 0.01 < light["part"] < 0.03 and len(light["path"]) == 6
+    assert light["path"][0] == [0.5, pytest.approx(0.85, abs=0.03), pytest.approx(0.25, abs=0.03)]
+    assert light["path"][-1] == [3.4, pytest.approx(0.10, abs=0.02), pytest.approx(0.80, abs=0.02)]
+    said = detector.light_words(light, 1797877108.0)
+    at = time.strftime("%H:%M:%S", time.localtime(1797877108.5))
+    assert f"{at} at (0.8" in said and "a strong light travelled through the dark picture" in said
+    assert "0.5 s at (0.8" in detector.light_words(light, None)
+    # one that stays (a car that waits at the gate, a lamp), a small one, a passing blink, a picture that is not dark
+    assert clip([(0.85, 0.25)] * 30)["moved"] == 0 and detector.light_words(clip([(0.85, 0.25)] * 30), None) is None
+    assert clip(way, size=20) is None and clip(way[:3]) is None and clip(way, base=70) is None
+    assert not detector.travelling_light(None) and detector.light_words(None, 0) is None
+
+
 def test_wants_verify(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from diane import config
@@ -2078,6 +2117,18 @@ def test_an_event_that_goes_on_is_looked_at_again_until_a_look_finds_the_thing(t
     whole = d.pending["door"].pop()
     assert whole["after_early"] == early["id"] and not whole.get("look_again") and d.again([whole])
     timers.clear()
+
+    # ... a strong light that went through the dark picture is news as well, where no model has a name for it
+    t1 = time.time() - 1
+    d.take("door", begin(t1))
+    timers.clear()
+    dark = {"tracks_all": [], "general": {"tracks": []}, "open": None, "own": None, "site_in": [], "site_out": []}
+    lamp = {"moved": 0.7, "part": 0.1, "path": [[1.0, 0.9, 0.2], [9.0, 0.1, 0.8]]}
+    g = {"going_on": True, "t_from": round(t1, 3), "ids": []}
+    assert d.news("door", g, dict(dark, light=dict(lamp, moved=0.02))) == set(), "it stands at the gate"
+    assert d.news("door", g, dict(dark, light=lamp)) == {"a travelling light"}
+    assert d.news("door", g, dict(dark, light=lamp)) == set()
+    d.running.clear()
 
     # 2. an early look that an open real episode counts unseen: the thing is known, no look again
     t0 = time.time() - 1

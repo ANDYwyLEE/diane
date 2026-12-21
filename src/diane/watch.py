@@ -18,7 +18,8 @@ from . import (asks, attention, chat, config, ground, llm, media, notify, outage
                translate, wake, words)
 from .episodes import Episodes, plain_label, seen_names
 from .detector import (FIXED_WINDOW_S, Vision, alive, anything_found, default_vocab, fixed_names, mark_fixed,
-                       split_by_region, summary, sure_of, track_summary, track_zoom, zoom_moment, zoom_track)
+                       light_words, split_by_region, summary, sure_of, track_summary, track_zoom, travelling_light,
+                       zoom_moment, zoom_track)
 from .ledger import Ledger
 from .policy import Policy, parse_region, region_text
 from .operator import Operator
@@ -573,6 +574,8 @@ class Diane:
         on was in a look's tracks 0.3 s after the event's end record came, and the first word went 12 s later; of
         the 5 looks that lost their event so in the first afternoon, 2 had a person."""
         have = seen_names(vis) | {f"a sure {k}" for k in sure_of(vis["tracks_all"])}
+        if travelling_light(vis.get("light")):
+            have.add("a travelling light")
         with self.running_lock:
             run = next((r for r in (self.running.get(cam), self.just_ended.get(cam))
                         if r is not None and abs(r["from"] - g["t_from"]) <= 0.01), None)
@@ -844,7 +847,8 @@ class Diane:
                 return
             log.info("look again %s: new to the local models %.0f s after the event's begin: %s", cam,
                      time.time() - g["t_from"], ", ".join(sorted(news)))
-        if pc.get("vision_gate") == "on" and vis["full"] is not None and not anything_found(
+        if pc.get("vision_gate") == "on" and vis["full"] is not None and not travelling_light(
+                vis.get("light")) and not anything_found(
                 vis["site_in"], vis["tracks_all"], g["region"], pc.get("vision_min_conf", 0.35)):
             self.ledger.update("events", lead, status="dropped", reason="vision: nothing in the region")
             self._record(None, lead, vis, "vision gate")
@@ -1372,6 +1376,10 @@ class Diane:
                      f"{'the event to now' if g.get('going_on') else 'to 2 s after the event'}")
                 lines.append(f"- {name}, tracking {span}: "
                              f"{track_summary(vis[key]['tracks'], g['region'], vis[key]['frames'])}")
+        vis["light"] = next((vis[k]["light"] for k in ("general", "open", "own") if vis[k] and vis[k].get("light")), None)
+        told = light_words(vis["light"], vis["clip_from"])
+        if told:
+            lines.append(f"- {told}")
         if left_out:
             lines.append(f"- left out, for they stayed outside on the road (not this site's, no part of this event): "
                          f"{', '.join(left_out)}")
