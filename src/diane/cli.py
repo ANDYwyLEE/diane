@@ -21,11 +21,12 @@
                                   answer and the files it would send)
   diane now [--minutes N] [--json]   the situation: what goes on at every camera, what ended lately, what usually
                                   begins about now, what the operator hears
-  diane hear [CAMERA[,..]|*] [--what KINDS] [--end|--only-end] [--every SPAN] [--follow always|changes|never]
-             [--for SPAN|--until HH:MM] [--from HH:MM] [--why TEXT] | --drop N
+  diane hear [CAMERA[,..]|*] [--what KINDS] [--end|--only-end] [--back SPAN] [--every SPAN]
+             [--follow always|changes|never] [--for SPAN|--until HH:MM] [--from HH:MM] [--why TEXT] | --drop N
                                   the operator's own rules on what reaches it (alone: the list); diane quiet CAMERA
                                   [--for SPAN] holds back and counts; diane expect CAMERA --within SPAN tells when
-                                  it happened and when it did not
+                                  it happened and when it did not; diane remind CAMERA --in SPAN|--at HH:MM
+                                  [--what person] [--always] tells then whether somebody is there
   diane site [NAME ARGS...]       this site's own tools and feeds (a folder outside the repository: [site]
                                   tools): the list, or one of the tools run
   diane telegram-setup [--wait S] after writing to your bot once (or while waiting S s for it): saves the chat
@@ -713,7 +714,7 @@ def cmd_pending(a) -> None:
 
 
 def _attend(a, mode: str) -> None:
-    """diane hear / quiet / expect: a rule of the operator's own on what reaches it (src/diane/attention.py)."""
+    """diane hear / quiet / expect / remind: a rule of the operator's own on what reaches it (src/diane/attention.py)."""
     from diane import attention
     led = Ledger()
     now = time.time()
@@ -732,14 +733,18 @@ def _attend(a, mode: str) -> None:
                      now + attention.span(a.span) if getattr(a, "span", None) else None)
             if mode == "expect":
                 until = now + attention.span(a.within)
+            elif mode == "remind":
+                until = now + attention.span(a.within) if a.within else attention.moment(a.at, now)
             moments = (["end"] if a.end else ["start"]) if mode == "expect" else \
                 (["start"] if a.keep_end else ["start", "end"]) if mode == "quiet" else \
-                ["end"] if a.only_end else ["start", "end"] if a.end else ["start"]
+                (["start", "end"] if a.always else ["start"]) if mode == "remind" else \
+                (["end"] if a.only_end else ["start", "end"] if a.end else ["start"]) + (["back"] if a.back else [])
             r = attention.add(led, mode, a.cameras.split(","), (a.what or "").split(","), moments,
                               attention.span(a.every) if getattr(a, "every", None) else None,
                               getattr(a, "follow", None),
                               attention.moment(a.start, now) if getattr(a, "start", None) else None, until,
-                              " ".join(a.why or []), now)
+                              " ".join(a.why or []), now,
+                              attention.span(a.back) if getattr(a, "back", None) else None)
             reply = {"ok": True, "rule": r["id"], "words": attention.words(r)}
     except ValueError as e:
         sys.exit(str(e))
@@ -758,6 +763,10 @@ def cmd_quiet(a) -> None:
 
 def cmd_expect(a) -> None:
     _attend(a, "expect")
+
+
+def cmd_remind(a) -> None:
+    _attend(a, "remind")
 
 
 def cmd_now(a, only_hearing: bool = False) -> None:
@@ -1135,7 +1144,8 @@ def main() -> None:
     for name, f, text in (
             ("hear", cmd_hear, "the operator's own rule: hear of this camera and these kinds; alone: the list"),
             ("quiet", cmd_quiet, "the operator's own rule: nothing of that from that camera for a while"),
-            ("expect", cmd_expect, "the operator's own rule: this will happen within a time; told either way")):
+            ("expect", cmd_expect, "the operator's own rule: this will happen within a time; told either way"),
+            ("remind", cmd_remind, "at that moment the local models look at the camera: told when somebody is there")):
         p = sub.add_parser(name, help=text)
         p.add_argument("cameras", nargs="?", help="Sara's camera id, several with commas, * for all")
         p.add_argument("--what", help="person,vehicle,animal,bird,cat_or_dog,other (none: anything real)")
@@ -1144,6 +1154,11 @@ def main() -> None:
         if name == "expect":
             p.add_argument("--within", required=True, help="90s, 10m, 2h")
             p.add_argument("--end", action="store_true", help="its episode's end, not its appearing")
+        elif name == "remind":
+            g = p.add_mutually_exclusive_group(required=True)
+            g.add_argument("--in", dest="within", metavar="SPAN", help="90s, 9m, 2h from now")
+            g.add_argument("--at", help="HH:MM (the next time the clock shows it)")
+            p.add_argument("--always", action="store_true", help="told also when nobody is there")
         else:
             p.add_argument("--for", dest="span", help="how long: 40m, 2h, 1d (none: until dropped)")
             p.add_argument("--until", help="or until HH:MM (the next time the clock shows it)")
@@ -1155,6 +1170,8 @@ def main() -> None:
             p.add_argument("--every", help="at most one item per 5m, 15m, 1h from a camera; the rest are counted")
             p.add_argument("--follow", choices=["always", "changes", "never"],
                            help="the observer's verdict after a first word: always, only when it was not so, never")
+            p.add_argument("--back", metavar="SPAN", help="also when one comes back while the episode is open, after "
+                                                          "nobody was there for this long (2m)")
             p.add_argument("--from", dest="start", help="from HH:MM on (none: now)")
             p.add_argument("--drop", type=int, metavar="N", help="end rule N now")
         p.set_defaults(f=f)

@@ -599,7 +599,8 @@ def now(minutes=None) -> dict:
                 a = attention.row(r)
                 out["hearing"]["own"].append({
                     "id": a["id"], "mode": a["mode"], "cameras": a["cameras"], "what": a["what"],
-                    "moments": a["moments"], "every_s": a["every"], "follow": a["follow"], "from": moment(a["t_from"]),
+                    "moments": a["moments"], "every_s": a["every"], "follow": a["follow"],
+                    "back_after_s": a.get("gap"), "from": moment(a["t_from"]),
                     "until": moment(a["t_until"]), "held": a["held"], "why": a["why"] or "",
                     "words": attention.words(a)})
     return out

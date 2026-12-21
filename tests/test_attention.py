@@ -210,3 +210,162 @@ def test_a_sites_own_tools_live_outside_the_repository_and_run_through_diane_sit
     (site / "site.toml").write_text("[tools.x]\nabout = 'no run'\n", encoding="utf-8")
     bad = diane_cmd("site")
     assert bad.returncode == 1 and "[tools.x] needs run" in bad.stderr
+
+
+def test_a_rule_for_who_comes_back_and_a_reminder():
+    from diane import attention
+    led, t = ledger(), time.time()
+    att = attention.Attention(led)
+    for mode, kw, text in (("hear", dict(moments=["back"]), "--back 2m"), ("quiet", dict(gap=60), "--back 2m"),
+                           ("hear", dict(moments=["start", "back"], gap=60, what=["bird"]), "tell person and vehicle"),
+                           ("remind", dict(what=["bird"], t_until=t + 9), "tell person and vehicle"),
+                           ("remind", {}, "one camera and a moment")):
+        with pytest.raises(ValueError, match=text):
+            attention.add(led, mode, ["hall"], **kw)
+    with pytest.raises(ValueError, match="one camera and a moment"):
+        attention.add(led, "remind", ["*"], t_until=t + 9)
+
+    r = attention.add(led, "hear", ["hall"], ["person"], ["start", "back"], gap=120, why="the lamps", now=t)
+    assert attention.words(r).startswith("hear hall; person; start; back after 2 min of nobody; from ")
+    assert att.back_after("hall", "person", t) == 120 and att.back_after("hall", "vehicle", t) is None
+    assert att.back_after("door", "person", t) is None
+    assert att.decide("hall", "person", "back", False, t)["asked"] == [{"id": r["id"], "mode": "hear", "why": "the lamps"}]
+    attention.add(led, "quiet", ["hall"], t_until=t + 60, now=t)
+    assert not att.decide("hall", "person", "back", False, t + 1)["tell"], "quiet holds it back like a first one"
+    attention.drop(led, r["id"], t)
+
+    # a reminder is no rule of occurrences; the same one again takes the place of the first; it comes at its moment
+    a = attention.add(led, "remind", ["hall"], t_until=t + 540, why="the lamp goes off", now=t)
+    assert a["what"] == ["person"] and a["moments"] == ["start"] and "told when one is there; at " in attention.words(a)
+    b = attention.add(led, "remind", ["hall"], t_until=t + 700, why="the lamp goes off", now=t + 160)
+    other = attention.add(led, "remind", ["hall"], ["vehicle"], ["start", "end"], t_until=t + 700, why="x", now=t)
+    assert "told either way" in attention.words(other)
+    assert not att.wants("hall", "person", "start", t + 200) and att.back_after("hall", "person", t + 200) is None
+    assert att.reminders(t + 600) == []
+    assert [x["rule"]["mode"] for x in att.due(t + 710)] == ["quiet"], "a reminder is not over by the clock alone"
+    assert [x["id"] for x in att.reminders(t + 701)] == [b["id"], other["id"]] and att.reminders(t + 701) == []
+    attention.add(led, "remind", ["hall"], t_until=t + 10, now=t)
+    assert att.reminders(t + 10 + attention.REMIND_LATE_S + 1) == [], "the watcher was away for longer: no word"
+    assert led.q("SELECT outcome FROM attention WHERE id=?", (a["id"],))[0][0] == "dropped"
+
+
+def test_the_commands_for_who_comes_back_and_a_reminder():
+    from diane import attention
+    led = ledger()
+    out = json.loads(diane_cmd("hear", "hall", "--what", "person", "--back", "2m", "--why", "the lamps", "--json").stdout)
+    assert out["ok"] and "back after 2 min of nobody" in out["words"]
+    out = diane_cmd("remind", "hall", "--in", "9m", "--why", "the lamp goes off").stdout
+    assert out.startswith("2. remind hall; person; told when one is there; at ") and out.strip().endswith("(the lamp goes off)")
+    r = attention.listing(led)[1]
+    assert r["t_until"] - r["t_from"] == pytest.approx(540, abs=1)
+    assert diane_cmd("remind", "hall", "--at", "23:59", "--what", "vehicle", "--always").returncode == 0
+    assert attention.listing(led)[2]["moments"] == ["start", "end"]
+    assert diane_cmd("remind", "hall").returncode == 2, "it needs its moment"
+    own = json.loads(diane_cmd("now", "--json").stdout)["hearing"]["own"]
+    assert [(o["mode"], o["back_after_s"]) for o in own] == [("hear", 120.0), ("remind", None), ("remind", None)]
+
+
+def test_a_ledger_of_before_gets_the_new_column(data):
+    import sqlite3
+    from diane import attention
+    db = sqlite3.connect(data / "data" / "ledger.sqlite3")
+    db.execute("CREATE TABLE attention (id INTEGER PRIMARY KEY, mode TEXT NOT NULL, cameras TEXT NOT NULL, what TEXT NOT "
+               "NULL, moments TEXT NOT NULL, every REAL, follow TEXT, t_from REAL NOT NULL, t_until REAL, why TEXT, "
+               "created REAL NOT NULL, ended REAL, outcome TEXT, held INTEGER NOT NULL DEFAULT 0, last REAL)")
+    db.execute("INSERT INTO attention (mode, cameras, what, moments, t_from, created) VALUES "
+               "('hear', '[\"hall\"]', '[\"person\"]', '[\"start\"]', 1, 1)")
+    db.commit()
+    db.close()
+    led = ledger()
+    att = attention.Attention(led)
+    assert att.wants("hall", "person", "start") and att.back_after("hall", "person") is None
+    attention.add(led, "hear", ["hall"], ["person"], ["start", "back"], gap=90)
+    assert att.back_after("hall", "person") == 90.0
+
+
+def test_who_comes_back_to_an_empty_room_is_told_and_who_sat_still_is_not(monkeypatch, tmp_path):
+    """The first evening of a site's lamp order (2026-12-21): the owner came back to a dark reception twice while its
+    episode was still open, and nothing said so."""
+    from diane import attention, sara
+    from test_core import early_diane
+    d = early_diane()
+    t = time.time() - 1000
+    d.began, d.info = t - 5000, lambda cam: {"name": "Hall"}
+    ep = {"id": 7, "family": "real"}
+    before, asked, told = [[]], [], []
+    monkeypatch.setattr(sara, "look_still", lambda cam, at, path, zoom=None, width=0: asked.append(at))
+    d.vision = type("V", (), {"enabled": True, "detect": lambda self, path, model: before[0]})()
+    d.what_of = lambda eid: ["person"]
+    d.first_to_agent = lambda line, item: told.append((line, item)) or item
+
+    def look(t_from, t0, t1, conf=0.9, name="person", ep=ep):
+        """A look at an event from t_from on whose clip begins 2 s earlier; the person is in it from t0 to t1."""
+        tr = {"name": name, "frames": 30, "conf": conf, "first": [0.1, 0.2, 0.1, 0.4], "last": [0.5, 0.2, 0.1, 0.4],
+              "moved": 0.4, "alive": True, "t0": t0 - (t_from - 2), "t1": t1 - (t_from - 2)}
+        return d.came_back("hall", {"t_from": t_from, "t_to": t1}, {"tracks_all": [tr], "clip_from": t_from - 2,
+                                                                    "full": None}, 1, ep)
+    assert look(t, t, t + 10) is None and not asked, "the operator asked for nothing"
+    assert not d.awaited("hall", t + 500)
+    attention.add(d.ledger, "hear", ["hall"], ["person"], ["start", "back"], gap=120, why="the lamps")
+    assert not d.awaited("hall", t + 100) and d.awaited("hall", t + 131)
+    assert look(t + 60, t + 60, t + 70) is None and not asked, "away for 50 s"
+    # the event began with the light, 119 s after they left; they are in the picture 14 s later
+    item = look(t + 189, t + 203, t + 215)
+    assert asked == [t + 186] and item["kind"] == "first_word" and item["back"]["nobody_s"] == 133
+    assert item["back"]["last_seen"]["t"] == pytest.approx(t + 70, abs=0.01) and item["episode_id"] == 7
+    assert item["asked"][0]["why"] == "the lamps" and item["what"] == "person"
+    for _ in range(100):
+        if told:
+            break
+        time.sleep(0.01)
+    assert "a person is back" in told[0][0] and "nobody was there for 133 s" in told[0][0]
+    # the look at the whole event, longer than the rule's time: they were in it all along
+    assert look(t + 189, t + 203, t + 400) is None and len(asked) == 1
+    # seated and still for three minutes, then a move: the picture before it shows them
+    before[0] = [{"name": "person", "conf": 0.53, "box": [0, 0, 0.1, 0.1]}]
+    assert look(t + 580, t + 580, t + 584) is None and len(asked) == 2
+    before[0] = []
+    # not surely seen: nobody is told, and they count as there; an episode of false causes, or a first one: not here
+    assert look(t + 800, t + 800, t + 805, conf=0.5) is None and not d.awaited("hall", t + 900)
+    assert look(t + 990, t + 990, t + 995, ep={"id": 8, "family": "false"}) is None
+    assert look(t + 1200, t + 1200, t + 1205, ep=None) is None and len(told) == 1
+    d.what_of = lambda eid: ["vehicle"]
+    assert look(t + 1400, t + 1400, t + 1405) is None, "the episode's first person is the first word's"
+
+
+def test_a_reminder_looks_at_its_moment_and_says_who_is_there(monkeypatch):
+    from diane import attention, sara
+    from test_core import early_diane
+    d = early_diane()
+    d.info, told, shows = lambda cam: {"name": "Hall"}, [], []
+
+    def still(cam, at, path, zoom=None, width=0):
+        assert at == "now"
+        if shows and isinstance(shows[0], Exception):
+            raise shows.pop(0)
+        path.write_bytes(b"x")
+    monkeypatch.setattr(sara, "look_still", still)
+    d.stop = type("Stop", (), {"wait": lambda self, s: False, "is_set": lambda self: False})()
+    d.vision = type("V", (), {"enabled": True, "detect": lambda self, path, model: [
+        {"name": n, "conf": c, "box": [0, 0, 0.1, 0.1]} for n, c in shows.pop(0)]})()
+    d.first_to_agent = lambda line, item: told.append(line) or item
+
+    def remind(*now, moments=("start",)):
+        shows[:] = now
+        r = attention.add(d.ledger, "remind", ["hall"], moments=list(moments), t_until=time.time() + 0.01, why="the lamp")
+        time.sleep(0.02)
+        got, = d.attention.reminders()
+        assert got["id"] == r["id"]
+        out = d.remind(got)
+        return out, d.ledger.q("SELECT outcome FROM attention WHERE id=?", (r["id"],))[0][0]
+    item, outcome = remind([("chair", 0.9)], [("person", 0.3)], [("person", 0.62), ("car", 0.9)])
+    assert outcome == "there" and item["reminder"]["there"] == [{"what": "person", "conf": 0.62}]
+    assert item["kind"] == "note" and item["picture"] and told == [f"your reminder: hall: a person is there now (the lamp). "
+                                                                   f"Picture: {item['picture']}. Nothing is asked."]
+    assert remind([], [], []) == (None, "nobody") and len(told) == 1, "nobody there: no word, and no picture is kept"
+    from diane import config
+    assert len(list((config.DATA / "pictures").rglob("remind-*.jpg"))) == 1
+    item, outcome = remind([], [], [], moments=("start", "end"))
+    assert outcome == "nobody" and "no person is there now" in told[-1]
+    item, outcome = remind(OSError("off"), OSError("off"), OSError("the camera is off"))
+    assert outcome == "unknown" and "could not be seen (the camera is off)" in told[-1]

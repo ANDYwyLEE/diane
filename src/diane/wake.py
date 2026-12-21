@@ -317,16 +317,19 @@ def pass_over(led, a: float, b: float) -> int:
 
 def first_item(camera: str, info: dict | None, t_from: float, what: str, by: str, after_s: float, picture,
                event: int | None, verdict: dict | None = None, look: int | None = None, episode: int | None = None,
-               update_of: str | None = None, att: dict | None = None, usual: dict | None = None) -> dict:
+               update_of: str | None = None, att: dict | None = None, usual: dict | None = None,
+               back: dict | None = None) -> dict:
     """A first word for the agent (a [[notify.first_word]] rule with the channel `operator`): a person or a vehicle
     at a camera, now. by "local models": the object models followed it in the event's clip and the observer has not
     looked yet (`verdict` null); by "observer": the observer's verdict, either as the first word itself (the local
     models were not sure) or, with `update_of`, on what the local models said (`verdict.real` false: it was not
     so). `usual`: on how many of the days the ledger knows such a thing began at this camera within half an hour
-    of this time of day (days 0: never). Nothing is asked: what to do with it is the agent's, by the owner's
-    standing orders."""
+    of this time of day (days 0: never). `back`: this one came back while the camera's episode is still open, the
+    agent's own rule asked for it (`diane hear --back`): when one was last seen there and how long nobody was; null
+    for an episode's first. Nothing is asked: what to do with it is the agent's, by the owner's standing orders."""
     item = _base("first_word", camera, info, t_from)
     item.update({
+        "back": back and {"last_seen": moment(back["last"]), "nobody_s": round(back["nobody_s"])},
         "update_of": update_of, "event": event, "look_id": look, "episode_id": episode,
         "what": what, "by": by, "seconds_after_start": round(float(after_s), 1), "verdict": verdict,
         "why": why("first_word"), "usual": usual,
@@ -372,6 +375,19 @@ def attention_item(rule: dict, outcome: str, now: float) -> dict:
                                "last": moment(rule["last"]), "from": moment(rule["t_from"]),
                                "until": moment(rule["t_until"]), "why": rule["why"] or ""},
                  "more": [f"{diane()} now", f"{diane()} hear"]})
+    return item
+
+
+def reminder_item(rule: dict, info: dict | None, outcome: str, there: list[dict], picture, now: float) -> dict:
+    """A reminder of the operator's own (`diane remind`): its moment has come, and the local models looked at the
+    camera. `reminder.outcome`: there (`there`: what they see, with their confidence), nobody, or unknown (the camera
+    or the models gave nothing). A note; nothing is asked."""
+    item = _base("note", rule["cameras"][0], info, now)
+    item.update({"needs_answer": False, "answer": [],
+                 "reminder": {"id": rule["id"], "outcome": outcome, "there": there, "what": rule["what"],
+                              "for": moment(rule["t_until"]), "set": moment(rule["t_from"]), "why": rule["why"] or ""},
+                 "picture": existing(picture), "picture_small": small(existing(picture)),
+                 "more": [f"{sara()} look {quote(rule['cameras'][0])}", f"{diane()} now"]})
     return item
 
 

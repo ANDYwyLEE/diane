@@ -101,6 +101,8 @@ class Ledger:
                            ("incidents", "message"), ("episodes", "message")):                    # added later
             if col not in [r[1] for r in self.db.execute(f"PRAGMA table_info({table})")]:
                 self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} TEXT")
+        if "gap" not in [r[1] for r in self.db.execute("PRAGMA table_info(attention)")]:
+            self.db.execute("ALTER TABLE attention ADD COLUMN gap REAL")                      # added 2026-12-21
         # the operator was called supervisor until a63068a (2026-12-17 18:00:51 CET); since then a row by supervisor
         # is the coding agent's own
         self.db.execute("UPDATE changes SET by='operator' WHERE by='supervisor' AND created < 1797526851")

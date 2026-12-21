@@ -63,6 +63,8 @@ LONG_CLIP_S = 30.0        # the clip of an event this long goes to the second vi
                           # waited. Cutting the clip instead was measured on 114 kept long clips of the first site:
                           # in its first 30 s the trackers miss a person in 8 and a cat in 5, anything alive in 3
 TRACK_FRAMES = 3000       # the trackers follow this many pictures of a clip (its first 5 minutes) and no more
+THERE_CONF = 0.4          # the general model's confidence from which somebody counts as there (Diane.there)
+BEFORE_S = 3.0            # whether somebody was there before an event is asked of the picture this long before it
 GROUND_RETRY_S = 30.0     # a look at the ground that failed (the camera is off) is tried again after this
 TALK_LINES = 12           # an episode's end is given this many of the newest lines said in the chats that were told
 TALK_CHARS = 300          # of it, and this much of each
@@ -151,6 +153,8 @@ class Diane:
         self.ready: queue.Queue[str] = queue.Queue()               # cameras with something waiting
         self.running: dict[str, dict] = {}        # camera -> its motion event that goes on (Diane.begun)
         self.just_ended: dict[str, dict] = {}     # camera -> the last one that ended, until its look as a whole
+        self.seen_at: dict[tuple[str, str], float] = {}     # (camera, person or vehicle) -> when a look last had one
+        self.began = time.time()                  # (before the first look: nobody seen since the start)
         self.running_lock = threading.Lock()
         self.verify_q: queue.Queue[int] = queue.Queue()
         self.stop = threading.Event()
@@ -846,12 +850,15 @@ class Diane:
             self._record(None, lead, vis, "vision gate")
             return
         ep = self.episodes.current(cam, g["t_from"], pc)
+        self.came_back(cam, g, vis, lead, ep)
         if (ep and not self.again(rows) and not any(r.get("look_now") for r in rows)
                 and self.episodes.skip(ep, g["t_from"], vis, pc)):
             self.episodes.roll(ep, g, vis)
             self.ledger.update("events", lead, status="episode", reason=f"episode {ep['id']}")
             self._record(None, lead, vis, f"episode {ep['id']}")
-            self.second(cam, g, ep["family"] == "real")     # counted unseen among false causes: as if not real
+            # counted unseen among false causes: as if not real; so is one of a real episode while the operator waits
+            # to hear who comes back (somebody switches the light on first and comes into the picture then)
+            self.second(cam, g, ep["family"] == "real" and not self.awaited(cam, g["t_to"]))
             return
         first = self.first_word(cam, g, vis, lead, ep)
         sheet, zoom, more = self.pictures(cam, g, stem, vis["full"], track_zoom(vis["tracks_all"], g["region"]),
@@ -996,6 +1003,117 @@ class Diane:
         first["thread"] = threading.Thread(target=send, name="first-word", daemon=True)
         first["thread"].start()
         return first
+
+    # -- who comes back, who is still there (diane hear --back, diane remind)
+    def there(self, cam: str, at: float | str, path: Path) -> list[dict]:
+        """Who and what the general model sees in the camera's picture of that moment (a time of Sara's memory, or
+        "now"): [{"what": person or vehicle, "conf"}], the surest first, one for each thing."""
+        sara.look_still(cam, at, path, width=1280)
+        found = [{"what": ground.kind_of(d["name"]), "conf": round(float(d["conf"]), 2)}
+                 for d in self.vision.detect(path, "general") if d["conf"] >= THERE_CONF]
+        return sorted((f for f in found if f["what"]), key=lambda f: -f["conf"])
+
+    def awaited(self, cam: str, at: float) -> bool:
+        """Whether the operator waits to hear who comes back to this camera, and nobody of that kind is there now."""
+        return any(gap is not None and at - self.seen_at.get((cam, k), self.began) >= gap
+                   for k, gap in ((k, self.attention.back_after(cam, k)) for k in attention.SEEN_KINDS))
+
+    def came_back(self, cam: str, g: dict, vis: dict, lead: int, ep: dict | None) -> dict | None:
+        """Somebody appears in a real episode that had such a one before, after nobody was there for as long as the
+        operator's own rule says (`diane hear CAMERA --back 2m`): told to the operator's agent alone, as a first word
+        with `back`. An episode of a room goes on while people come and go, and only its first person was told: on
+        the first evening of a site's lamp order the owner came back to a dark reception twice and nothing said so.
+        The time between two looks that had a person is not enough: whoever sits still makes no event, and moves
+        again after minutes. So the picture BEFORE_S before the event is asked: somebody there already was never
+        away. (That evening: nobody in the pictures before the three returns, a person at 0.53 to 0.89 in all six
+        before somebody seated moved.)"""
+        kinds, now, clip = sure_of(vis["tracks_all"]), time.time(), vis.get("clip_from")
+        came: dict[str, float] = {}               # kind -> when this look first had one, and last
+        left: dict[str, float] = {}
+        for t in vis["tracks_all"]:
+            k = ground.kind_of(t["name"])
+            if k and alive(t) and t["conf"] >= THERE_CONF:
+                a, b = ((clip + t["t0"], clip + t["t1"]) if clip is not None and t.get("t1") is not None
+                        else (g["t_from"], g["t_to"]))
+                came[k], left[k] = min(a, came.get(k, a)), max(b, left.get(k, b))
+        with self.first_lock:
+            was = {k: self.seen_at.get((cam, k), self.began) for k in kinds}
+            for k, t in left.items():
+                self.seen_at[(cam, k)] = max(self.seen_at.get((cam, k), 0.0), t)
+        if self.dry or not kinds or ep is None or ep["family"] != "real":
+            return None                               # (an episode's first one is the first word's: Diane.first_word)
+        for kind in kinds:
+            gap, nobody = self.attention.back_after(cam, kind, now), came[kind] - was[kind]
+            if (gap is None or nobody < gap or kind not in self.what_of(ep["id"])
+                    or now - self.first_denied.get(cam, 0.0) < FIRST_AGAIN_S):
+                continue
+            try:
+                with tempfile.TemporaryDirectory(prefix="diane-before-") as d:
+                    before = self.there(cam, g["t_from"] - BEFORE_S, Path(d) / "before.jpg")
+            except Exception as e:                    # (its moment is out of Sara's memory: the looks' word alone)
+                log.info("back %s: the picture before the event could not be asked (%s)", cam, str(e)[:120])
+                before = []
+            if any(b["what"] == kind for b in before):
+                continue
+            with self.first_lock:
+                att = self.attention.decide(cam, kind, "back", False, now)
+            if not att["tell"]:
+                continue
+            best = (vis.get("best") or {}).get("path")
+            picture = best if best and Path(best).exists() else str(vis["full"]) if vis["full"] else None
+            after = now - g["t_from"]
+            line = (f"first word: {cam}: a {kind} is back, just now ({after:.0f} s after the event's start), by the local "
+                    f"object models; nobody was there for {nobody:.0f} s, and episode {ep['id']} is still open."
+                    + (f" Picture: {picture}." if picture else "") + self.att_words(att) + " Nothing is asked.")
+            item = wake.first_item(cam, self.info(cam), g["t_from"], kind, "local models", after, picture, lead,
+                                   episode=ep["id"], att=att, back={"last": was[kind], "nobody_s": nobody})
+            log.info("back %s: %s, %.1f s after the start, nobody for %.0f s", cam, kind, after, nobody)
+            threading.Thread(target=self.first_to_agent, args=(line, item), name="back", daemon=True).start()
+            return item
+        return None
+
+    def reminder(self) -> None:
+        """The thread of the operator's reminders: a look at the list every 2 s."""
+        while not self.stop.wait(2):
+            try:
+                for r in self.attention.reminders():
+                    self.remind(r)
+            except Exception as e:
+                log.exception("reminders: %s", e)
+
+    def remind(self, r: dict) -> dict | None:
+        """A reminder's moment has come: is somebody there? Three pictures a second apart, until one shows it. Told
+        when one is there, when it could not be seen, and otherwise only where the reminder asks for either way."""
+        cam, now = r["cameras"][0], time.time()
+        folder = pictures_dir(cam, now)
+        folder.mkdir(parents=True, exist_ok=True)
+        path, found, seen, error = folder / f"remind-{r['id']}.jpg", [], False, ""
+        for i in range(3):
+            if i and self.stop.wait(1):
+                break
+            try:
+                if not self.vision.enabled:
+                    raise RuntimeError("the local models are off")
+                found, seen = [f for f in self.there(cam, "now", path) if f["what"] in r["what"]], True
+            except Exception as e:
+                error = str(e)[:160]
+            if found:
+                break
+        outcome = "there" if found else "nobody" if seen else "unknown"
+        self.ledger.update("attention", r["id"], outcome=outcome)
+        log.info("reminder %s: %s%s", cam, outcome, "" if seen else f" ({error})")
+        if outcome == "nobody" and "end" not in r["moments"]:
+            path.unlink(missing_ok=True)
+            return None
+        kind = r["what"][0] if len(r["what"]) == 1 else "person or vehicle"
+        said = {"there": " and ".join(f"a {w}" for w in dict.fromkeys(f["what"] for f in found)) + " is there now",
+                "nobody": f"no {kind} is there now",
+                "unknown": f"whether a {kind} is there could not be seen ({error})"}[outcome]
+        shown = path if path.exists() else None
+        return self.first_to_agent(
+            f"your reminder: {cam}: {said}" + (f" ({r['why']})" if r["why"] else "") + "."
+            + (f" Picture: {shown}." if shown else "") + " Nothing is asked.",
+            wake.reminder_item(r, self.info(cam), outcome, found, shown, now))
 
     def first_for(self, cam: str, kind: str, now: float) -> tuple[list[str], dict]:
         """Who hears of this kind at this camera now: the people's channels by the site's rules, and what the
@@ -2020,6 +2138,7 @@ class Diane:
         threads += self.feed_threads()
         if not self.dry:
             threads.append(threading.Thread(target=self.outage.run, name="outage", daemon=True))
+            threads.append(threading.Thread(target=self.reminder, name="reminders", daemon=True))
         if self.s.ground and not self.dry:
             if self.vision.enabled:
                 threads += [threading.Thread(target=self.ground_watch, args=(c, g), name=f"ground-{c}", daemon=True)

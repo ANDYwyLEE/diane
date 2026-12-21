@@ -124,6 +124,8 @@ get it), `skill` (the path of the skill file, when the checkout has it), `needs_
 | `asked`, `expected`, `held` | `first_word`, `episode`, `site_event` | the agent's own rules that asked for this item (`[{"id", "mode", "why"}]`: `diane hear`, `diane expect`); whether it had said this would happen; how many like it its pace held back before this one |
 | `usual` | `first_word` | `{"days", "of_days", "usually_at", "usually_seconds"}`: on how many of the days the ledger knows (at most 14) such a thing began at this camera within half an hour of this time of day; `days` 0: never; null: no earlier day is known |
 | `attention` | `note` | a rule of the agent's own whose time is over: `{"id", "mode", "outcome", "cameras", "what", "moments", "held", "last", "from", "until", "why"}`; `outcome` `over` (a quiet or a pace that held `held` items back) or `missed` (an expectation that did not happen) |
+| `back` | `first_word` | `null` for an episode's first; else somebody came back while the episode is open, and the agent's own rule asked for it (`diane hear --back`): `{"last_seen", "nobody_s"}`, when one was last seen there and for how long nobody was |
+| `reminder` | `note` | the moment of a `diane remind`: `{"id", "outcome", "there", "what", "for", "set", "why"}`; `outcome` `there` (`there`: what the local models see now, `[{"what", "conf"}]`), `nobody`, or `unknown` (the camera or the models gave nothing); with a `picture` of that moment |
 | `outage` | `note` | the models could not be reached and what waited is judged now: `{"from", "until", "minutes", "why", "looks": {"judged", "counted", "lost", "over_budget"}, "real", "site_events", "passed_over", "episodes": [{"episode_id", "camera", "place", "at", "until", "severity", "events", "looks", "label", "report", "picture", "clip"}]}` (the 30 that weigh most, by time) |
 | `by`, `seconds_after_start`, `event`, `verdict` | `first_word` | who says it (`local models`, `observer`); how long after the event's start; Diane's number of the event; the observer's `real`, `what`, `label`, `reason`, `severity` (null until it has looked) |
 | `from`, `where`, `mention`, `voice`, `files` | `message` | who wrote (as Diane's people list names them), the channel or `private`, whether Diane was addressed, a transcribed voice message, the pictures' paths |
@@ -180,11 +182,14 @@ attention, without a restart (the rules live in the ledger; `diane hear` alone l
 with the situation):
 
 - `diane hear CAMERA[,CAMERA|*] [--what person,vehicle,animal,bird,cat_or_dog,other] [--end | --only-end]
-  [--every 10m] [--follow always|changes|never] [--for 2h | --until 18:00] [--from 16:00] [--why "..."]`: hear of
+  [--back 2m] [--every 10m] [--follow always|changes|never] [--for 2h | --until 18:00] [--from 16:00] [--why "..."]`: hear of
   that kind at that camera when it appears (a first word; for kinds only the observer names, its first real verdict
   in the episode) and, with `--end`, when its episode is over (an `episode` item, whatever it weighs). `--every`: at
   most one item per that long from a camera; the others are counted and the next item says how many (`held`).
-  `--follow`: whether the observer's verdict comes after a first word. On a camera the site's rule names already,
+  `--follow`: whether the observer's verdict comes after a first word. `--back`: an episode of a room stays open while
+  people come and go, and only its first person is a first word; with it, one who appears after nobody was there for
+  that long is told too (`back`; persons and vehicles, by the local models). Whoever sat still and moves again is not:
+  the picture 3 s before the event is asked. On a camera the site's rule names already,
   such a rule sets the pace. `diane hear --drop N` ends rule N.
 - `diane quiet CAMERA [--what ...] [--for 40m | --until 10:00] [--keep-end] [--why "..."]`: nothing of that from
   that camera reaches the agent for that long (people's channels are not touched); what was held back is counted,
@@ -192,6 +197,10 @@ with the situation):
 - `diane expect CAMERA [--what ...] [--end] --within 10m [--why "..."]`: something the agent thinks will happen. It
   is told when it happens (`expected: true`, with its `why`), whatever is quiet or paced, once; and a `note` with
   `attention.outcome: "missed"` tells when the time passed without it.
+- `diane remind CAMERA --in 9m | --at 23:30 [--what person] [--always] [--why "..."]`: at that moment the local models
+  look at the camera, and the agent is told when somebody is there (with `--always` either way): before a lamp with a
+  timer of its own goes off, before a door is locked. The same camera and `--why` once more takes the place of the
+  one before. For an agent this takes the place of sleeping and looking.
 - `diane now [--minutes 30] [--json]`: the situation in one reply. `going_on` (the open real episodes of every
   camera: since when, what kinds of thing, the newest look's label, seconds since its last motion), `ended` (lately),
   `usual` (what usually begins within the next hour at this time of day: camera, kind, on how many of the known

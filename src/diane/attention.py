@@ -1,5 +1,5 @@
 """What the operator's agent hears, as it sets it itself from one situation to the next (`diane hear`, `diane quiet`,
-`diane expect`).
+`diane expect`, `diane remind`).
 
 The site's settings say where a first word goes at all ([[notify.first_word]], with `operator` among the channels:
 the owner's order). On top of that the operator turns its own attention, without a restart and for as long as the
@@ -8,15 +8,20 @@ situation lasts:
   hear    a camera and kinds of thing it wants to know of: when one appears (start: the first word) and, with
           `end`, when its episode is over; `every`: at most one item per that long from the camera (the others are
           counted and the count comes with the next); `follow`: whether the observer's verdict comes after a first
-          word (always, changes: only when it was not so, never)
+          word (always, changes: only when it was not so, never); `back`: also when one comes back while its
+          episode is still open, after none was there for that long (an episode of a room goes on for as long as
+          people come and go: only its first person was told)
   quiet   nothing of that from that camera for a while (guests are at table: it knows): what is held back is
           counted, and one line says the count when the quiet is over
   expect  something it thinks will happen within a time (a car came in: a person at the reception within ten
           minutes): told when it happens, whatever is quiet or paced, and told when the time passed without it
+  remind  a moment at which it wants to know whether somebody is (still) there: the local models look at the camera
+          then, and it is told when they see one (or either way); the same camera and the same `why` once more
+          takes the place of the one before
 
 Rules live in the ledger (table attention): the commands write them, the watcher reads them at every occurrence.
 What a rule matches is an occurrence: a camera, a kind of thing in the observer's words (person, vehicle, animal,
-bird, cat_or_dog, other), and a moment (start, end)."""
+bird, cat_or_dog, other), and a moment (start, end, back)."""
 from __future__ import annotations
 
 import json
@@ -26,21 +31,25 @@ import time
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS attention (
-    id INTEGER PRIMARY KEY, mode TEXT NOT NULL,     -- hear, quiet, expect
+    id INTEGER PRIMARY KEY, mode TEXT NOT NULL,     -- hear, quiet, expect, remind
     cameras TEXT NOT NULL,                          -- JSON list; ["*"]: every camera
     what TEXT NOT NULL,                             -- JSON list of kinds; []: anything real
-    moments TEXT NOT NULL,                          -- JSON list of start, end
+    moments TEXT NOT NULL,                          -- JSON list of start, end, back (remind: start: told when one is
+                                                    -- there; start and end: either way)
     every REAL, follow TEXT,                        -- hear: the pace in seconds; always, changes, never
-    t_from REAL NOT NULL, t_until REAL,             -- when it holds (t_until NULL: until dropped)
+    t_from REAL NOT NULL, t_until REAL,             -- when it holds (t_until NULL: until dropped; remind: its moment)
     why TEXT, created REAL NOT NULL,
-    ended REAL, outcome TEXT,                       -- dropped, over, happened, missed
-    held INTEGER NOT NULL DEFAULT 0, last REAL      -- occurrences it held back (or counted), the last one's time
+    ended REAL, outcome TEXT,                       -- dropped, over, happened, missed; remind: there, nobody, unknown
+    held INTEGER NOT NULL DEFAULT 0, last REAL,     -- occurrences it held back (or counted), the last one's time
+    gap REAL                                        -- back: none there for this many seconds before
 );
 """
-MODES = ("hear", "quiet", "expect")
-MOMENTS = ("start", "end")
+MODES = ("hear", "quiet", "expect", "remind")
+MOMENTS = ("start", "end", "back")
 FOLLOW = ("always", "changes", "never")
 KINDS = ("person", "vehicle", "animal", "bird", "cat_or_dog", "other")
+SEEN_KINDS = ("person", "vehicle")      # what the local models name by themselves: back and remind go by them
+REMIND_LATE_S = 3600.0                  # a reminder whose moment passed while the watcher was away: not after this
 _UNIT = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 
 
@@ -76,7 +85,7 @@ def row(r) -> dict:
 
 def add(led, mode: str, cameras: list[str], what: list[str] | None = None, moments: list[str] | None = None,
         every: float | None = None, follow: str | None = None, t_from: float | None = None,
-        t_until: float | None = None, why: str = "", now: float | None = None) -> dict:
+        t_until: float | None = None, why: str = "", now: float | None = None, gap: float | None = None) -> dict:
     """A rule of the operator's own; the row as kept. ValueError says what is wrong in words for the command line."""
     now = time.time() if now is None else now
     cameras = [c.strip() for c in cameras if c and c.strip()]
@@ -90,13 +99,24 @@ def add(led, mode: str, cameras: list[str], what: list[str] | None = None, momen
         raise ValueError(f"kinds are {', '.join(KINDS)} (none: anything real); not {', '.join(set(what) - set(KINDS))}")
     if not moments or set(moments) - set(MOMENTS):
         raise ValueError(f"moments are {', '.join(MOMENTS)}")
+    if ("back" in moments) != (gap is not None) or (gap is not None and (mode != "hear" or gap <= 0)):
+        raise ValueError("back is a hear rule's, with how long nobody was there: --back 2m")
+    if (gap is not None or mode == "remind") and set(what) - set(SEEN_KINDS):
+        raise ValueError(f"the local models tell {' and '.join(SEEN_KINDS)} alone: --what one of them")
+    if mode == "remind" and (len(cameras) != 1 or cameras == ["*"] or t_until is None):
+        raise ValueError("a reminder is for one camera and a moment: diane remind CAMERA --in 9m")
     if follow is not None and follow not in FOLLOW:
         raise ValueError(f"follow is one of {', '.join(FOLLOW)}")
     if mode == "expect" and t_until is None:
         raise ValueError("an expectation needs its time: --within 10m")
     if t_until is not None and t_until <= (t_from or now):
         raise ValueError("its end is not after its beginning")
-    rid = led.insert("attention", mode=mode, cameras=json.dumps(cameras), what=json.dumps(what),
+    if mode == "remind":
+        what = what or ["person"]
+        for r in listing(led, now):
+            if r["mode"] == "remind" and r["cameras"] == cameras and (r["why"] or "") == (why or "").strip()[:300]:
+                led.update("attention", r["id"], ended=now, outcome="dropped")
+    rid = led.insert("attention", mode=mode, cameras=json.dumps(cameras), what=json.dumps(what), gap=gap,
                      moments=json.dumps(moments), every=every if mode == "hear" else None,
                      follow=follow if mode == "hear" else None, t_from=t_from or now, t_until=t_until,
                      why=(why or "").strip()[:300], created=now)
@@ -121,6 +141,10 @@ def listing(led, now: float | None = None) -> list[dict]:
 
 
 def matches(r: dict, cam: str, kind: str, moment_: str) -> bool:
+    if r["mode"] == "remind":
+        return False                                  # (no occurrence: a moment of the clock)
+    if moment_ == "back" and r["mode"] == "quiet":
+        moment_ = "start"                             # who comes back appears: held back like the first
     return (("*" in r["cameras"] or cam in r["cameras"]) and (not r["what"] or kind in r["what"])
             and moment_ in r["moments"])
 
@@ -128,8 +152,14 @@ def matches(r: dict, cam: str, kind: str, moment_: str) -> bool:
 def words(r: dict) -> str:
     """A rule in one line, for the lists and the items."""
     hm = lambda t: time.strftime("%H:%M", time.localtime(t))        # noqa: E731
+    if r["mode"] == "remind":
+        return (f"remind {r['cameras'][0]}; {','.join(r['what'])}; "
+                f"{'told either way' if 'end' in r['moments'] else 'told when one is there'}; at "
+                + time.strftime("%H:%M:%S", time.localtime(r["t_until"])) + (f" ({r['why']})" if r.get("why") else ""))
     bits = [f"{r['mode']} {','.join(r['cameras'])}", ",".join(r["what"]) or "anything real",
-            "+".join(r["moments"])]
+            "+".join(m for m in r["moments"] if m != "back")]
+    if r.get("gap"):
+        bits.append(f"back after {r['gap'] / 60:g} min of nobody")
     if r.get("every"):
         bits.append(f"at most one per {r['every'] / 60:g} min")
     if r.get("follow"):
@@ -151,8 +181,8 @@ class Attention:
     def rules(self, now: float | None = None) -> list[dict]:
         now = time.time() if now is None else now
         return [row(r) for r in self.led.q(
-            "SELECT * FROM attention WHERE ended IS NULL AND t_from<=? AND (t_until IS NULL OR t_until>?) ORDER BY id",
-            (now, now))]
+            "SELECT * FROM attention WHERE ended IS NULL AND mode!='remind' AND t_from<=? "
+            "AND (t_until IS NULL OR t_until>?) ORDER BY id", (now, now))]
 
     def any(self, now: float | None = None) -> bool:
         return bool(self.rules(now))
@@ -160,6 +190,25 @@ class Attention:
     def wants(self, cam: str, kind: str, moment_: str, now: float | None = None) -> bool:
         """Whether a rule of the operator's asks to hear of such an occurrence (nothing is counted)."""
         return any(r["mode"] != "quiet" and matches(r, cam, kind, moment_) for r in self.rules(now))
+
+    def back_after(self, cam: str, kind: str, now: float | None = None) -> float | None:
+        """How long nobody of that kind must have been at this camera for the operator to hear that one is back while
+        the episode goes on; None: it did not ask."""
+        gaps = [r["gap"] for r in self.rules(now) if r["mode"] == "hear" and r["gap"] and matches(r, cam, kind, "back")]
+        return min(gaps) if gaps else None
+
+    def reminders(self, now: float | None = None) -> list[dict]:
+        """The reminders whose moment has come, taken off the list here (their outcome follows: told). One whose
+        moment passed more than REMIND_LATE_S ago is over without a word."""
+        now = time.time() if now is None else now
+        out = []
+        with self.lock:
+            for r in self.led.q("SELECT * FROM attention WHERE ended IS NULL AND mode='remind' AND t_until<=?", (now,)):
+                late = now - r["t_until"] > REMIND_LATE_S
+                self.led.update("attention", r["id"], ended=now, outcome="missed" if late else None)
+                if not late:
+                    out.append(row(r))
+        return out
 
     def decide(self, cam: str, kind: str, moment_: str, base: bool, now: float | None = None) -> dict:
         """An occurrence happened. base: the site's settings send it to the operator. The answer: `tell`, the rules
@@ -201,8 +250,8 @@ class Attention:
         now = time.time() if now is None else now
         out = []
         with self.lock:
-            for r in self.led.q("SELECT * FROM attention WHERE ended IS NULL AND t_until IS NOT NULL AND t_until<=?",
-                                (now,)):
+            for r in self.led.q("SELECT * FROM attention WHERE ended IS NULL AND mode!='remind' AND t_until IS NOT "
+                                "NULL AND t_until<=?", (now,)):
                 r = row(r)
                 outcome = "missed" if r["mode"] == "expect" else "over"
                 self.led.update("attention", r["id"], ended=now, outcome=outcome)
