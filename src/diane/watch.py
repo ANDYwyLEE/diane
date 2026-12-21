@@ -807,6 +807,11 @@ class Diane:
 
         def send():
             after = time.time() - g["t_from"]
+            told = None
+            if people:                # beside the agent's item: that one waits for the site's word (sitetools.context)
+                told = threading.Thread(target=lambda: first.update(out=self.notifier.send_only(people, item)),
+                                        name="first-word-people", daemon=True)
+                told.start()
             if agent:
                 usual = self.usual_here(cam, kind)
                 first["agent"] = self.first_to_agent(
@@ -815,8 +820,8 @@ class Diane:
                     + self.usual_words(usual) + self.att_words(att) + " Nothing is asked.",
                     wake.first_item(cam, self.info(cam), g["t_from"], kind, "local models", after, picture, lead,
                                     att=att, usual=usual))
-            if people:
-                first["out"] = self.notifier.send_only(people, item)
+            if told is not None:
+                told.join()
             log.info("first word %s: %s, %.1f s after the start: %s%s", cam, kind, after, first["out"] or "",
                      " operator" if first["agent"] else "")
         first["thread"] = threading.Thread(target=send, name="first-word", daemon=True)
@@ -968,6 +973,19 @@ class Diane:
         best = (vis.get("best") or {}).get("path")
         picture = best if best and Path(best).exists() else str(vis["full"]) if vis.get("full") else None
         after = now - g["t_from"]
+        out = {}
+
+        def tell_people():
+            place, site = self.place(cam), self.s.language
+            said = {lang: f"{place}: {label}" for lang, label in self.labels(people, v.label).items()}
+            out.update(self.notifier.send_only(people, notify.Item(
+                kind="first", camera=cam, title=said[site], text=said[site], said=True, severity=int(v.severity),
+                t_start=g["t_from"], t_end=g["t_to"], what=[v.what], picture=picture,
+                texts={lang: {"title": t, "text": t} for lang, t in said.items()},
+                ref={"episode": ep["id"], "look": vid, "camera": cam, "first": lead})) or {})
+        told = threading.Thread(target=tell_people, name="first-word-people", daemon=True) if people else None
+        if told is not None:          # beside the agent's item: that one waits for the site's word (sitetools.context)
+            told.start()
         if agent:
             usual = self.usual_here(cam, v.what)
             self.first_to_agent(
@@ -977,15 +995,8 @@ class Diane:
                 wake.first_item(cam, self.info(cam), g["t_from"], v.what, "observer", after, picture, lead,
                                 {"real": True, "what": v.what, "label": v.label, "reason": getattr(v, "reason", ""),
                                  "severity": int(v.severity)}, vid, ep["id"], att=att, usual=usual))
-        out = {}
-        if people:
-            place, site = self.place(cam), self.s.language
-            said = {lang: f"{place}: {label}" for lang, label in self.labels(people, v.label).items()}
-            out = self.notifier.send_only(people, notify.Item(
-                kind="first", camera=cam, title=said[site], text=said[site], said=True, severity=int(v.severity),
-                t_start=g["t_from"], t_end=g["t_to"], what=[v.what], picture=picture,
-                texts={lang: {"title": t, "text": t} for lang, t in said.items()},
-                ref={"episode": ep["id"], "look": vid, "camera": cam, "first": lead}))
+        if told is not None:
+            told.join()
         log.info("first word %s: %s by the observer, %.1f s after the start: %s%s", cam, v.what, after, out or "",
                  " operator" if agent else "")
 
