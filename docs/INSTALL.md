@@ -141,7 +141,8 @@ says what is wrong). `[watch]` says which cameras, `[site]` holds the rest:
   where it matters.
   An event that Sara found by the pictures' sizes has no region when it begins (a car's lights, a door): where the
   camera's rule drops what sizes alone found, its early look waits until Sara's seconds say that a key picture
-  showed it (asked 3 s after the begin and every 2 s, five times), and when that look finds nothing real while the
+  showed it (asked 3 s after the begin and then every 2 s for as long as the event goes on; every 5 s once it is
+  30 s old, every 15 s after two minutes, ten minutes at most), and when that look finds nothing real while the
   event goes on, the stretch so far is looked at once more (by night a car is a light at first). A camera with
   ignored or watched regions gets no look without a region (it could fall on what was left out there): its early
   look waits until Sara says where the event is so far (`so_far` in the answer of `sara events`, asked at the same

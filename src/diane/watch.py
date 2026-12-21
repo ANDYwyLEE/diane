@@ -48,7 +48,11 @@ EARLY_STALE_S = 30.0      # a begin record older than this (Sara's follow starte
 FIRST_AGAIN_S = 600.0     # after a first word that the observer took back or could not check: none from that
                           # camera for this long
 FIRST_GAP_S = 60.0        # and never two from a camera within this (two looks at once; the seconds until the verdict)
-EARLY_AGAIN_S = (2.0,) * 4  # an early look that waits for a key picture to show the event tries again after these
+EARLY_AGAIN = ((30.0, 2.0), (120.0, 5.0), (None, 15.0))
+                          # an early look that waits for a key picture to show the event asks Sara again while the
+                          # event goes on: every 2 s in the event's first 30 s, every 5 s up to two minutes, then
+                          # every 15 s (early_again)
+EARLY_AGAIN_UNTIL_S = 600.0   # ... and no longer than this: then the event is left to its end record
 LONG_CLIP_S = 30.0        # the clip of an event this long goes to the second vision server (detector.Vision): on
                           # the first, both trackers on a 3.4-minute clip took 51 s while three other cameras' looks
                           # waited. Cutting the clip instead was measured on 114 kept long clips of the first site:
@@ -61,6 +65,14 @@ TALK_CHARS = 300          # of it, and this much of each
 def _moment(m) -> float | None:
     """The time of one of Sara's moments ({"t": ..., "time": ...})."""
     return m.get("t") if isinstance(m, dict) else None
+
+
+def early_again(age: float) -> float | None:
+    """How long an early look that waits for a key picture waits before it asks Sara again, for an event that
+    began age seconds ago (EARLY_AGAIN); None once the event is older than EARLY_AGAIN_UNTIL_S."""
+    if age >= EARLY_AGAIN_UNTIL_S:
+        return None
+    return next(wait for until, wait in EARLY_AGAIN if until is None or age < until)
 
 
 def _kind(what) -> set[str]:
@@ -399,19 +411,22 @@ class Diane:
         timer.daemon = True
         timer.start()
 
-    def early(self, cam: str, t: float, tries: int = 0, look_now: bool = False) -> None:
+    def early(self, cam: str, t: float, again: bool = True, look_now: bool = False) -> None:
         """The early look at the motion event of camera cam that began at t, if it still goes on: its stretch up
         to now, as an end record of Diane's own (`"early": true` in the row's record).
         An event that began by the pictures' sizes has no region yet, and where the camera's rule drops what sizes
         alone found, its early look was refused: at a gate 25 of the 29 events of two days that the pictures
         confirmed began so (a car's lights, a door), and their verdict came 40 s and more after the start. Sara's
         seconds say whether a key picture showed it since (sara.shown; within 3 s of the begin in 16 of those 25,
-        within 6 s in 23, within 10 s in all): then the look goes on without a region, else it is tried again
-        after EARLY_AGAIN_S.
+        within 6 s in 23, within 10 s in all): then the look goes on without a region, else Sara is asked again
+        (early_again) for as long as the event goes on. Until 2026-12-21 the look gave up 11 s after the begin: a
+        car that came up to the gate by night, its lights growing from far, was shown by no key picture before
+        22 s, and the verdict waited for the event's end, 96 s after its start.
         On a camera with ignored or watched regions a look without a region could fall on what the owner left out
         there: it waits until Sara says where the event is so far (sara.so_far), and then goes on with that
         region as the look of an event that the pictures began does, the free rules judging the region; a region
-        they refuse is asked again after EARLY_AGAIN_S (a later key picture can show the thing elsewhere).
+        they refuse is asked again likewise (a later key picture can show the thing elsewhere).
+        again: False asks once (the second look).
         look_now: the second look without a region of the event (Diane.second), judged whatever episode is open."""
         def running():
             run = self.running.get(cam)
@@ -423,8 +438,9 @@ class Diane:
                 return                                # ended meanwhile: its end record is judged, as ever
             begin = run["ev"]
         def later():
-            if tries < len(EARLY_AGAIN_S):
-                timer = threading.Timer(EARLY_AGAIN_S[tries], self.early, (cam, t, tries + 1))
+            wait = early_again(time.time() - t) if again else None
+            if wait is not None:
+                timer = threading.Timer(wait, self.early, (cam, t))
                 timer.daemon = True
                 timer.start()
 
@@ -477,7 +493,7 @@ class Diane:
             if run is None or abs(run["from"] - g["t_from"]) > 0.01 or run.get("second"):
                 return
             run["second"], t = True, run["from"]
-        self.early(cam, t, len(EARLY_AGAIN_S), look_now=True)
+        self.early(cam, t, again=False, look_now=True)
 
     def ended(self, cam: str, ev: dict) -> bool:
         """The end record of a motion event. True when its early look saw all of it (it ended within EARLY_TAIL_S

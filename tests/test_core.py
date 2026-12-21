@@ -1681,15 +1681,29 @@ def test_an_event_that_began_by_sizes_gets_its_early_look_once_a_key_picture_sho
     def rows():
         return d.ledger.q("SELECT COUNT(*) FROM events")[0][0]
 
-    # 1. no key picture shows it: tried at 3 s and four times 2 s later, then left to the end record, which is dropped
+    # 1. no key picture shows it: asked at 3 s and every 2 s for as long as the event goes on (a car that came up
+    #    to the first site's gate by night was shown by no key picture before 22 s), then the end record, dropped
     t0 = time.time() - 1
-    answers[:] = [None, RuntimeError("timeout"), None, None, None]
+    answers[:] = [None, RuntimeError("timeout")] + [None] * 10
     d.take("gate", begin(t0))
-    assert [fire() for _ in range(5)] == [3, 2.0, 2.0, 2.0, 2.0] and not timers and len(asked) == 5
+    assert [fire() for _ in range(12)] == [3] + [2.0] * 11 and len(timers) == 1 and len(asked) == 12
     assert not d.pending["gate"] and rows() == 0, "a refused early look writes nothing"
     d.take("gate", end(t0, time.time(), by="sizes"))
     assert not d.pending["gate"] and tuple(d.ledger.q("SELECT status, reason FROM events")[0]) == (
         "dropped", "found by sizes alone")
+    assert fire() == 2.0 and not timers and len(asked) == 12, "the event has ended: Sara is asked no more"
+    # ... less often as the event grows old, and no more after ten minutes (a begin whose end never came)
+    from diane import watch
+    assert [watch.early_again(a) for a in (0, 29.9, 30, 119.9, 120, 599.9)] == [2.0, 2.0, 5.0, 5.0, 15.0, 15.0]
+    assert watch.early_again(600) is None and watch.early_again(86400) is None
+    for age, wait in ((60, [5.0]), (700, [])):
+        t0 = time.time() - age
+        d.running["gate"] = {"from": t0, "ev": begin(t0), "row": None, "to": None}
+        answers[:] = [None]
+        d.early("gate", t0)
+        assert [w for w, _, _ in timers] == wait and not answers and not d.pending["gate"]
+        timers.clear()
+    d.running.pop("gate")
 
     # 2. the second try finds a key picture that showed it: the look goes on without a region
     t0 = time.time() - 4
@@ -1830,12 +1844,14 @@ def test_on_a_camera_with_ignored_regions_the_early_look_waits_for_the_region_sa
         fn(*args)
         return wait
 
-    # 1. a Sara of before (no `so_far`), one that cannot be read, a region not known yet: asked five times, no look
+    # 1. a Sara of before (no `so_far`), one that cannot be read, a region not known yet: asked on while the event
+    #    goes on, no look
     t0 = time.time() - 1
     answers[:] = [None, RuntimeError("timeout"), known(t0, None, "sizes"), None, None]
     d.take("gate", begin(t0))
-    assert [fire() for _ in range(5)] == [3, 2.0, 2.0, 2.0, 2.0] and not timers and len(asked) == 5
+    assert [fire() for _ in range(5)] == [3, 2.0, 2.0, 2.0, 2.0] and len(timers) == 1 and len(asked) == 5
     assert not d.pending["gate"] and d.ledger.q("SELECT COUNT(*) FROM events")[0][0] == 0
+    timers.clear()                                    # (the next begin of the camera ends that waiting)
 
     # 2. the region so far lies in what the owner left out: asked again; then it is elsewhere and the look goes on
     #    with that region and its key picture's moment
@@ -1855,12 +1871,18 @@ def test_on_a_camera_with_ignored_regions_the_early_look_waits_for_the_region_sa
     d.second("gate", g, False)
     assert not d.pending["gate"], "a look with a region has no second look of that kind"
 
-    # 3. the region stays in the ignored one at every try: nothing is written, the end record is judged as ever
+    # 3. the region stays in the ignored one at every try: nothing is written, and Sara is asked on until the
+    #    event has ended; the end record is judged as ever
     t0 = time.time() - 1
     answers[:] = [known(t0, "0.05,0.05,0.2,0.2")] * 5
     d.take("gate", begin(t0))
-    assert [fire() for _ in range(5)] == [3, 2.0, 2.0, 2.0, 2.0] and not timers and not answers
+    assert [fire() for _ in range(5)] == [3, 2.0, 2.0, 2.0, 2.0] and len(timers) == 1 and not answers
     assert not d.pending["gate"]
+    d.take("gate", {"kind": "motion", "state": "end", "t": time.time(), "from": begin(t0)["from"],
+                    "to": {"t": round(time.time(), 3), "time": "x"}, "seconds": 11.0, "found_by": "sizes",
+                    "region": None, "region_at": None, "peak_ratio": 30.0, "key_pictures": 0})
+    n = len(asked)
+    assert fire() == 2.0 and len(asked) == n and not [w for w, fn, _ in timers if fn == d.early]
 
 
 def test_sara_says_what_it_knows_so_far_of_an_event_that_goes_on(monkeypatch):
