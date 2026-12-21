@@ -1,0 +1,189 @@
+"""The ground just inside an entrance that Diane watches herself (src/diane/ground.py)."""
+import logging
+import time
+
+import pytest
+
+from test_core import data, early_diane      # noqa: F401  (the fixture: every test gets its own data folder)
+
+GATE = "0.66,0.303 0.98,0.303 0.98,0.40 0.66,0.40"
+TOML = f'[watch]\n[watch.ground]\ngate = "{GATE}"\n'
+CYCLIST = [0.84, 0.20, 0.05, 0.093]        # on the road behind the gate: its wheels at 0.293
+CAR = [0.78, 0.22, 0.09, 0.10]             # just inside: its wheels at 0.32
+SOMEONE = [0.90, 0.21, 0.02, 0.11]         # beside it, feet at 0.32
+
+
+def test_who_is_in_is_told_by_the_feet():
+    from diane import ground
+    g = ground.polygon(GATE)
+    assert g == ground.polygon([[0.66, 0.303], [0.98, 0.303], [0.98, 0.40], [0.66, 0.40]])
+    assert ground.stands(g, CAR) and ground.stands(g, SOMEONE) and not ground.stands(g, CYCLIST)
+    assert not ground.stands(g, [0.30, 0.22, 0.09, 0.10]), "on the same height beside the ground"
+    assert ground.around(g) == (0.62, 0.063, 0.38, 0.357)
+    slope = ground.polygon("0.2,0.5 0.8,0.3 0.8,0.9 0.2,0.9")        # a border that runs aslant
+    assert ground.stands(slope, [0.65, 0.2, 0.1, 0.2]) and not ground.stands(slope, [0.25, 0.2, 0.1, 0.2])
+    for bad in ("0.1,0.1 0.2,0.2", "0.1,0.1 0.2,0.2 1.3,0.4", "gate", [1, 2, 3], 7):
+        with pytest.raises((ValueError, TypeError)):
+            ground.polygon(bad)
+    # the detector's boxes are parts of the piece it saw; told is where they are in the whole picture
+    part = ground.around(g)
+    def seen(name, conf, box):
+        return {"name": name, "conf": conf, "box": [(box[0] - part[0]) / part[2], (box[1] - part[1]) / part[3],
+                                                   box[2] / part[2], box[3] / part[3]]}
+    found = ground.standing([seen("car", 0.7, CAR), seen("truck", 0.6, CAR), seen("bicycle", 0.9, CYCLIST),
+                             seen("person", 0.9, CYCLIST), seen("person", 0.4, SOMEONE), seen("bench", 0.9, SOMEONE)],
+                            g, part)
+    assert list(found) == ["vehicle"] and found["vehicle"]["name"] == "car"
+    assert found["vehicle"]["box"] == pytest.approx(CAR, abs=0.001)
+    # a track is left out when it was outside each time; one that came in, or drove on into the yard, is not
+    road = [(0.0, 0.0, 1.0, 0.3333)]
+    assert ground.outside([CYCLIST, CYCLIST], g, road)
+    assert not ground.outside([CYCLIST, CAR], g, road) and not ground.outside([CYCLIST, [0.6, 0.3, 0.2, 0.3]], g, road)
+
+
+def test_two_pictures_make_an_event_and_a_passer_by_none():
+    from diane import ground
+    car, person = {"name": "car", "conf": 0.9, "box": CAR}, {"name": "person", "conf": 0.8, "box": SOMEONE}
+    w = ground.Watch(ground.polygon(GATE))
+    assert w.see(100, {}) == ({}, {}) and w.wait() == ground.EVERY_S
+    assert w.see(103, {"vehicle": car}) == ({}, {}) and w.wait() == ground.SURE_S, "seen once: asked again soon"
+    assert w.see(104, {}) == ({}, {}) and w.wait() == ground.EVERY_S
+    assert w.see(107, {"vehicle": car}) == ({}, {}), "once more, and not the picture before: the first time again"
+    begins, over = w.see(108, {"vehicle": car})
+    assert begins["vehicle"]["from"] == 107 and not over and w.wait() == ground.EVERY_S
+    assert w.see(111, {"vehicle": car}) == ({}, {}), "it waits: nothing new"
+    assert w.see(114, {"vehicle": car, "person": person}) == ({}, {})
+    begins, over = w.see(115, {"vehicle": car, "person": person})
+    assert list(begins) == ["person"] and begins["person"]["from"] == 114, "who gets out of it is news"
+    assert w.see(121, {"person": person}) == ({}, {}), "behind something for a moment"
+    assert w.see(124, {"vehicle": car, "person": person}) == ({}, {})
+    begins, over = w.see(135, {"person": person})
+    assert not begins and over["vehicle"]["last"] == 124 and list(w.here) == ["person"]
+    assert list(w.see(150, {})[1]) == ["person"] and not w.here
+    w.see(200, {"vehicle": car})
+    assert w.see(260, {"vehicle": car}) == ({}, {}), "two pictures a minute apart are not running"
+
+
+def test_the_ground_is_read_from_the_settings(caplog):
+    d = early_diane('[watch]\n[watch.ground]\ngate = "' + GATE + '"\ndoor = "0.1,0.1 0.2"\nyard = 3\n')
+    assert list(d.s.ground) == ["gate"] and d.s.ground["gate"][0] == (0.66, 0.303)
+    assert sum("[watch.ground]" in r.message for r in caplog.records) == 2
+    assert early_diane("[watch]\n").s.ground == {}
+
+
+def gate_diane(monkeypatch):
+    """A Diane whose gate shows what `shows` holds: {name: box}, at the moment now[0]."""
+    from diane import ground, sara
+    d = early_diane(TOML)
+    d.s.sara_recent_minutes = 10
+    w, now, shows = ground.Watch(d.s.ground["gate"]), [1000.0], {}
+    monkeypatch.setattr(sara, "look_still", lambda cam, at, path, zoom=None, width=0: {"stills": [{"t": now[0]}]})
+    d.vision = type("V", (), {"enabled": True, "detect": lambda self, path, model: [
+        {"name": n, "conf": 0.9, "box": [(b[0] - w.part[0]) / w.part[2], (b[1] - w.part[1]) / w.part[3],
+                                         b[2] / w.part[2], b[3] / w.part[3]]} for n, b in shows.items()]})()
+
+    def look(t, **things):
+        now[0] = t
+        shows.clear()
+        shows.update(things)
+        d.ground_look("gate", w, None)
+        return [d.pending["gate"].pop(0) for _ in list(d.pending["gate"])]
+    return d, look
+
+
+def test_a_car_that_waits_just_inside_is_an_event(monkeypatch):
+    """At the first site a car stood inside the gate for 108 s before Sara's motion had it: the strip above it is
+    the road's, left out on the owner's word."""
+    from diane.observer import describe, merge
+    d, look = gate_diane(monkeypatch)
+    assert not look(1000, bicycle=CYCLIST, person=CYCLIST) and not look(1003, bicycle=CYCLIST, person=CYCLIST)
+    assert not look(1010, car=CAR)
+    rows = look(1011, car=CAR, bicycle=CYCLIST)
+    assert len(rows) == 1 and d.ready.get_nowait() == "gate"
+    r = rows[0]
+    assert r["early"] and r["found_by"] == "ground" and (r["t_from"], r["t_to"], r["region_at"]) == (1010, 1011, 1011)
+    g = merge("gate", [r])
+    assert g["going_on"] and g["ground"] == "a vehicle"
+    text = describe("gate", {}, g, d.policy.camera("gate"), None, None)[0]["text"]
+    assert "a vehicle stands on it" in text and "not this site's" in text
+    assert "own watch" not in describe("gate", {}, {**g, "ground": None}, d.policy.camera("gate"), None, None)[0]["text"]
+    # it goes on for a while and leaves by the road: the whole of it is looked at once more, as a row of its own
+    for t in range(1014, 1041, 3):
+        assert not look(t, car=CAR)
+    assert not look(1043) and not look(1047)
+    monkeypatch.setattr(d.s, "settle_seconds", 0)
+    whole = look(1052)
+    assert len(whole) == 1 and whole[0]["after_early"] == r["id"] and not whole[0]["early"]
+    assert (whole[0]["t_from"], whole[0]["t_to"], whole[0]["ground"]) == (1010, 1038, "a vehicle")
+    assert tuple(d.ledger.q("SELECT t_to, seconds FROM events WHERE id=?", (r["id"],))[0]) == (1038, 28)
+    # one that is gone within 2 s of its early look was seen whole
+    look(2000, car=CAR)
+    assert len(look(2001, car=CAR)) == 1 and not look(2004) and not look(2012)
+    # one that drove on into the camera's view is Sara's event by then
+    look(3000, car=CAR)
+    look(3001, car=CAR)
+    look(3010, car=CAR)
+    d.ledger.add_event("gate", {"kind": "motion", "state": "end", "t": 3016, "from": {"t": 3011}, "to": {"t": 3016},
+                                "found_by": "both"}, "queued")
+    assert not look(3021)
+    # one that stood for longer than Sara's memory holds: nothing to look at any more
+    look(4000, car=CAR)
+    look(4001, car=CAR)
+    for t in range(4004, 4700, 3):
+        look(t, car=CAR)
+    assert not look(4712)
+
+
+def test_what_stays_on_the_road_is_no_evidence(monkeypatch, tmp_path):
+    from diane import watch
+    d, _ = gate_diane(monkeypatch)
+    d.cam_info, d.cam_info_at = {"gate": {"motion_ignore": ["0,0,1,0.3333"]}}, time.time()
+    def track(i, name, first, last, alive=True):
+        return {"id": i, "name": name, "conf": 0.9, "frames": 20, "first": first, "last": last, "moved": 0.1,
+                "alive": alive, "best": {"t": 1.0, "box": last, "conf": 0.9}}
+    (tmp_path / "b.jpg").write_bytes(b"x")
+    def vis():
+        return {"general": {"tracks": [track(1, "bicycle", CYCLIST, CYCLIST), track(2, "car", CYCLIST, CAR)],
+                            "best": {"path": str(tmp_path / "b.jpg"), "track": 1}},
+                "open": {"tracks": [track(1, "person", CYCLIST, CYCLIST), track(3, "fence", CYCLIST, CYCLIST, False)],
+                         "best": None}, "own": None,
+                "site_in": [{"name": "car", "conf": 0.9, "box": CAR}, {"name": "person", "conf": 0.9, "box": CYCLIST}],
+                "site_out": []}
+    v = vis()
+    assert d.leave_out("gate", v) == ["bicycle", "person"]
+    assert [t["name"] for t in v["general"]["tracks"]] == ["car"] and v["open"]["tracks"] == []
+    assert v["general"]["best"] is None and not (tmp_path / "b.jpg").exists(), "no picture of the cyclist"
+    assert [x["name"] for x in v["site_in"]] == ["car"] and [x["name"] for x in v["site_out"]] == ["person"]
+    # a camera without a ground, or one where Sara leaves nothing out: as ever
+    for ini in ({"motion_ignore": []}, {}):
+        d.cam_info = {"gate": ini}
+        v = vis()
+        assert d.leave_out("gate", v) == [] and len(v["general"]["tracks"]) == 2
+    d.s.ground = {}
+    d.cam_info = {"gate": {"motion_ignore": ["0,0,1,0.3333"]}}
+    assert d.leave_out("gate", vis()) == []
+    assert watch.sure_of([track(1, "person", CYCLIST, CYCLIST)]) == ["person"], "what a first word would have said"
+
+
+def test_a_ground_that_cannot_be_looked_at_is_said_once(monkeypatch, caplog):
+    from diane import ground, sara, watch
+    d = early_diane(TOML)
+    waits, answers = [], [sara.SaraError("not_running", "off"), sara.SaraError("not_running", "off"), None, OSError("x")]
+
+    class Stop:
+        def wait(self, s):
+            waits.append(round(s, 1))
+            return not answers
+        def is_set(self):
+            return False
+    d.stop = Stop()
+
+    def look(cam, w, path):
+        a = answers.pop(0)
+        if a:
+            raise a
+    monkeypatch.setattr(d, "ground_look", look)
+    caplog.set_level(logging.INFO, "diane")
+    d.ground_watch("gate", d.s.ground["gate"])
+    assert waits == [0, watch.GROUND_RETRY_S, watch.GROUND_RETRY_S, ground.EVERY_S, watch.GROUND_RETRY_S]
+    assert sum("no look" in r.message for r in caplog.records) == 2

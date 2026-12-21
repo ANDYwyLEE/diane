@@ -157,6 +157,18 @@ says what is wrong). `[watch]` says which cameras, `[site]` holds the rest:
   that one, and none goes while cameras wait for their look (a busy computer). The ledger keeps each as an event row with `"look_again": N` in its record; one with nothing new has
   the status `same` and is not counted among a camera's events. It needs the local models, and for the event's
   place by now the same Sara as above.
+- `[watch.ground]`: for a camera that looks out through an entrance onto a road. Where Sara's motion is left out for
+  the road's sake (`--motion-ignore`), a car that has come in and waits just inside is left out as well: the two lie
+  in the same part of the picture. Name the ground inside by its corners (`gate = "0.66,0.30 0.98,0.30 0.98,0.40
+  0.66,0.40"`, parts of the picture's width and height from its top left): every 3 s the general model looks at that
+  part of the picture, and a person or a vehicle that stands on it in two pictures running (feet or wheels: the
+  middle of its box's lower edge) is an event, looked at at once and once more as a whole when it is gone. A cyclist
+  or a car on the road outside is none, and is taken out of what the local models tell of the camera's other events.
+  Find the border from pictures: a still of someone passing outside (`sara look gate --at ...`) shows how low their
+  wheels come; set the upper edge a little below that (0.006 of the height at the first site, whose camera moved by
+  0.001 in two months), and the lower edge where Sara's motion begins, or a little under it. It needs the local
+  models, costs about 0.2 s of a processor core for each look, and sees what the camera sees: a black night picture
+  shows nobody.
 - `[sara] recent_minutes`: the cameras' `--recent` in minutes (30 with step 1's line; the example has 10).
 - `[site] vocab`: words of the site the open object model should look for (`["heron", "tractor"]`).
 - `about`: what the place is and what they want watched; every model reads it.

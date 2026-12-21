@@ -114,6 +114,10 @@ def describe(camera: str, cam_info: dict, group: dict, policy_cam: dict, sheet: 
         f"key pictures that changed: {group['key_pictures']}; region {group.get('region') or _no_region(group)}.",
         *(["The event still goes on: the pictures are of its beginning, up to now. Judge what they show so far."]
           if group.get("going_on") else []),
+        *([f"Found by Diane's own watch of the ground just inside this camera's entrance, not by motion: "
+           f"{group['ground']} stands on it (feet or wheels on the ground inside). What stays outside, passing on the "
+           f"road behind it, is not this event and not this site's: judge what is inside."]
+          if group.get("ground") else []),
         "",
         "Severity guide for this camera:",
         severity_guide(policy_cam),
@@ -194,7 +198,9 @@ def merge(camera: str, rows: list[dict]) -> dict:
          "peak_ratio": max((r["peak_ratio"] for r in rows if r.get("peak_ratio")), default=None),
          "key_pictures": sum(r.get("key_pictures") or 0 for r in rows), "region": None, "region_at": None,
          # an early look (watch.Diane.early), unless the whole event waits in the same group
-         "going_on": any(r.get("early") for r in rows) and not any(r.get("after_early") for r in rows)}
+         "going_on": any(r.get("early") for r in rows) and not any(r.get("after_early") for r in rows),
+         # what stands on the ground that Diane watches herself (watch.Diane.ground_watch): "a person, a vehicle"
+         "ground": next((r["ground"] for r in rows if r.get("ground")), None)}
     with_region = [r for r in rows if r.get("region") and r.get("region_at")]
     if with_region:
         last = max(with_region, key=lambda r: r["region_at"])

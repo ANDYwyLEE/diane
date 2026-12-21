@@ -8,18 +8,19 @@ import os
 import queue
 import re
 import signal
+import tempfile
 import threading
 import time
 from collections import defaultdict
 from pathlib import Path
 
-from . import (asks, attention, chat, config, llm, media, notify, report, sara, saracfg, session, sitetools,
+from . import (asks, attention, chat, config, ground, llm, media, notify, report, sara, saracfg, session, sitetools,
                translate, wake, words)
 from .episodes import Episodes, plain_label, seen_names
-from .detector import (FIXED_WINDOW_S, Vision, anything_found, default_vocab, fixed_names, mark_fixed,
+from .detector import (FIXED_WINDOW_S, Vision, alive, anything_found, default_vocab, fixed_names, mark_fixed,
                        split_by_region, summary, sure_of, track_summary, track_zoom, zoom_moment, zoom_track)
 from .ledger import Ledger
-from .policy import Policy, parse_region
+from .policy import Policy, parse_region, region_text
 from .operator import Operator
 from .observer import describe, judge, merge, pictures_dir
 
@@ -62,6 +63,7 @@ LONG_CLIP_S = 30.0        # the clip of an event this long goes to the second vi
                           # waited. Cutting the clip instead was measured on 114 kept long clips of the first site:
                           # in its first 30 s the trackers miss a person in 8 and a cat in 5, anything alive in 3
 TRACK_FRAMES = 3000       # the trackers follow this many pictures of a clip (its first 5 minutes) and no more
+GROUND_RETRY_S = 30.0     # a look at the ground that failed (the camera is off) is tried again after this
 TALK_LINES = 12           # an episode's end is given this many of the newest lines said in the chats that were told
 TALK_CHARS = 300          # of it, and this much of each
 
@@ -395,7 +397,7 @@ class Diane:
         eid = self.ledger.add_event(cam, ev, "queued")
         row = dict(self.ledger.q("SELECT * FROM events WHERE id=?", (eid,))[0])
         row["early"], row["after_early"], row["look_now"] = early, ev.get("after_early"), ev.get("look_now")
-        row["look_again"] = ev.get("look_again")
+        row["look_again"], row["ground"] = ev.get("look_again"), ev.get("ground")
         with self.pending_lock:
             first = not self.pending[cam]
             self.pending[cam].append(row)
@@ -611,6 +613,91 @@ class Diane:
                 return
             run["second"], t = True, run["from"]
         self.early(cam, t, again=False, look_now=True)
+
+    # -- the ground inside an entrance ([watch.ground], src/diane/ground.py)
+    def ground_watch(self, cam: str, corners: list) -> None:
+        """A thread for one camera: a look at its ground every few seconds for as long as Diane runs. A computer that
+        is slow to answer (its GPU taken by another program) is asked less often: the cameras' looks go first."""
+        w, failed = ground.Watch(corners), None
+        with tempfile.TemporaryDirectory(prefix="diane-ground-") as d:      # (a still each time: never on the disk
+            wait = 0.0                                                      # where /tmp is memory)
+            while not self.stop.wait(wait):
+                t0 = time.time()
+                try:
+                    self.ground_look(cam, w, Path(d) / "now.jpg")
+                    wait, failed = max(w.wait(), 4 * (time.time() - t0)), None
+                except Exception as e:
+                    if failed is None and not self.stop.is_set():      # said once, not every half minute
+                        log.warning("ground %s: no look (%s); tried again every %.0f s", cam, str(e)[:160],
+                                    GROUND_RETRY_S)
+                    wait, failed = GROUND_RETRY_S, e
+
+    def ground_look(self, cam: str, w: ground.Watch, path: Path) -> None:
+        """One look: what begins to stand there is an event of the camera (its early look at once, and the rest of it
+        like the early look of any event); what is gone ends its event."""
+        still = sara.look_still(cam, "now", path, zoom=region_text(w.part), width=1280)
+        t = ((still.get("stills") or [{}])[0]).get("t") or time.time()
+        begins, over = w.see(t, ground.standing(self.vision.detect(path, "general"), w.ground, w.part))
+        if begins:
+            x0, y0 = (min(b["box"][i] for b in begins.values()) for i in (0, 1))
+            x1, y1 = (max(b["box"][i] + b["box"][i + 2] for b in begins.values()) for i in (0, 1))
+            t0 = min(b["from"] for b in begins.values())
+            what = " and ".join(f"a {k}" for k in sorted(begins))
+            row = self.queue(cam, self.ground_event(t0, t, what, region_text((x0, y0, x1 - x0, y1 - y0)), early=True),
+                             0, early=True)
+            for b in begins.values():
+                b.update(row=row, to=t, what=what)
+            log.info("ground %s: %s inside, conf %s: event %s", cam, what,
+                     ", ".join(f"{b['conf']:.2f}" for b in begins.values()), row)
+        for row in {b["row"] for b in over.values() if b.get("row")}:
+            if not any(h.get("row") == row for h in w.here.values()):      # (both of one event are gone)
+                self.ground_over(cam, max((b for b in over.values() if b.get("row") == row), key=lambda b: b["last"]))
+
+    @staticmethod
+    def ground_event(t0: float, t: float, what: str, region: str, **more) -> dict:
+        """An event of the ground as a record in the form of Sara's end records."""
+        def moment(at):
+            return {"t": round(at, 3), "time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(at))}
+        return {"kind": "motion", "state": "end", "t": round(t, 3), "from": moment(t0), "to": moment(t),
+                "seconds": round(t - t0, 1), "found_by": "ground", "region": region, "region_at": moment(t),
+                "ground": what, **more}
+
+    def ground_over(self, cam: str, b: dict) -> None:
+        """What stood on the ground is gone: the event's row takes its end. One that went on after its early look is
+        looked at once more as a whole, like any event (Diane.ended), unless Sara had it meanwhile (it drove on into
+        the camera's view: that is an event of hers) or it stood there for longer than Sara's memory holds."""
+        self.ledger.update("events", b["row"], t_to=b["last"], seconds=round(b["last"] - b["from"], 1))
+        if b["last"] <= b["to"] + EARLY_TAIL_S or b["last"] - b["from"] > self.s.sara_recent_minutes * 60 - 60:
+            return
+        if cam in self.running or self.ledger.q(
+                "SELECT 1 FROM events WHERE camera=? AND id>? AND found_by!='ground' AND t_to>? LIMIT 1",
+                (cam, b["row"], b["last"] - ground.GONE_S)):
+            return
+        self.queue(cam, self.ground_event(b["from"], b["last"], b["what"], region_text(b["box"]),
+                                          after_early=b["row"]), 0)
+
+    def leave_out(self, cam: str, vis: dict) -> list[str]:
+        """On a camera with a ground of its own: what stayed outside for the whole of a look (a cyclist on the road
+        behind the gate) is no evidence of it. Taken out of the trackers' and the still's findings; its names."""
+        corners = self.s.ground.get(cam)
+        ignored = [r for r in map(parse_region, self.info(cam).get("motion_ignore") or []) if r] if corners else []
+        if not ignored:
+            return []
+        gone = []
+        for key in ("general", "open", "own"):
+            if vis.get(key) is None:
+                continue
+            out = [t for t in vis[key]["tracks"] if ground.outside(ground.track_boxes(t), corners, ignored)]
+            vis[key]["tracks"] = [t for t in vis[key]["tracks"] if t not in out]
+            best = vis[key].get("best")
+            if best and best.get("track") in [t["id"] for t in out]:
+                Path(best["path"]).unlink(missing_ok=True)
+                vis[key]["best"] = None
+            gone += [t["name"] for t in out if alive(t)]
+        out = [d for d in vis["site_in"] if ground.outside([d["box"]], corners, ignored)]
+        vis["site_in"] = [d for d in vis["site_in"] if d not in out]
+        vis["site_out"] = vis["site_out"] + out
+        return sorted(set(gone))
 
     def ended(self, cam: str, ev: dict) -> bool:
         """The end record of a motion event. True when its early look saw all of it (it ended within EARLY_TAIL_S
@@ -1090,23 +1177,25 @@ class Diane:
             if self.vision.enabled:
                 vocab = pc.get("vocab") or default_vocab()
                 quiet = [r for r in map(parse_region, self.info(cam).get("motion_ignore") or []) if r]
+                if g.get("ground"):       # the ground inside lies in what Sara leaves out: who stands there stirs
+                    quiet = []
                 long = g["t_to"] - g["t_from"] >= LONG_CLIP_S
                 vis["general"] = self.vision.track(clip, "general", best_image=d / f"{stem}-best-g.jpg",
                                                    ignore=quiet, max_frames=TRACK_FRAMES, long=long)
                 vis["open"] = self.vision.track(clip, "open", vocab, best_image=d / f"{stem}-best-o.jpg",
                                                 ignore=quiet, max_frames=TRACK_FRAMES, long=long)
-                vis["tracks_all"] = vis["general"]["tracks"] + vis["open"]["tracks"]
                 own = self.s.still_model(cam)[0]
                 if own not in ("site", "general"):      # a model of this camera's own follows the clip too: by
                     # night a gate's model followed the headlights down the drive where the other two had no track
                     vis["own"] = self.vision.track(clip, own, best_image=d / f"{stem}-best-s.jpg", ignore=quiet,
                                                    max_frames=TRACK_FRAMES, long=long)
-                    vis["tracks_all"] = vis["tracks_all"] + vis["own"]["tracks"]
-                vis["best"] = self._best(vis)
         except sara.SaraError as e:
             vis["notes"].append(f"clip: {e.code}")
         except Exception as e:
             vis["notes"].append(f"trackers: {e}")
+        left_out = self.leave_out(cam, vis)
+        vis["tracks_all"] = [t for key in ("general", "open", "own") if vis[key] for t in vis[key]["tracks"]]
+        vis["best"] = self._best(vis)
         if not self.vision.enabled:
             vis["text"] = "Local object models: not on this computer."
             return vis
@@ -1130,6 +1219,9 @@ class Diane:
                      f"{'the event to now' if g.get('going_on') else 'to 2 s after the event'}")
                 lines.append(f"- {name}, tracking {span}: "
                              f"{track_summary(vis[key]['tracks'], g['region'], vis[key]['frames'])}")
+        if left_out:
+            lines.append(f"- left out, for they stayed outside on the road (not this site's, no part of this event): "
+                         f"{', '.join(left_out)}")
         if vis["notes"]:
             lines.append(f"- missing: {'; '.join(vis['notes'])}")
         vis["text"] = "\n".join(lines)
@@ -1885,6 +1977,12 @@ class Diane:
                     threading.Thread(target=self.reviews, name="review", daemon=True),
                     threading.Thread(target=self.closer, name="episodes", daemon=True)]
         threads += self.feed_threads()
+        if self.s.ground and not self.dry:
+            if self.vision.enabled:
+                threads += [threading.Thread(target=self.ground_watch, args=(c, g), name=f"ground-{c}", daemon=True)
+                            for c, g in self.s.ground.items() if self.watched(c)]
+            else:
+                log.warning("[watch.ground] needs the local models (venv-detect): not watched")
         if self.s.chat:
             try:
                 model = None if self.dry or no_model(self.s.chat_role) else llm.Model(self.s.chat_role)
