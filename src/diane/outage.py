@@ -74,8 +74,9 @@ class Outage:
         return provider == mine or {provider, mine} <= {"claude-code", "anthropic"}
 
     # -- the line
-    def failed(self, why: str, since: float | None = None) -> None:
-        """A question got no answer. since: when it was asked."""
+    def failed(self, why: str, since: float | None = None, spared: bool = False) -> None:
+        """A question got no answer. since: when it was asked. spared: the subscription is not used up, only the
+        observer stopped at its part of it (quota_stop): the operator's agent goes on, and hears that looks wait."""
         now = time.time()
         with self.lock:
             first, self.next_try = self.since is None, now + TRY_S
@@ -85,7 +86,14 @@ class Outage:
         if first:
             log.warning("the observer gives no answer (%s): looks wait with their pictures; asked again every %.0f s",
                         why, TRY_S)
-        if self.covers("claude-code"):               # what the operator's agent runs on, at most sites
+        if spared:
+            if first and self.d.session is not None:
+                self.d.session.submit(
+                    f"[Diane] the observer gives no answer now ({why}): looks wait with their pictures from "
+                    f"{time.strftime('%H:%M', time.localtime(self.since))} on, and I tell you of all of them in one "
+                    f"when it answers. Until then you hear only of what the site's feeds and first words bring. "
+                    f"Nothing is asked.")
+        elif self.covers("claude-code"):             # what the operator's agent runs on, at most sites
             try:
                 (config.DATA / wake.OUTAGE).write_text(json.dumps({"since": self.since}), encoding="utf-8")
             except OSError as e:
@@ -207,7 +215,7 @@ class Outage:
             t = self.tries.setdefault(r["id"], [0, asked])
             t[0] += 1
             if e.later and not (t[0] >= OWN_FAULT_TRIES and self.answered > t[1]):
-                self.failed(str(e)[:160], asked)
+                self.failed(str(e)[:160], asked, e.spared)
                 return False
             self.close(r, "error", str(e)[:300])
             return True

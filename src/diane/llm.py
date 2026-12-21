@@ -135,6 +135,7 @@ class AskError(RuntimeError):
     unavailable = False      # claude-code: the subscription refused (a limit, the sign-in): the fallback may answer
     later = False            # nobody answered (no network, the service away or full, the subscription at its limit):
                              # the same question can be asked again when that is over (src/diane/outage.py)
+    spared = False           # claude-code: not asked, to leave the subscription's rest to others (quota_stop)
 
     """A model gave no usable answer. What the failed call used is kept, so the spend can still be counted."""
 
@@ -348,7 +349,11 @@ class Model:
             if self.fallback and used is not None and used >= self.quota_stop:
                 self._say(f"the subscription is {used:.0%} full (stop at {self.quota_stop:.0%}): "
                           f"{self.fallback.provider}:{self.fallback.name} answers for {self.name}")
-                return self._ask_fallback(system, content, schema)
+                try:
+                    return self._ask_fallback(system, content, schema)
+                except AskError as e:
+                    e.spared = True
+                    raise
             for again in (True, False):
                 try:
                     parsed, usage, model = self._ask_claude_code(system, content, schema)

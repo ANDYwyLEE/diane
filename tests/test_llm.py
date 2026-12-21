@@ -701,7 +701,11 @@ def test_a_question_nobody_answered_can_be_asked_later_and_one_answered_badly_no
     m.fallback = llm.Model({"model": "claude-haiku-5-5"}, client=client(TypeError("no key")))
     with pytest.raises(llm.AskError) as e:
         m.ask("s", [llm.text("q")], Bird)
-    assert e.value.later and "no key" in str(e.value)
+    assert e.value.later and not e.value.spared and "no key" in str(e.value)
+    monkeypatch.setattr(llm, "quota_used", lambda: 0.9)  # not at its limit, but at the part left to others
+    with pytest.raises(llm.AskError) as e:
+        m.ask("s", [llm.text("q")], Bird)
+    assert e.value.later and e.value.spared
     monkeypatch.setenv("FAKE_MODE", "crash")
     m.fallback = None
     with pytest.raises(llm.AskError) as e:

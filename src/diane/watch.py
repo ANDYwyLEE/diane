@@ -870,7 +870,7 @@ class Diane:
                 self.first_follow(first, cam, g)
                 raise
             if not isinstance(e, outage.Away):
-                self.outage.failed(str(e)[:160], asked)
+                self.outage.failed(str(e)[:160], asked, e.spared)
             if all(x.get("look_again") for x in rows):   # the whole event will wait, or be judged when it ends
                 self.ledger.update("events", lead, status="same", reason="look again: the observer gave no answer")
                 self._record(None, lead, vis, "look again: the observer gave no answer")

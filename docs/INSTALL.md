@@ -309,7 +309,8 @@ fail, after 45 seconds when they open and nothing comes back (`timeout` of `[mod
 - **Telegram out of reach**: a message that found no connection is kept, tried again once a minute, and all of them go
   as one that says when each thing was. First words are not kept: they tell of a moment.
 - **The operator's agent** mostly runs on the same line as the observer: `diane wait` hands it nothing while that is
-  away. A console session whose turn failed all the same, so that nobody listens any more, is told so in one line by
+  away. (When only the observer stopped, at its part of the subscription, `quota_stop`, the agent goes on and is told
+  that looks wait.) A console session whose turn failed all the same, so that nobody listens any more, is told so in one line by
   its launcher after ten minutes.
 
 To see it work without pulling a cable, start a test Diane (its own `DIANE_DATA`) with

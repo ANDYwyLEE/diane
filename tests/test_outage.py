@@ -29,7 +29,7 @@ def site(tmp_path, monkeypatch):
     d.told = defaultdict(list)
     d.first_last, d.first_denied, d.first_lock = {}, {}, threading.Lock()
     d.info, d.over_budget = lambda cam: {"name": cam.title()}, lambda: False
-    s = SimpleNamespace(d=d, away=True, asked=[], says={}, later=True)
+    s = SimpleNamespace(d=d, away=True, asked=[], says={}, later=True, spared=False)
 
     def see(cam, g, pc, folder, stem):
         folder.mkdir(parents=True, exist_ok=True)
@@ -51,7 +51,7 @@ def site(tmp_path, monkeypatch):
         s.asked.append(cam)
         if s.away or s.says.get(cam) == "never":
             e = llm.AskError("claude-code: no answer", model="m")
-            e.later = s.later
+            e.later, e.spared = s.later, s.spared
             raise e
         assert any(p.get("text") == "the local models' lines" for p in content)
         real, label, sev = s.says.get(cam, (True, "a guest comes in", 1))
@@ -191,6 +191,19 @@ def test_a_look_that_never_gets_an_answer_does_not_hold_up_the_others(site):
     settle(d)
     assert site.status(good) == "triaged" and site.status(bad) == "error" and not d.outage.on
     assert site.asked.count("door") <= 5
+
+
+def test_an_observer_that_stopped_at_its_part_of_the_subscription_leaves_the_operators_agent_awake(site):
+    from diane import wake
+    d, now = site.d, time.time()
+    site.spared = True
+    site.look("door", now - 60)
+    site.look("yard", now - 50)
+    assert d.outage.on and not wake.held()
+    assert len(d.session.lines) == 1 and "looks wait" in d.session.lines[0], "said once"
+    site.away = False
+    settle(d)
+    assert len(d.session.items) == 2 and d.session.items[1]["outage"]["real"] == 2
 
 
 def test_an_answer_that_is_no_answer_is_an_error_as_before_and_no_outage(site):
