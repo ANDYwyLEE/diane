@@ -16,7 +16,8 @@ CREATE TABLE IF NOT EXISTS events (
     t_from REAL, t_to REAL, seconds REAL,
     found_by TEXT, region TEXT, region_at REAL, peak_ratio REAL, key_pictures INTEGER,
     raw TEXT NOT NULL, received REAL NOT NULL,
-    status TEXT NOT NULL,        -- dropped, queued, merged, triaged, expired, error, over_budget
+    status TEXT NOT NULL,        -- dropped, queued, merged, triaged, episode, expired, error, over_budget, same
+                                 -- (same: a look again at an event that goes on, nothing new: watch.Diane.look)
     reason TEXT, group_id INTEGER
 );
 CREATE INDEX IF NOT EXISTS events_cam_t ON events(camera, t_from);

@@ -625,7 +625,7 @@ def status() -> dict:
             looked = {r["camera"]: (r["n"], r["r"] or 0) for r in rd.q(
                 "SELECT camera, COUNT(*) n, SUM(real) r FROM verdicts WHERE created>? GROUP BY camera", (t0,))}
             evs = {r["camera"]: r["n"] for r in rd.q(
-                "SELECT camera, COUNT(*) n FROM events WHERE received>? GROUP BY camera", (t0,))}
+                "SELECT camera, COUNT(*) n FROM events WHERE received>? AND status<>'same' GROUP BY camera", (t0,))}
             cams = sorted(set(looked) | set(evs), key=lambda c: (-looked.get(c, (0, 0))[0], -evs.get(c, 0), c))
             out["cameras"] = [{"camera": c, "events": evs.get(c, 0), "looks": looked.get(c, (0, 0))[0],
                                "real": looked.get(c, (0, 0))[1]} for c in cams]

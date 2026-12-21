@@ -116,7 +116,8 @@ def morning(ledger, t_from: float, t_to: float) -> str:
     """The summary of a stretch (the night) from the ledger alone: no model call."""
     lines = [f"# Diane: {time.strftime('%m-%d %H:%M', time.localtime(t_from))} ~ "
              f"{time.strftime('%m-%d %H:%M', time.localtime(t_to))}", ""]
-    evs = ledger.q("SELECT camera, status FROM events WHERE received BETWEEN ? AND ? AND kind='motion'", (t_from, t_to))
+    evs = ledger.q("SELECT camera, status FROM events WHERE received BETWEEN ? AND ? AND kind='motion' "
+                   "AND status<>'same'", (t_from, t_to))         # (same: Diane's own look again, no event of Sara's)
     vs = ledger.q("SELECT * FROM verdicts WHERE created BETWEEN ? AND ?", (t_from, t_to))
     incs = ledger.q("SELECT * FROM incidents WHERE created BETWEEN ? AND ? ORDER BY t_from", (t_from, t_to))
     spend = ledger.q("SELECT model, SUM(cost), COUNT(*) FROM spend WHERE created BETWEEN ? AND ? GROUP BY model",

@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import (asks, attention, chat, config, llm, media, notify, report, sara, saracfg, session, translate, wake,
                words)
-from .episodes import Episodes, plain_label
+from .episodes import Episodes, plain_label, seen_names
 from .detector import (FIXED_WINDOW_S, Vision, anything_found, default_vocab, fixed_names, mark_fixed,
                        split_by_region, summary, sure_of, track_summary, track_zoom, zoom_moment, zoom_track)
 from .ledger import Ledger
@@ -53,6 +53,9 @@ EARLY_AGAIN = ((30.0, 2.0), (120.0, 5.0), (None, 15.0))
                           # event goes on: every 2 s in the event's first 30 s, every 5 s up to two minutes, then
                           # every 15 s (early_again)
 EARLY_AGAIN_UNTIL_S = 600.0   # ... and no longer than this: then the event is left to its end record
+LOOK_AGAIN_AFTER_S = 5.0  # an event that goes on is looked at again this long after its early look, and then each
+                          # time it is twice as old as at the look before (look_again_at): 8, 16, 32 ... s after
+                          # its begin with the early look at 3 s
 LONG_CLIP_S = 30.0        # the clip of an event this long goes to the second vision server (detector.Vision): on
                           # the first, both trackers on a 3.4-minute clip took 51 s while three other cameras' looks
                           # waited. Cutting the clip instead was measured on 114 kept long clips of the first site:
@@ -73,6 +76,14 @@ def early_again(age: float) -> float | None:
     if age >= EARLY_AGAIN_UNTIL_S:
         return None
     return next(wait for until, wait in EARLY_AGAIN if until is None or age < until)
+
+
+def look_again_at(age: float) -> float | None:
+    """The age at which an event that was looked at age seconds after its begin is looked at again while it goes on
+    (Diane.look_again); None once that is EARLY_AGAIN_UNTIL_S or more (Sara cuts an event at five minutes: one that
+    seems to go on for longer has lost its end record)."""
+    at = max(age + LOOK_AGAIN_AFTER_S, 2 * age)
+    return at if at < EARLY_AGAIN_UNTIL_S else None
 
 
 def _kind(what) -> set[str]:
@@ -383,6 +394,7 @@ class Diane:
         eid = self.ledger.add_event(cam, ev, "queued")
         row = dict(self.ledger.q("SELECT * FROM events WHERE id=?", (eid,))[0])
         row["early"], row["after_early"], row["look_now"] = early, ev.get("after_early"), ev.get("look_now")
+        row["look_again"] = ev.get("look_again")
         with self.pending_lock:
             first = not self.pending[cam]
             self.pending[cam].append(row)
@@ -406,12 +418,12 @@ class Diane:
         if self.s.early_look_cameras and cam not in self.s.early_look_cameras:
             return
         with self.running_lock:
-            self.running[cam] = {"from": t, "ev": ev, "row": None, "to": None}
+            self.running[cam] = {"from": t, "ev": ev, "row": None, "to": None, "seen": set(), "known": False}
         timer = threading.Timer(wait, self.early, (cam, t))
         timer.daemon = True
         timer.start()
 
-    def early(self, cam: str, t: float, again: bool = True, look_now: bool = False) -> None:
+    def early(self, cam: str, t: float, again: bool = True, look_now: bool = False, nth: int = 0) -> None:
         """The early look at the motion event of camera cam that began at t, if it still goes on: its stretch up
         to now, as an end record of Diane's own (`"early": true` in the row's record).
         An event that began by the pictures' sizes has no region yet, and where the camera's rule drops what sizes
@@ -427,30 +439,46 @@ class Diane:
         region as the look of an event that the pictures began does, the free rules judging the region; a region
         they refuse is asked again likewise (a later key picture can show the thing elsewhere).
         again: False asks once (the second look).
-        look_now: the second look without a region of the event (Diane.second), judged whatever episode is open."""
+        look_now: the second look without a region of the event (Diane.second), judged whatever episode is open.
+        nth: the look again of that number (Diane.look_again): the stretch from the begin to now once more, with
+        the region Sara has for the event by now (what its end record would say); not when a look found the thing
+        meanwhile. Diane.ended goes by the early look alone: a look again leaves its row and moment alone."""
         def running():
             run = self.running.get(cam)
             return None if run is None or run["from"] != t or self.stop.is_set() else run
 
         with self.running_lock:
             run = running()
-            if run is None:
+            if run is None or (nth and run["known"]):
                 return                                # ended meanwhile: its end record is judged, as ever
             begin = run["ev"]
         def later():
+            if nth:
+                return self.look_again(cam, t, nth + 1)       # nothing to look at this time: the next one
             wait = early_again(time.time() - t) if again else None
             if wait is not None:
                 timer = threading.Timer(wait, self.early, (cam, t))
                 timer.daemon = True
                 timer.start()
+            elif again:
+                log.info("early look %s: Sara showed nothing of the event in %.0f s: left to its end record",
+                         cam, time.time() - t)
 
         shown = known = None
         with self.policy_lock:
             pc = self.policy.camera(cam)
-        if not begin.get("region") and pc["sizes_only"] == "drop":
+        if nth:
+            try:
+                known = sara.so_far(cam, t)
+                known = known if known and known.get("region") else None
+            except Exception as e:
+                log.info("look again %s: Sara was not read (%s)", cam, str(e)[:120])
+            if known is None and begin.get("region"):
+                return later()                        # (it ends this moment, or a Sara of before 2026-12-20)
+        if known is None and not begin.get("region") and pc["sizes_only"] == "drop":
             try:
                 if pc["ignore"] or pc["watch"]:
-                    known = sara.so_far(cam, t)
+                    known = None if nth else sara.so_far(cam, t)
                     known = known if known and known.get("region") else None
                 else:
                     shown = sara.shown(cam, t, time.time())
@@ -465,6 +493,8 @@ class Diane:
             now = time.time()
             ev = {**run["ev"], "state": "end", "t": round(now, 3), "seconds": round(now - t, 1), "early": True,
                   "to": {"t": round(now, 3), "time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now))}}
+            if nth:
+                ev["look_again"] = nth
             if shown is not None:                     # the middle of that key picture's second, for the still
                 at = min(shown + 0.5, now)
                 ev.update(found_by="both", region_at={
@@ -474,11 +504,52 @@ class Diane:
             if known is not None:             # (kept in the row's record: what Sara said at that moment)
                 ev.update(found_by=known.get("found_by") or "both", region=known["region"],
                           region_at=known.get("region_at"), so_far=known)
-            run["to"] = now
-            run["row"] = self.queue(cam, ev, 0, early=True)
-            refused = known is not None and run["row"] is None
-        if refused:
+            row = self.queue(cam, ev, 0, early=True)
+            if not nth:
+                run["to"], run["row"] = now, row
+            refused = known is not None and row is None
+        if again and not nth and not begin.get("region") and now - t > 15:
+            log.info("early look %s: Sara showed the event %.0f s after its begin", cam, now - t)
+        if nth:
+            self.look_again(cam, t, nth + 1)
+        elif refused:
             later()
+        elif not look_now:
+            self.look_again(cam, t, 1)
+
+    def look_again(self, cam: str, t: float, nth: int) -> None:
+        """An event that goes on after its early look is looked at again, for as long as it goes on and no look
+        has found the thing: LOOK_AGAIN_AFTER_S after the early look, then each time it is twice as old
+        (look_again_at). Until 2026-12-21 nothing looked between the early look and the event's end: of the first
+        morning's seven people at a reception and a breakfast room three switched the light on first and came
+        into the picture 5 to 7 s after the begin, the early look at 3 s saw a light change, and their first word
+        came 27, 27 and 116 s after the begin where the others' came after 5 to 9 s. Each such look is the local
+        models' alone (Diane.look: the observer is asked only when they have something its looks before had not;
+        Diane.news). Replayed on 20 hours of the first site's ledger: 185 events a day went on after an early look
+        with nothing real, 273 looks again a day, 40 of them with something new; the three people were followed
+        surely at the first one, 8 s after the begin. Not where the local models are off: nothing could be new."""
+        if not self.vision.enabled:
+            return
+        age = time.time() - t
+        at = look_again_at(age)
+        if at is not None:
+            timer = threading.Timer(at - age, self.early, (cam, t, False, False, nth))
+            timer.daemon = True
+            timer.start()
+
+    def news(self, cam: str, g: dict, vis: dict) -> set[str] | None:
+        """What the local models have in this look of the camera's event that goes on and had in none of its looks
+        before: the names of things that moved (episodes.seen_names) and the kinds they followed surely
+        (detector.sure_of, as "a sure person"). Kept with the event. None when the look is of no event that goes
+        on now (it ended meanwhile, or the look is of another)."""
+        have = seen_names(vis) | {f"a sure {k}" for k in sure_of(vis["tracks_all"])}
+        with self.running_lock:
+            run = self.running.get(cam)
+            if run is None or not g.get("going_on") or abs(run["from"] - g["t_from"]) > 0.01:
+                return None
+            new = have - run["seen"]
+            run["seen"] |= have
+        return new
 
     def second(self, cam: str, g: dict, real: bool) -> None:
         """After the verdict of an early look without a region (Diane.early) that found nothing real: when the
@@ -486,6 +557,11 @@ class Diane:
         first: of a gate's five night arrivals the four that were looked at 4.5 to 6.5 s after their start were a
         light and no vehicle to the observer, 12.5 s after it all five were a vehicle; by day the first look had
         every car."""
+        if real and g.get("going_on"):                # found: the event is not looked at again (Diane.look_again)
+            with self.running_lock:
+                run = self.running.get(cam)
+                if run is not None and abs(run["from"] - g["t_from"]) <= 0.01:
+                    run["known"] = True
         if real or not g.get("going_on") or g.get("region") or "both" not in g["found_by"]:
             return
         with self.running_lock:
@@ -584,6 +660,15 @@ class Diane:
         d = pictures_dir(cam, g["t_from"])
         stem = f"e{lead}"
         vis = self.see(cam, g, pc, d, stem)
+        news = self.news(cam, g, vis)
+        if all(r.get("look_again") for r in rows):        # a look again (Diane.look_again): the local models' alone
+            if not news:
+                why = "the event ended meanwhile" if news is None else "nothing new since the look before"
+                self.ledger.update("events", lead, status="same", reason=f"look again: {why}")
+                self._record(None, lead, vis, f"look again: {why}")
+                return
+            log.info("look again %s: new to the local models %.0f s after the event's begin: %s", cam,
+                     time.time() - g["t_from"], ", ".join(sorted(news)))
         if pc.get("vision_gate") == "on" and vis["full"] is not None and not anything_found(
                 vis["site_in"], vis["tracks_all"], g["region"], pc.get("vision_min_conf", 0.35)):
             self.ledger.update("events", lead, status="dropped", reason="vision: nothing in the region")

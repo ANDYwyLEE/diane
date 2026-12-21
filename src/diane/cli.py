@@ -75,7 +75,8 @@ def cmd_status(a) -> None:
     t0 = time.mktime(time.strptime(day_of(), "%Y-%m-%d"))
     rows = led.q("SELECT status, COUNT(*) n FROM events WHERE received>? GROUP BY status", (t0,))
     named = {"episode": "counted (an episode goes on)", "triaged": "looked at", "dry": "dry run", "queued": "waiting",
-             "dropped": "dropped by the free filter", "error": "failed"}
+             "dropped": "dropped by the free filter", "error": "failed",
+             "same": "looked at again while going on: nothing new"}
     print("events today:", {named.get(r["status"], r["status"]): r["n"] for r in rows})
     rows = led.q("SELECT camera, COUNT(*) n, SUM(real) r FROM verdicts WHERE created>? GROUP BY camera ORDER BY n DESC", (t0,))
     for r in rows:

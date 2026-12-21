@@ -1513,6 +1513,7 @@ def early_diane(toml: str = '[watch]\nearly_look_seconds = 3\n'):
     d.notifier = notify.Notifier(None, config.DATA)       # no channel, no first word
     from diane.attention import Attention
     d.attention = Attention(d.ledger)
+    d.vision = type("V", (), {"enabled": False})()         # (no local models: no look again, Diane.look_again)
     return d
 
 
@@ -1883,6 +1884,195 @@ def test_on_a_camera_with_ignored_regions_the_early_look_waits_for_the_region_sa
                     "region": None, "region_at": None, "peak_ratio": 30.0, "key_pictures": 0})
     n = len(asked)
     assert fire() == 2.0 and len(asked) == n and not [w for w, fn, _ in timers if fn == d.early]
+
+
+def test_an_event_that_goes_on_is_looked_at_again_until_a_look_finds_the_thing(tmp_path, monkeypatch):
+    """Nothing looked between the early look and the event's end: of the first site's seven people of a morning
+    three switched the light on first and came into the picture 5 to 7 s after the begin; the early look at 3 s
+    saw a light change and their first word came 27, 27 and 116 s after the begin. The event is looked at again
+    while it goes on (5 s after the early look, then each time it is twice as old) by the local models alone: the
+    observer is asked when they have something the event's looks before had not."""
+    import json
+    import threading
+    from types import SimpleNamespace
+    from diane import config, notify, sara, watch
+    assert [watch.look_again_at(a) for a in (1, 3, 8, 16.4, 299)] == [6, 8, 16, 32.8, 598]
+    assert watch.look_again_at(300) is None and watch.look_again_at(86400) is None, "a begin whose end never came"
+    timers, order, so_far = [], [], []
+    monkeypatch.setattr(threading, "Timer", lambda wait, fn, args=(): timers.append((wait, fn, args)) or
+                        type("T", (), {"start": lambda self: None, "daemon": True})())
+    monkeypatch.setattr(sara, "so_far", lambda cam, t: so_far.append(cam) or known[0])
+    d = early_diane()
+    d.vision.enabled = True
+
+    class Chat(notify.Channel):
+        chat = "c1"
+
+        def deliver(self, item):
+            order.append(("sent", item.text))
+            return [len(order)]
+    notify.CHANNELS["chat-test"] = Chat
+    try:
+        d.notifier = notify.Notifier({"channels": [{"type": "chat-test", "name": "owner"}],
+                                      "first_word": [{"cameras": ["door"]}]}, tmp_path)
+    finally:
+        del notify.CHANNELS["chat-test"]
+    d.first_last, d.first_denied, d.first_lock = {}, {}, threading.Lock()
+    d.info, d.over_budget, d.operator, d.session = lambda cam: {"name": "Door"}, lambda: False, None, None
+    d.observer = SimpleNamespace(name="m")
+    sheet = tmp_path / "sheet.jpg"
+    sheet.write_bytes(b"x")
+    person = {"name": "person", "frames": 30, "conf": 0.9, "first": [0.1, 0.2, 0.1, 0.4], "last": [0.5, 0.2, 0.1, 0.4],
+              "moved": 0.4, "alive": True}
+    faint = dict(person, conf=0.5)                           # followed, not surely
+    seen = [[]]                                              # the tracks of the next look
+    d.see = lambda cam, g, pc, folder, stem: {
+        "full": sheet, "site_in": [], "site_out": [], "general": {"tracks": seen[0]}, "open": None, "own": None,
+        "tracks_all": seen[0], "notes": [], "text": "", "clip": None, "best": None, "clip_from": None}
+
+    def pictures(*a, **k):
+        if seen[0] and seen[0][0]["conf"] >= 0.7:
+            for _ in range(200):                             # (the first word goes from a thread of its own)
+                if any(o[0] == "sent" for o in order):
+                    break
+                time.sleep(0.01)
+        return sheet, None, []
+    d.pictures = pictures
+    monkeypatch.setattr(watch, "describe", lambda *a, **k: [{"type": "text", "text": "the event"}])
+    real = [False]
+
+    def judge(model, content):
+        order.append(("asked", real[0]))
+        return (SimpleNamespace(real=real[0], what="person" if real[0] else "light_change",
+                                label="a guest comes in" if real[0] else "the light went on", count=int(real[0]),
+                                severity=int(real[0]), confidence=0.9, reason="", escalate=False),
+                SimpleNamespace(usage=SimpleNamespace(input_tokens=1, output_tokens=1), ms=10, cost=0.0, model="m"))
+    monkeypatch.setattr(watch, "judge", judge)
+    monkeypatch.setattr(watch.sara, "note", lambda *a, **k: None)                    # (no Sara in a test)
+
+    def moment(t):
+        return {"t": round(t, 3), "time": "x"}
+
+    def begin(t):
+        return {"kind": "motion", "state": "begin", "t": t, "from": moment(t), "found_by": "pictures",
+                "region": "0.1,0.1,0.5,0.5", "region_at": moment(t)}
+
+    def end(t0, t1):
+        return {"kind": "motion", "state": "end", "t": t1, "from": moment(t0), "to": moment(t1),
+                "seconds": round(t1 - t0, 1), "found_by": "both", "region": "0.5,0.2,0.2,0.3",
+                "region_at": moment(t0 + 5), "peak_ratio": 3.1, "key_pictures": 4}
+
+    def fire():
+        wait, fn, args = timers.pop(0)
+        fn(*args)
+        return wait
+
+    def taken():
+        row = d.pending["door"].pop()
+        assert not d.pending["door"] and d.ready.get_nowait() == "door"
+        return row
+
+    def status(row):
+        return tuple(d.ledger.q("SELECT status, reason FROM events WHERE id=?", (row["id"],))[0])
+
+    # 1. the early look, and the look again it arms: 5 s after it for an event of 1 s
+    t0 = time.time() - 1
+    known = [{"found_by": "both", "region": "0.5,0.2,0.2,0.3", "region_at": moment(t0 + 6), "seconds": 7.0}]
+    d.take("door", begin(t0))
+    assert fire() == 3 and not so_far, "the early look is of the begin record's region"
+    early = taken()
+    (wait, fn, args), = timers
+    assert 4.9 < wait <= 5.0 and args == ("door", round(t0, 3), False, False, 1)
+    d.look("door", [early])
+    assert order == [("asked", False)] and status(early)[0] == "triaged", "a light went on: nothing real"
+    # ... the look again: the stretch from the begin to now, with the region Sara has by now; nothing the local
+    #     models had not: the observer is not asked
+    fire()
+    again = taken()
+    assert so_far == ["door"] and again["early"] and again["look_again"] == 1 and not again["look_now"]
+    assert again["t_from"] == early["t_from"] and again["region"] == "0.5,0.2,0.2,0.3"
+    assert again["region_at"] == round(t0 + 6, 3) and json.loads(again["raw"])["look_again"] == 1
+    assert d.running["door"]["row"] == early["id"], "the event's end goes by the early look"
+    (wait, fn, args), = timers
+    assert args[-1] == 2, "the next one is armed"
+    d.look("door", [again])
+    assert status(again) == ("same", "look again: nothing new since the look before") and len(order) == 1
+    assert d.ledger.q("SELECT note FROM detections WHERE event_id=?", (again["id"],))[0][0] == \
+        "look again: nothing new since the look before"
+    # ... a person the trackers follow, not surely: new, the observer is asked (not real, it says); the same once
+    #     more is nothing new; followed surely: new again, the first word goes and the observer says the rest
+    seen[0] = [faint]
+    fire()
+    second = taken()
+    d.look("door", [second])
+    assert second["look_again"] == 2 and status(second)[0] == "triaged" and order == [("asked", False)] * 2
+    fire()
+    third = taken()
+    d.look("door", [third])
+    assert status(third)[0] == "same" and len(order) == 2
+    seen[0], real[0] = [person], True
+    fire()
+    fourth = taken()
+    d.look("door", [fourth])
+    assert order[2:] == [("sent", "Door: a person, just now. More in a moment."), ("asked", True),
+                         ("sent", "a guest comes in")]
+    assert status(fourth)[0] == "triaged" and d.running["door"]["known"]
+    # ... found: the look again that was armed does nothing and arms none
+    assert len(timers) == 1 and fire() and not timers and not d.pending["door"] and len(so_far) == 4
+    # ... the event's end is judged as ever: a row of its own that names the early look
+    d.take("door", end(t0, time.time() + 30))
+    whole = d.pending["door"].pop()
+    assert whole["after_early"] == early["id"] and not whole.get("look_again") and d.again([whole])
+    timers.clear()
+
+    # 2. an early look that an open real episode counts unseen: the thing is known, no look again
+    t0 = time.time() - 1
+    d.take("door", begin(t0))
+    fire()
+    early = taken()
+    d.look("door", [early])
+    assert status(early) == ("episode", f"episode {d.episodes.open[('door', 'real')]['id']}")
+    assert d.running["door"]["known"] and len(timers) == 1 and fire() and not timers and not d.pending["door"]
+    d.take("door", end(t0, time.time() + 30))
+    d.pending["door"].clear()
+    timers.clear()
+
+    # 3. the event ended while its look again waited: the end record is judged, the look again is dropped
+    d.episodes.open.clear()
+    seen[0], real[0] = [], False
+    t0 = time.time() - 1
+    d.take("door", begin(t0))
+    fire()
+    early = taken()
+    fire()
+    again = taken()
+    d.take("door", end(t0, time.time() + 30))
+    seen[0] = [person]
+    n = len(order)
+    d.look("door", [again])
+    assert status(again) == ("same", "look again: the event ended meanwhile") and len(order) == n
+    assert fire() and len(d.pending["door"]) == 1 and [w for w, _, _ in timers] == [d.s.settle_seconds], \
+        "the next look again finds the event ended and arms none; the end record waits for its neighbours"
+    fire()
+    assert len(d.pending["door"]) == 1 and d.pending["door"].pop()["after_early"] == early["id"]
+
+    # 4. Sara does not say where the event is by now (a Sara of before 2026-12-20): no look this time, the next
+    #    one is armed; and with the local models off nothing is looked at again
+    t0 = time.time() - 1
+    known[0] = None
+    d.take("door", begin(t0))
+    fire()
+    taken()
+    fire()
+    assert not d.pending["door"] and [a[-1] for _, _, a in timers] == [2]
+    d.take("door", end(t0, time.time() + 30))
+    d.pending["door"].clear()
+    timers.clear()
+    d.vision.enabled = False
+    d.take("door", begin(time.time() - 1))
+    assert fire() == 3 and taken()["early"] and not timers
+    (config.DATA / "diane.toml").unlink()
+    config.reload()
 
 
 def test_sara_says_what_it_knows_so_far_of_an_event_that_goes_on(monkeypatch):

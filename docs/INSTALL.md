@@ -148,6 +148,14 @@ says what is wrong). `[watch]` says which cameras, `[site]` holds the rest:
   look waits until Sara says where the event is so far (`so_far` in the answer of `sara events`, asked at the same
   moments) and is then judged by that region like any other. That needs a Sara of 2026-12-20 or later, and cameras
   started with it; with an older one such an event is judged at its end, as before.
+  An event that goes on after an early look that found nothing real is looked at again while it goes on: 5 s after
+  the early look, then each time it is twice as old (8, 16, 32 s ... after its begin), until a look finds the thing
+  or the event ends. A person who switches the light on and walks in a few seconds later is a light change at 3 s
+  and a person at 8 s. These looks are the local models' alone and cost nothing: the observer is asked only when
+  they have something that the event's looks before had not (a thing that moved, a person or a vehicle followed
+  surely). The ledger keeps each as an event row with `"look_again": N` in its record; one with nothing new has
+  the status `same` and is not counted among a camera's events. It needs the local models, and for the event's
+  place by now the same Sara as above.
 - `[sara] recent_minutes`: the cameras' `--recent` in minutes (30 with step 1's line; the example has 10).
 - `[site] vocab`: words of the site the open object model should look for (`["heron", "tractor"]`).
 - `about`: what the place is and what they want watched; every model reads it.
