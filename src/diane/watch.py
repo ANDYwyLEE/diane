@@ -483,7 +483,7 @@ class Diane:
         shown = known = None
         with self.policy_lock:
             pc = self.policy.camera(cam)
-        if nth and self.ready.qsize():                # cameras wait for a worker: no work of this kind now
+        if nth and (self.ready.qsize() or self.vision.waiting() > 1):     # looks wait: no work of this kind now
             return later()
         if nth:
             try:
@@ -1303,6 +1303,13 @@ class Diane:
                 return t
         return None
 
+    def goes_first(self, cam: str) -> bool:
+        """Whether this camera's looks go before the others' at the local models: an entrance whose ground is watched,
+        or a camera the operator asked to hear of. On a wet evening nine looks came within 20 s, most of them insects
+        at one lamp, and the car at the gate stood 19 s in line among them."""
+        return cam in (self.s.ground or {}) or any(r["mode"] == "hear" and cam in r["cameras"]
+                                                   for r in self.attention.rules())
+
     def see(self, cam: str, g: dict, pc: dict, d: Path, stem: str) -> dict:
         """The middle tier: the camera's model for stills (its own, the site's or the general one:
         Settings.still_model) on the full picture of the moment, both trackers on
@@ -1311,13 +1318,13 @@ class Diane:
         vis = {"full": None, "site_in": [], "site_out": [], "general": None, "open": None, "own": None, "tracks_all": [],
                "notes": [], "text": "", "clip": None, "best": None, "clip_from": None}
         at = g["region_at"] or (g["t_from"] + g["t_to"]) / 2
-        full = d / f"{stem}-full.jpg"
+        full, first = d / f"{stem}-full.jpg", self.vision.enabled and self.goes_first(cam)
         try:
             sara.look_still(cam, at, full, width=1920)
             vis["full"] = full
             if self.vision.enabled:
                 now = time.time()
-                found = mark_fixed(self.vision.detect(full, self.s.still_model(cam)[0]),
+                found = mark_fixed(self.vision.detect(full, self.s.still_model(cam)[0], first=first),
                                    self.ledger.earlier_detections(cam, now - FIXED_WINDOW_S), now)
                 vis["site_in"], vis["site_out"] = split_by_region(found, g["region"])
         except sara.SaraError as e:
@@ -1338,14 +1345,14 @@ class Diane:
                     quiet = []
                 long = g["t_to"] - g["t_from"] >= LONG_CLIP_S
                 vis["general"] = self.vision.track(clip, "general", best_image=d / f"{stem}-best-g.jpg",
-                                                   ignore=quiet, max_frames=TRACK_FRAMES, long=long)
+                                                   ignore=quiet, max_frames=TRACK_FRAMES, long=long, first=first)
                 vis["open"] = self.vision.track(clip, "open", vocab, best_image=d / f"{stem}-best-o.jpg",
-                                                ignore=quiet, max_frames=TRACK_FRAMES, long=long)
+                                                ignore=quiet, max_frames=TRACK_FRAMES, long=long, first=first)
                 own = self.s.still_model(cam)[0]
                 if own not in ("site", "general"):      # a model of this camera's own follows the clip too: by
                     # night a gate's model followed the headlights down the drive where the other two had no track
                     vis["own"] = self.vision.track(clip, own, best_image=d / f"{stem}-best-s.jpg", ignore=quiet,
-                                                   max_frames=TRACK_FRAMES, long=long)
+                                                   max_frames=TRACK_FRAMES, long=long, first=first)
         except sara.SaraError as e:
             vis["notes"].append(f"clip: {e.code}")
         except Exception as e:

@@ -18,6 +18,8 @@ Without venv-detect (or with [vision] enabled = false) Diane goes on without it:
 """
 from __future__ import annotations
 
+import contextlib
+import heapq
 import json
 import logging
 import subprocess
@@ -62,6 +64,34 @@ def travelled(t: dict) -> bool:
 LONG_RETRY_S = 3600.0            # a second server that could not start or load is tried again after this
 
 
+class Turn:
+    """A lock with a line: who came first goes next, those who take it with first before the others."""
+
+    def __init__(self):
+        self.cond, self.held, self.line, self.n = threading.Condition(), False, [], 0
+
+    @contextlib.contextmanager
+    def take(self, first: bool = False):
+        with self.cond:
+            self.n += 1
+            me = (not first, self.n)
+            heapq.heappush(self.line, me)
+            while self.held or self.line[0] != me:
+                self.cond.wait()
+            heapq.heappop(self.line)
+            self.held = True
+        try:
+            yield
+        finally:
+            with self.cond:
+                self.held = False
+                self.cond.notify_all()
+
+    def waiting(self) -> int:
+        with self.cond:
+            return len(self.line)
+
+
 class Vision:
     def __init__(self):
         s = config.current()
@@ -76,14 +106,14 @@ class Vision:
                      *(["--site-model", s.site_model] if s.site_model else []),
                      *(x for name, m in s.still_models.items() for x in ("--model", f"{name}={m['path']}"))]
         self.p: subprocess.Popen | None = None
-        self.lock = threading.Lock()
+        self.lock = Turn()
         # A server takes one request at a time, and the clip of a long event is a long one: both trackers on a
         # 3.4-minute clip held the first site's server for 51 s while three other cameras' looks waited. So the
         # clips of long events go to a second server: it starts with the first of them and loads only the models
         # it is asked for (the trackers). Where it cannot start or load (no memory left on the GPU) the first
         # server takes its work, as before.
         self.p_long: subprocess.Popen | None = None
-        self.lock_long = threading.Lock()
+        self.lock_long = Turn()
         self.long_off_until = 0.0
 
     def _start(self) -> subprocess.Popen:
@@ -96,11 +126,16 @@ class Vision:
             raise RuntimeError("the vision server did not start (DATA/vision.log)")
         return p
 
-    def ask(self, req: dict, long: bool = False) -> dict:
-        """One request to the vision server, its answer. long: to the second server (the clips of long events)."""
+    def waiting(self) -> int:
+        """How many requests stand in line for the first server."""
+        return self.lock.waiting()
+
+    def ask(self, req: dict, long: bool = False, first: bool = False) -> dict:
+        """One request to the vision server, its answer. long: to the second server (the clips of long events).
+        first: before those that wait already."""
         if long and time.time() >= self.long_off_until:
             try:
-                with self.lock_long:
+                with self.lock_long.take(first):
                     if self.p_long is None or self.p_long.poll() is not None:
                         self.p_long = self._start()
                     return self._answer(self.p_long, req)
@@ -111,7 +146,7 @@ class Vision:
                 self._kill(self.p_long)
                 log.warning("vision: no second server for the clips of long events (%s); the first one takes them "
                             "for the next hour", str(e)[:200])
-        with self.lock:
+        with self.lock.take(first):
             if self.p is None or self.p.poll() is not None:
                 self.p = self._start()
             return self._answer(self.p, req)
@@ -132,28 +167,31 @@ class Vision:
             p.kill()
             p.wait()
 
-    def detect(self, image: Path, model: str = "site", vocab: list[str] | None = None) -> list[dict]:
+    def detect(self, image: Path, model: str = "site", vocab: list[str] | None = None,
+               first: bool = False) -> list[dict]:
         if model == "site" and not self.has_site:
             model = "general"
-        return self.ask({"op": "detect", "model": model, "image": str(image), "vocab": vocab})["detections"]
+        return self.ask({"op": "detect", "model": model, "image": str(image), "vocab": vocab},
+                        first=first)["detections"]
 
     def track(self, video: Path, model: str = "general", vocab: list[str] | None = None, fps: float = 10,
               best_image: Path | None = None, ignore: list | None = None, max_frames: int = 0,
-              long: bool = False) -> dict:
+              long: bool = False, first: bool = False) -> dict:
         """Tracks in the clip; with best_image the server also writes the clip's best picture of its main thing
         (the longest track that is alive, where it is largest and surest), every track's box drawn: reply["best"].
         ignore: regions (x, y, w, h) where the camera's owner said that what changes is no motion: a thing that
         stays there is not alive for the picture changing under it (lamps that twinkle). max_frames: only the
         clip's first pictures (reply["cut"] says whether it was longer). long: the clip of a long event, for the
-        second server."""
+        second server. first: before the requests that wait (Diane.goes_first)."""
         return self.ask({"op": "track", "model": model, "video": str(video), "vocab": vocab, "fps": fps,
                          **({"best_image": str(best_image)} if best_image else {}),
                          **({"max_frames": max_frames} if max_frames else {}),
-                         **({"ignore": [list(r) for r in ignore]} if ignore else {})}, long=long)
+                         **({"ignore": [list(r) for r in ignore]} if ignore else {})}, long=long, first=first)
 
     def transcribe(self, audio: Path, language: str = "", fallback: str = "") -> dict:
         """Speech to text: {"text", "language", "probability", "seconds"} (requirements-detect: faster-whisper)."""
-        return self.ask({"op": "transcribe", "audio": str(audio), "language": language, "fallback": fallback})
+        return self.ask({"op": "transcribe", "audio": str(audio), "language": language, "fallback": fallback},
+                        first=True)                   # (somebody spoke and waits)
 
     def close(self) -> None:
         self._kill(self.p)

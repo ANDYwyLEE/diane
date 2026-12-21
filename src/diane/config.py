@@ -150,7 +150,8 @@ class Settings:
     # [watch]
     cameras: list[str] = field(default_factory=list)  # empty: every camera that writes event files
     skip: list[str] = field(default_factory=list)     # cameras whose events are never looked at (over cameras)
-    workers: int = 4
+    workers: int = 8                        # looks at the same time; most of one is waiting for the observer's answer,
+                                            # and the local models take one request at a time
     settle_seconds: float = 3.0             # wait this long after an event for its neighbours, to look at them as one
     early_look_seconds: float = 0.0         # look at a motion event this long after it began instead of waiting for
                                             # its end (Sara ends one 5 s after the last motion); 0: at its end only

@@ -355,6 +355,51 @@ def test_a_strong_light_that_travels_through_a_dark_picture_is_told():
     assert not detector.travelling_light(None) and detector.light_words(None, 0) is None
 
 
+def test_the_line_before_the_local_models():
+    """One request at a time, in the order they came; those of a camera that goes first before all that wait."""
+    import threading
+    from diane.detector import Turn
+    turn, went, busy = Turn(), [], []
+
+    def ask(name, first):
+        with turn.take(first):
+            busy.append(name)
+            assert len(busy) == 1
+            went.append(name)
+            busy.remove(name)
+    threads = []
+    with turn.take():
+        for i, (name, first) in enumerate((("pond 1", False), ("pond 2", False), ("gate 1", True), ("pond 3", False),
+                                           ("gate 2", True))):
+            threads.append(threading.Thread(target=ask, args=(name, first)))
+            threads[-1].start()
+            end = time.time() + 5
+            while turn.waiting() <= i and time.time() < end:
+                time.sleep(0.002)
+        assert turn.waiting() == 5 and went == []
+    for t in threads:
+        t.join(5)
+    assert went == ["gate 1", "gate 2", "pond 1", "pond 2", "pond 3"] and turn.waiting() == 0
+    with pytest.raises(ValueError):
+        with turn.take():
+            raise ValueError
+    with turn.take():                                  # a request that failed gave its place back
+        pass
+
+
+def test_whose_looks_go_first(tmp_path):
+    from diane import attention, config, ledger
+    from diane.watch import Diane
+    d = Diane.__new__(Diane)
+    d.s = config.Settings()
+    d.s.ground = {"gate": {}}
+    d.attention = attention.Attention(ledger.Ledger(tmp_path / "l.sqlite3"))
+    assert d.goes_first("gate") and not d.goes_first("pond") and not d.goes_first("desk")
+    d.attention.rules = lambda now=None: [{"mode": "hear", "cameras": ["desk"]}, {"mode": "quiet", "cameras": ["pond"]},
+                                          {"mode": "hear", "cameras": ["*"]}]
+    assert d.goes_first("desk") and not d.goes_first("pond")
+
+
 def test_wants_verify(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from diane import config
@@ -1428,12 +1473,12 @@ cameras = ["gate"]
     class Vision:
         enabled = True
 
-        def detect(self, image, model="site", vocab=None):
+        def detect(self, image, model="site", vocab=None, first=False):
             asked.append(("detect", model))
             return []
 
         def track(self, video, model="general", vocab=None, fps=10, best_image=None, ignore=None, max_frames=0,
-                  long=False):
+                  long=False, first=False):
             asked.append(("track", model))
             bounds.append((max_frames, long))
             return {"tracks": [dict(coming)] if model == "gate" else [], "frames": frames[0], "best": None,
@@ -1606,7 +1651,7 @@ def early_diane(toml: str = '[watch]\nearly_look_seconds = 3\n'):
     from diane.attention import Attention
     d.attention = Attention(d.ledger)
     d.seen_at, d.began, d.first_lock, d.first_denied = {}, 0.0, threading.Lock(), {}
-    d.vision = type("V", (), {"enabled": False})()         # (no local models: no look again, Diane.look_again)
+    d.vision = type("V", (), {"enabled": False, "waiting": lambda self: 0})()         # (no local models: no look again, Diane.look_again)
     return d
 
 

@@ -97,7 +97,7 @@ sara_change_min_hours = 6.0
 [watch]
 cameras = []                      # empty: every camera that writes event files
 skip = []                         # cameras never looked at, whatever cameras says (a new camera is still watched)
-workers = 4
+workers = 8                       # looks at the same time (most of a look is waiting for the observer's answer)
 settle_seconds = 3.0
 early_look_seconds = 0          # 3: the first look begins 3 s after a motion event began, not at its end (Sara ends an
                                 # event 5 s after the last motion); one that goes on is looked at again, whole, at
