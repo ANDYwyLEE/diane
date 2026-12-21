@@ -30,8 +30,8 @@ A site also has other eyes than its cameras (a detector of its own at the gate, 
 vehicle, animal, bird, cat_or_dog, other (default other); `t` the moment in seconds (default: now); `id` the event's
 own name at its source (one the ledger already holds from this feed is dropped: a feed may say a thing again after
 a break); `camera` and `moment` (start or end) as above; `data` whatever a later reader needs. The program finds
-the moment of the newest event Diane holds from it in the environment (`DIANE_FEED_SINCE`, seconds; absent when
-there is none), so that it can ask its source for what came after. When the program ends, Diane starts it again
+the newest event Diane holds from it in the environment (`DIANE_FEED_SINCE`: its moment in seconds;
+`DIANE_FEED_LAST_ID`: its id; absent when there is none), so that it can ask its source for what came after. When the program ends, Diane starts it again
 after a pause that grows from 5 s to 5 min.
 
 Each event is kept in the ledger (`site_events`) and told to the operator's agent at once as an item of kind
@@ -117,10 +117,11 @@ def feed_event(name: str, spec: dict, line: str, now: float | None = None) -> di
             "data": o["data"] if isinstance(o.get("data"), dict) else {}}
 
 
-def follow_feed(name: str, spec: dict, stop: threading.Event, on_event, since=lambda: None,
+def follow_feed(name: str, spec: dict, stop: threading.Event, on_event, last=lambda: (None, None),
                 pause: tuple[float, float] = FEED_PAUSE) -> None:
     """A feed's program, run for as long as `stop` is not set: each event of its output goes to on_event(event);
-    when it ends it is started again after a pause that grows (and is small again after a run of a minute)."""
+    when it ends it is started again after a pause that grows (and is small again after a run of a minute).
+    last(): (moment, id) of the newest event held from this feed, each None when there is none."""
     current: list = [None]
 
     def end():
@@ -137,10 +138,13 @@ def follow_feed(name: str, spec: dict, stop: threading.Event, on_event, since=la
         t0, bad, got = time.time(), 0, 0
         env = {**os.environ, "DIANE_FEED": name}
         env.pop("DIANE_FEED_SINCE", None)
+        env.pop("DIANE_FEED_LAST_ID", None)
         try:
-            s = since()
+            s, ext = last()
             if s is not None:
                 env["DIANE_FEED_SINCE"] = repr(float(s))
+            if ext is not None:
+                env["DIANE_FEED_LAST_ID"] = str(ext)
             proc = subprocess.Popen(spec["run"], cwd=folder(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                     text=True, encoding="utf-8", errors="replace", env=env)
         except Exception as e:

@@ -408,8 +408,8 @@ The owner says it in the chat; a model writes it down:
 
   The program prints one JSON object per line: `{"text": "a car came in", "what": "vehicle", "t": 1766275200.5,
   "id": "a17", "data": {...}}` (`text` is needed; an object without it is a heartbeat; an `id` the ledger already
-  holds from this feed is dropped; `DIANE_FEED_SINCE` in its environment is the moment of the newest event Diane
-  holds from it). Each event is kept in the ledger and reaches the operator's agent at once as an item of kind
+  holds from this feed is dropped; `DIANE_FEED_SINCE` and `DIANE_FEED_LAST_ID` in its environment are the moment
+  and the id of the newest event Diane holds from it). Each event is kept in the ledger and reaches the operator's agent at once as an item of kind
   `site_event` ([WAKE.md](WAKE.md)), under the agent's own rules of that camera (`diane quiet`, a pace,
   `diane expect`). `diane site` lists the feeds; `diane now` shows what they told lately.
 

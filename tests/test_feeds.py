@@ -65,7 +65,8 @@ def test_a_feeds_program_is_followed_started_again_and_ended_with_diane(tmp_path
     from diane import sitetools
     runs = tmp_path / "runs.txt"
     site(tmp_path, f'''import json, os, sys, time
-open({str(runs)!r}, "a").write(os.environ.get("DIANE_FEED", "?") + " " + os.environ.get("DIANE_FEED_SINCE", "-") + "\\n")
+open({str(runs)!r}, "a").write(" ".join(os.environ.get(k, "-") for k in
+                                           ("DIANE_FEED", "DIANE_FEED_SINCE", "DIANE_FEED_LAST_ID")) + "\\n")
 n = len(open({str(runs)!r}).read().splitlines())
 print("starting up, not JSON")
 print(json.dumps({{"hb": True}}))
@@ -78,7 +79,8 @@ if n >= 2:
                               "timeout": 30.0, "camera": "drive"}}
     got, stop = [], threading.Event()
     t = threading.Thread(target=sitetools.follow_feed, daemon=True, args=(
-        "gate", feeds["gate"], stop, got.append, lambda: got[-1]["t"] if got else None, (0.2, 0.4)))
+        "gate", feeds["gate"], stop, got.append, lambda: (got[-1]["t"], got[-1]["id"]) if got else (None, None),
+        (0.2, 0.4)))
     t.start()
     for _ in range(100):
         if len(got) >= 2:
@@ -87,7 +89,7 @@ if n >= 2:
     assert [e["text"] for e in got] == ["a car came in (1)", "a car came in (2)"]
     assert got[0]["camera"] == "drive" and got[0]["what"] == "vehicle" and got[0]["id"] == "1"
     lines = runs.read_text().splitlines()
-    assert lines[0] == "gate -" and lines[1] == f"gate {got[0]['t']!r}", "the second run knows where the first ended"
+    assert lines[0] == "gate - -" and lines[1] == f"gate {got[0]['t']!r} 1", "the second run knows where the first ended"
     stop.set()
     t.join(10)
     assert not t.is_alive(), "the sleeping program was ended with Diane"
@@ -119,7 +121,7 @@ def test_an_event_of_a_feed_is_kept_and_told_unless_the_operator_holds_it_back(t
     assert got["data"] == {"direction": "in", "known": True} and got["seconds_ago"] == 2.0
     assert got["why"]["rule"] == "site_feed" and got["needs_answer"] is False and got["place"]
     assert d.site_event("gate", ev, t) is None and len(items) == 1, "said again after a break: dropped"
-    assert d.feed_since("gate") == t - 2 and d.feed_since("bell") is None
+    assert d.feed_last("gate") == (t - 2, "a1") and d.feed_last("bell") == (None, None)
 
     attention.add(d.ledger, "quiet", ["drive"], t_until=t + 600, why="the delivery is unloading", now=t - 1)
     assert d.site_event("gate", {**ev, "id": "a2", "t": t, "text": "a van came in"}, t) is None

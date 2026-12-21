@@ -1466,12 +1466,13 @@ class Diane:
             return []
         return [threading.Thread(target=sitetools.follow_feed, name=f"feed-{n}", daemon=True,
                                  args=(n, spec, self.stop, lambda ev, n=n: self.site_event(n, ev),
-                                       lambda n=n: self.feed_since(n)))
+                                       lambda n=n: self.feed_last(n)))
                 for n, spec in feeds.items()]
 
-    def feed_since(self, feed: str) -> float | None:
-        r = self.ledger.q("SELECT MAX(t) AS t FROM site_events WHERE feed=?", (feed,))
-        return r[0]["t"] if r and r[0]["t"] is not None else None
+    def feed_last(self, feed: str) -> tuple[float | None, str | None]:
+        """(moment, id) of the newest event held from this feed: where its program goes on after a break."""
+        r = self.ledger.q("SELECT t, ext_id FROM site_events WHERE feed=? ORDER BY id DESC LIMIT 1", (feed,))
+        return (r[0]["t"], r[0]["ext_id"]) if r else (None, None)
 
     def site_event(self, feed: str, ev: dict, now: float | None = None) -> dict | None:
         """An event of a feed: kept, and told to the operator's agent at once unless a rule of its own holds it back
