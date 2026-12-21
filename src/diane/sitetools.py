@@ -36,7 +36,22 @@ after a pause that grows from 5 s to 5 min.
 
 Each event is kept in the ledger (`site_events`) and told to the operator's agent at once as an item of kind
 `site_event` (docs/WAKE.md), unless a rule of the agent's own holds it back (`diane quiet`, a pace) or it is older
-than ten minutes; what the agent expects (`diane expect`) comes through. `diane now` shows the last ones."""
+than ten minutes; what the agent expects (`diane expect`) comes through. `diane now` shows the last ones.
+
+What the agent does with an item often depends on something only the site knows at that moment (is it dark, is the
+room's lamp on). A **context** puts it into the item, so that the agent does not have to ask first:
+
+    [context.room]
+    run = ["python3", "room.py"]        # run with the camera as its last argument; prints one JSON object
+    about = "whether it is dark outside, and the room's lamps"
+    cameras = ["door", "hall"]          # the cameras whose items get it
+    items = ["first_word"]              # of these kinds (default: first_word and site_event)
+    timeout = 5                         # seconds (default 5): the item waits no longer for it
+
+When a first word or a site event of one of these cameras is made for the agent, the program is run and its object
+goes into the item (`site`: {"room": {...}}) and its line. One that fails, takes too long or prints something else
+is said in its place (`{"error": "..."}`); the item goes all the same. Each run is a line in DATA/site-tools.jsonl
+(`context.room`). Diane runs it only then: never on a timer."""
 from __future__ import annotations
 
 import json
@@ -53,6 +68,9 @@ from . import config
 log = logging.getLogger("diane.site")
 LOG = "site-tools.jsonl"
 TIMEOUT_S = 30.0
+CONTEXT_TIMEOUT_S = 5.0         # a context's program: the item waits no longer for it
+CONTEXT_ITEMS = ("first_word", "site_event")    # the kinds of item a context can go into
+CONTEXT_MAX = 2000              # characters of a context's answer; a longer one is not put into the item
 FEED_KINDS = ("person", "vehicle", "animal", "bird", "cat_or_dog", "other")     # attention.KINDS
 FEED_PAUSE = (5.0, 300.0)       # between two runs of a feed's program: at first, at most
 FEED_LONG_S = 60.0              # a run that lasted this long was a good one: the pause is small again
@@ -78,7 +96,15 @@ def _tables(key: str) -> dict[str, dict]:
         if not run or not all(isinstance(x, str) for x in run):
             raise ValueError(f"{f}: [{key}.{name}] needs run = [\"program\", \"argument\", ...]")
         out[str(name)] = {"run": list(run), "about": str(t.get("about") or "").strip(),
-                          "timeout": float(t.get("timeout") or TIMEOUT_S), "camera": str(t.get("camera") or name)}
+                          "timeout": float(t.get("timeout") or (CONTEXT_TIMEOUT_S if key == "context" else TIMEOUT_S)),
+                          "camera": str(t.get("camera") or name)}
+        if key == "context":
+            cams, items = t.get("cameras") or [], t.get("items") or list(CONTEXT_ITEMS)
+            if (not isinstance(cams, list) or not cams or not isinstance(items, list)
+                    or not all(isinstance(x, str) for x in [*cams, *items]) or set(items) - set(CONTEXT_ITEMS)):
+                raise ValueError(f"{f}: [context.{name}] needs cameras = [\"id\", ...]; items is a list of "
+                                 f"{', '.join(CONTEXT_ITEMS)}")
+            out[str(name)].update(cameras=list(cams), items=list(items))
     return out
 
 
@@ -91,6 +117,59 @@ def tools() -> dict[str, dict]:
 def feeds() -> dict[str, dict]:
     """The site's feeds by name: {"run": [...], "about": "...", "camera": "..."}; {} when the site has none."""
     return _tables("feeds")
+
+
+def contexts() -> dict[str, dict]:
+    """The site's contexts by name: {"run": [...], "about": "...", "cameras": [...], "items": [...], "timeout": s};
+    {} when the site has none."""
+    return _tables("context")
+
+
+def context(camera: str, kind: str) -> dict[str, dict]:
+    """What the site's contexts say for an item of this kind at this camera, now: {name: the program's object}.
+    A program that cannot say it has {"error": "..."} in its place. {} when no context is for such an item (or the
+    site's file cannot be read: said in the log)."""
+    try:
+        known = contexts()
+    except ValueError as e:
+        log.warning("the site's contexts: %s", e)
+        return {}
+    out = {}
+    for name, c in known.items():
+        if camera not in c["cameras"] or kind not in c["items"]:
+            continue
+        t0, text = time.time(), ""
+        try:
+            r = subprocess.run([*c["run"], camera], cwd=folder(), capture_output=True, text=True,
+                               timeout=c["timeout"], stdin=subprocess.DEVNULL)
+            code, text = r.returncode, r.stdout.strip()
+        except subprocess.TimeoutExpired:
+            code = 124
+        except OSError:
+            code = 127
+        _keep(f"context.{name}", [camera], code, t0)
+        try:
+            o = json.loads(text) if 0 < len(text) <= CONTEXT_MAX else None
+        except ValueError:
+            o = None
+        out[name] = o if isinstance(o, dict) else {"error": (
+            f"it did not answer in {c['timeout']:g} s" if code == 124 else "its program is not there" if code == 127
+            else f"its answer is longer than {CONTEXT_MAX} characters" if len(text) > CONTEXT_MAX
+            else f"it printed no JSON object (exit {code})")}
+    return out
+
+
+def _keep(name: str, args: list[str], code: int, t0: float) -> None:
+    """One line in DATA/site-tools.jsonl: when, which tool or context, its arguments, the exit code, how long."""
+    try:
+        config.DATA.mkdir(parents=True, exist_ok=True)
+        fd = os.open(config.DATA / LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"t": round(t0, 3), "time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t0)),
+                                "tool": name, "args": list(args), "exit": code,
+                                "seconds": round(time.time() - t0, 2)}, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
 
 
 def feed_event(name: str, spec: dict, line: str, now: float | None = None) -> dict | None:
@@ -205,13 +284,5 @@ def run(name: str, args: list[str]) -> int:
         code = 124
     except OSError:
         code = 127
-    try:
-        config.DATA.mkdir(parents=True, exist_ok=True)
-        fd = os.open(config.DATA / LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        with os.fdopen(fd, "a", encoding="utf-8") as f:
-            f.write(json.dumps({"t": round(t0, 3), "time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t0)),
-                                "tool": name, "args": list(args), "exit": code,
-                                "seconds": round(time.time() - t0, 2)}, ensure_ascii=False) + "\n")
-    except OSError:
-        pass
+    _keep(name, args, code, t0)
     return code

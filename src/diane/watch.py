@@ -13,8 +13,8 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-from . import (asks, attention, chat, config, llm, media, notify, report, sara, saracfg, session, translate, wake,
-               words)
+from . import (asks, attention, chat, config, llm, media, notify, report, sara, saracfg, session, sitetools,
+               translate, wake, words)
 from .episodes import Episodes, plain_label, seen_names
 from .detector import (FIXED_WINDOW_S, Vision, anything_found, default_vocab, fixed_names, mark_fixed,
                        split_by_region, summary, sure_of, track_summary, track_zoom, zoom_moment, zoom_track)
@@ -873,6 +873,12 @@ class Diane:
         """A first word handed to the operator's agent (`diane wait`, the wake command, or the hosted session's
         line); the item, with its id when the transport gave one, or None when no agent runs."""
         session_ = getattr(self, "session", None)
+        if (session_ is not None and item.get("kind") in sitetools.CONTEXT_ITEMS and item.get("camera")
+                and not item.get("update_of")):       # what the site knows at this moment (sitetools.context)
+            site = sitetools.context(item["camera"], item["kind"])
+            if site:
+                item["site"] = site
+                line += "".join(f" Site {name}: {json.dumps(o, ensure_ascii=False)}." for name, o in site.items())
         if session_ is None or not session_.submit("[Diane] " + line, item):
             log.info("no operator runs to hear it (%s)", item.get("kind"))
             return None
@@ -1579,7 +1585,6 @@ class Diane:
 
     # -- the site's feeds: other eyes than the cameras (src/diane/sitetools.py)
     def feed_threads(self) -> list:
-        from . import sitetools
         try:
             feeds = sitetools.feeds()
         except ValueError as e:

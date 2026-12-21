@@ -167,3 +167,82 @@ def test_diane_site_names_the_feeds_and_a_running_diane_follows_them(tmp_path):
     assert (row["feed"], row["camera"], row["what"], row["text"], row["told"]) == (
         "gate", "drive", "other", "the bell rang", 1)
     assert not threads[0].is_alive()
+
+
+def test_what_the_site_knows_at_that_moment_comes_in_the_item(tmp_path, caplog):
+    """The first site's operator switches a room's lamp on a first word when it is dark: before each switch it read
+    by hand whether it is dark and the room's lamps (three reads, 10 to 17 s to the switch). A context of the site
+    puts that into the item: a program run when the item is made, never on a timer."""
+    import logging
+    from test_core import early_diane
+    from diane import config, sitetools, wake
+    room = ('import json, sys, time\ncam = sys.argv[-1]\n'
+            'if "slow" in sys.argv: time.sleep(5)\n'
+            'if "broken" in sys.argv:\n    print("Permission denied")\n    sys.exit(255)\n'
+            'print(json.dumps({"dark": True, "lamps": {"lamp1": "off"}, "asked_for": cam}))\n')
+    py = json.dumps(sys.executable)
+    folder = site(tmp_path, "", more=(
+        f'[context.room]\nrun = [{py}, "room.py"]\nabout = "dark or not, and the room\'s lamps"\n'
+        f'cameras = ["drive", "door"]\n'
+        f'[context.slow]\nrun = [{py}, "room.py", "slow"]\ncameras = ["door"]\nitems = ["first_word"]\ntimeout = 0.3\n'
+        f'[context.broken]\nrun = [{py}, "room.py", "broken"]\ncameras = ["door"]\nitems = ["first_word"]\n'))
+    (folder / "room.py").write_text(room, encoding="utf-8")
+    known = sitetools.contexts()
+    assert known["room"] == {"run": [sys.executable, "room.py"], "about": "dark or not, and the room's lamps",
+                             "timeout": 5.0, "camera": "room", "cameras": ["drive", "door"],
+                             "items": ["first_word", "site_event"]}
+    assert known["slow"]["timeout"] == 0.3 and known["slow"]["items"] == ["first_word"]
+    said = {"dark": True, "lamps": {"lamp1": "off"}, "asked_for": "drive"}
+    assert sitetools.context("drive", "site_event") == {"room": said}
+    assert sitetools.context("yard", "first_word") == {} and sitetools.context("drive", "episode") == {}
+    assert sitetools.context("door", "site_event") == {"room": {**said, "asked_for": "door"}}, "by kind of item"
+    assert sitetools.context("door", "first_word") == {
+        "room": {**said, "asked_for": "door"}, "slow": {"error": "it did not answer in 0.3 s"},
+        "broken": {"error": "it printed no JSON object (exit 255)"}}, "the item goes all the same"
+    kept = [json.loads(x) for x in (config.DATA / "site-tools.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [(k["tool"], k["args"], k["exit"]) for k in kept] == [
+        ("context.room", ["drive"], 0), ("context.room", ["door"], 0), ("context.room", ["door"], 0),
+        ("context.slow", ["door"], 124), ("context.broken", ["door"], 255)]
+
+    # in the item and its line: a site event, a first word; not in what follows a first word, not without an agent
+    d = early_diane((config.DATA / "diane.toml").read_text(encoding="utf-8"))
+    items = []
+
+    class Agent:
+        def submit(self, line, item=None, limit=1500):
+            items.append((line, item))
+            return True
+    d.first_lock, d.session, d.info = threading.Lock(), Agent(), lambda cam: {"name": "The drive"}
+    t = time.time()
+    d.site_event("gate", {"id": "a1", "t": t - 2, "camera": "drive", "what": "vehicle", "moment": "start",
+                          "text": "a car came in", "data": {}}, t)
+    line, item = items[0]
+    assert item["site"] == {"room": said}
+    assert line == ('[Diane] site event (gate): drive: a car came in (2 s ago). Nothing is asked. Site room: '
+                    '{"dark": true, "lamps": {"lamp1": "off"}, "asked_for": "drive"}.')
+    first = wake.first_item("drive", {}, t, "person", "local models", 5.5, None, 7)
+    d.first_to_agent("first word: drive: a person, just now.", first)
+    assert items[1][1]["site"] == {"room": said} and items[1][0].endswith('"asked_for": "drive"}.')
+    n = len((config.DATA / "site-tools.jsonl").read_text(encoding="utf-8").splitlines())
+    d.first_to_agent("the observer's word", wake.first_item("drive", {}, t, "person", "observer", 11.0, None, 7,
+                                                           update_of="w1"))
+    d.first_to_agent("your quiet is over", {"kind": "attention", "camera": "drive"})
+    d.session = None
+    assert d.first_to_agent("nobody hears it", wake.first_item("drive", {}, t, "person", "local models", 5.5, None,
+                                                               7)) is None
+    assert "site" not in items[2][1] and "site" not in items[3][1] and len(items) == 4
+    assert len((config.DATA / "site-tools.jsonl").read_text(encoding="utf-8").splitlines()) == n, "none was run"
+
+    # diane site names them; a table without cameras is said, and no item waits for it
+    out = diane_cmd("site").stdout
+    assert "its contexts (what the site knows at the moment of an item" in out
+    assert "  room (first_word, site_event of drive, door): dark or not, and the room's lamps" in out
+    assert json.loads(diane_cmd("site", "--json").stdout)["contexts"][1] == {
+        "name": "room", "about": "dark or not, and the room's lamps", "cameras": ["drive", "door"],
+        "items": ["first_word", "site_event"]}
+    (folder / "site.toml").write_text(f'[context.room]\nrun = [{py}, "room.py"]\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="needs cameras"):
+        sitetools.contexts()
+    with caplog.at_level(logging.WARNING, logger="diane"):
+        assert sitetools.context("drive", "first_word") == {}
+    assert "the site's contexts:" in caplog.text

@@ -421,6 +421,22 @@ The owner says it in the chat; a model writes it down:
   and the id of the newest event Diane holds from it). Each event is kept in the ledger and reaches the operator's agent at once as an item of kind
   `site_event` ([WAKE.md](WAKE.md)), under the agent's own rules of that camera (`diane quiet`, a pace,
   `diane expect`). `diane site` lists the feeds; `diane now` shows what they told lately.
+- **What the site knows at the moment of an item** (is it dark, is the room's lamp on): where the operator's next
+  step depends on it, a context puts it into the item, and the operator does not have to ask first:
+
+  ```
+  [context.room]
+  run = ["python3", "room.py"]          # run with the camera as its last argument; prints one JSON object
+  about = "whether it is dark outside, and the room's lamps"
+  cameras = ["door", "hall"]            # the cameras whose items get it
+  items = ["first_word"]                # of these kinds (default: first_word and site_event)
+  timeout = 5                           # seconds (default 5): the item waits no longer for it
+  ```
+
+  Diane runs the program when a first word or a site event of one of these cameras is made for the operator's
+  agent, never on a timer, and puts its object into the item (`site`: `{"room": {...}}`) and into the item's line.
+  A program that fails, takes too long or prints something else is said in its place (`{"error": "..."}`); the item
+  goes all the same. Each run is a line in `DATA/site-tools.jsonl` (`context.room`); `diane site` lists the contexts.
 
 ## What stays on your machine
 

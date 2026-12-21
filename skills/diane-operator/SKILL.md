@@ -127,6 +127,9 @@ as part of a happening, and turn your own attention as it unfolds:
   as `site_event` items, as it happens, with the source's own line. Take it as a colleague's word about that
   camera: it starts or confirms a happening, and your rules of that camera (`diane quiet`, `--every`, `diane
   expect`) hold for it too. `diane now` shows the last ones.
+- An item may carry `site`: what the place knew at that moment (whether it is dark, a room's lamps), read by the
+  site's own program when the item was made. Decide from it without asking again; where it says `error`, ask
+  yourself. A tool's answer says in `said`, where it has one, what was done: read that first.
 
 ## When it was decided without you (`decided_without_you`)
 

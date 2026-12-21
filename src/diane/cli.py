@@ -809,12 +809,14 @@ def cmd_site(a) -> None:
     from diane import sitetools
     try:
         if not a.tool:
-            known, feeds = sitetools.tools(), sitetools.feeds()
+            known, feeds, ctx = sitetools.tools(), sitetools.feeds(), sitetools.contexts()
             if a.json:
                 return _print_json({"ok": True, "folder": str(sitetools.folder()),
                                     "tools": [{"name": n, "about": t["about"]} for n, t in sorted(known.items())],
                                     "feeds": [{"name": n, "about": t["about"], "camera": t["camera"]}
-                                              for n, t in sorted(feeds.items())]})
+                                              for n, t in sorted(feeds.items())],
+                                    "contexts": [{"name": n, "about": t["about"], "cameras": t["cameras"],
+                                                  "items": t["items"]} for n, t in sorted(ctx.items())]})
             print(f"this site's own tools ({sitetools.folder()}):" if known else
                   f"this site has no tools of its own ({sitetools.none_because()})")
             for n, t in sorted(known.items()):
@@ -824,6 +826,10 @@ def cmd_site(a) -> None:
                       "operator as they happen):")
             for n, t in sorted(feeds.items()):
                 print(f"  {n} (camera {t['camera']}): {t['about']}")
+            if ctx:
+                print("its contexts (what the site knows at the moment of an item; it comes in the item as `site`):")
+            for n, t in sorted(ctx.items()):
+                print(f"  {n} ({', '.join(t['items'])} of {', '.join(t['cameras'])}): {t['about']}")
             return
         sys.exit(sitetools.run(a.tool, a.args))
     except ValueError as e:
