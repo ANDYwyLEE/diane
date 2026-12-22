@@ -643,7 +643,11 @@ class Diane:
     # -- the ground inside an entrance ([watch.ground], src/diane/ground.py)
     def ground_watch(self, cam: str, corners: ground.Ground) -> None:
         """A thread for one camera: a look at its ground every few seconds for as long as Diane runs. A computer that
-        is slow to answer (its GPU taken by another program) is asked less often: the cameras' looks go first."""
+        is slow to answer (its GPU taken by another program) is asked less often, by the time a look took itself. The
+        time it stood in line for the local models is none of it: counted as the look's own it was rested four times
+        over, and at the first site 15 s lay between two looks on an ordinary afternoon. A car had stood inside for
+        17 s before it was seen, and who got out of it a second time, for 5 s at one side of it and 8 s at the other,
+        was not seen at all."""
         w, failed = ground.Watch(corners), None
         with tempfile.TemporaryDirectory(prefix="diane-ground-") as d:      # (a still each time: never on the disk
             wait = 0.0                                                      # where /tmp is memory)
@@ -651,7 +655,7 @@ class Diane:
                 t0 = time.time()
                 try:
                     self.ground_look(cam, w, Path(d) / "now.jpg")
-                    wait, failed = max(w.wait(), 4 * (time.time() - t0)), None
+                    wait, failed = w.wait(time.time() - t0 - self.vision.in_line()), None
                 except Exception as e:
                     if failed is None and not self.stop.is_set():      # said once, not every half minute
                         log.warning("ground %s: no look (%s); tried again every %.0f s", cam, str(e)[:160],
@@ -663,7 +667,7 @@ class Diane:
         like the early look of any event); what is gone ends its event."""
         still = sara.look_still(cam, "now", path, zoom=region_text(w.part), width=1280)
         t = ((still.get("stills") or [{}])[0]).get("t") or time.time()
-        begins, over = w.see(t, ground.standing(self.vision.detect(path, "general"), w.ground, w.part))
+        begins, over = w.see(t, ground.standing(self.vision.detect(path, "general", first=True), w.ground, w.part))
         if begins:
             x0, y0 = (min(b["box"][i] for b in begins.values()) for i in (0, 1))
             x1, y1 = (max(b["box"][i] + b["box"][i + 2] for b in begins.values()) for i in (0, 1))

@@ -116,7 +116,9 @@ def describe(camera: str, cam_info: dict, group: dict, policy_cam: dict, sheet: 
           if group.get("going_on") else []),
         *([f"Found by Diane's own watch of the ground just inside this camera's entrance, not by motion: "
            f"{group['ground']} stands on it (feet or wheels on the ground inside). What stays outside, passing on the "
-           f"road behind it, is not this event and not this site's: judge what is inside."]
+           f"road behind it, is not this event and not this site's: judge what is inside. The camera looks out "
+           f"through the entrance, so a vehicle that stands there tells its direction without moving: its front "
+           f"towards the camera, it has come in; its back towards the camera, it is leaving. Say which."]
           if group.get("ground") else []),
         "",
         "Severity guide for this camera:",

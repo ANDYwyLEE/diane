@@ -30,6 +30,7 @@ EVERY_S = 3.0         # a look at the ground this often (at the first site 0.2 s
                       # she decodes from the key picture to now)
 SURE_S = 1.0          # and this soon after one that saw something for the first time: two pictures make an event
 PAIR_S = 8.0          # ... when they are no more than this apart (a busy computer looks later)
+SLOW = 4              # a computer that is slow to look rests this many times as long as its look took
 GONE_S = 10.0         # not seen for this long: it is gone (a person can stand behind a tree or a car for a moment)
 CONF = 0.5            # the general model's confidence from which a thing counts
 UP, SIDE, DOWN = 0.24, 0.04, 0.02      # the part of the picture that is looked at: the ground and this much around it
@@ -162,6 +163,8 @@ class Watch:
                 over[kind] = self.here.pop(kind)
         return begins, over
 
-    def wait(self) -> float:
-        """How long until the next look."""
-        return SURE_S if self.first else EVERY_S
+    def wait(self, took: float = 0.0) -> float:
+        """How long until the next look, after one that took this long by itself. What was seen for the first time is
+        asked for again at once on a slow computer too: a rest between the two pictures would be longer than PAIR_S,
+        and nothing there would ever be an event."""
+        return SURE_S if self.first else max(EVERY_S, SLOW * took)

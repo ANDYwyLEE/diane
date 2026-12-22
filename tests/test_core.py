@@ -1770,7 +1770,7 @@ def early_diane(toml: str = '[watch]\nearly_look_seconds = 3\n'):
     from diane.attention import Attention
     d.attention = Attention(d.ledger)
     d.seen_at, d.began, d.first_lock, d.first_denied = {}, 0.0, threading.Lock(), {}
-    d.vision = type("V", (), {"enabled": False, "waiting": lambda self: 0})()         # (no local models: no look again, Diane.look_again)
+    d.vision = type("V", (), {"enabled": False, "waiting": lambda self: 0, "in_line": lambda self: 0.0})()   # (no local models: no look again, Diane.look_again)
     return d
 
 

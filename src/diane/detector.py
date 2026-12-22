@@ -72,6 +72,8 @@ class Turn:
 
     @contextlib.contextmanager
     def take(self, first: bool = False):
+        """Gives how long it stood in line, in seconds."""
+        t0 = time.time()
         with self.cond:
             self.n += 1
             me = (not first, self.n)
@@ -81,7 +83,7 @@ class Turn:
             heapq.heappop(self.line)
             self.held = True
         try:
-            yield
+            yield time.time() - t0
         finally:
             with self.cond:
                 self.held = False
@@ -107,6 +109,7 @@ class Vision:
                      *(x for name, m in s.still_models.items() for x in ("--model", f"{name}={m['path']}"))]
         self.p: subprocess.Popen | None = None
         self.lock = Turn()
+        self.mine = threading.local()       # .line: how long this thread's last request stood in line (in_line)
         # A server takes one request at a time, and the clip of a long event is a long one: both trackers on a
         # 3.4-minute clip held the first site's server for 51 s while three other cameras' looks waited. So the
         # clips of long events go to a second server: it starts with the first of them and loads only the models
@@ -130,12 +133,17 @@ class Vision:
         """How many requests stand in line for the first server."""
         return self.lock.waiting()
 
+    def in_line(self) -> float:
+        """How long the last request of the thread that asks stood in line, in seconds: the time the others' work
+        took, not its own."""
+        return getattr(self.mine, "line", 0.0)
+
     def ask(self, req: dict, long: bool = False, first: bool = False) -> dict:
         """One request to the vision server, its answer. long: to the second server (the clips of long events).
         first: before those that wait already."""
         if long and time.time() >= self.long_off_until:
             try:
-                with self.lock_long.take(first):
+                with self.lock_long.take(first) as self.mine.line:
                     if self.p_long is None or self.p_long.poll() is not None:
                         self.p_long = self._start()
                     return self._answer(self.p_long, req)
@@ -146,7 +154,7 @@ class Vision:
                 self._kill(self.p_long)
                 log.warning("vision: no second server for the clips of long events (%s); the first one takes them "
                             "for the next hour", str(e)[:200])
-        with self.lock.take(first):
+        with self.lock.take(first) as self.mine.line:
             if self.p is None or self.p.poll() is not None:
                 self.p = self._start()
             return self._answer(self.p, req)

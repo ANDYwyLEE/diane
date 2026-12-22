@@ -108,7 +108,7 @@ def gate_diane(monkeypatch):
     d.s.sara_recent_minutes = 10
     w, now, shows = ground.Watch(d.s.ground["gate"]), [1000.0], {}
     monkeypatch.setattr(sara, "look_still", lambda cam, at, path, zoom=None, width=0: {"stills": [{"t": now[0]}]})
-    d.vision = type("V", (), {"enabled": True, "detect": lambda self, path, model: [
+    d.vision = type("V", (), {"enabled": True, "detect": lambda self, path, model, first=False: [
         {"name": n, "conf": 0.9, "box": [(b[0] - w.part[0]) / w.part[2], (b[1] - w.part[1]) / w.part[3],
                                          b[2] / w.part[2], b[3] / w.part[3]]} for n, b in shows.items()]})()
 
@@ -135,7 +135,7 @@ def test_a_car_that_waits_just_inside_is_an_event(monkeypatch):
     g = merge("gate", [r])
     assert g["going_on"] and g["ground"] == "a vehicle"
     text = describe("gate", {}, g, d.policy.camera("gate"), None, None)[0]["text"]
-    assert "a vehicle stands on it" in text and "not this site's" in text
+    assert "a vehicle stands on it" in text and "not this site's" in text and "it has come in" in text
     assert "own watch" not in describe("gate", {}, {**g, "ground": None}, d.policy.camera("gate"), None, None)[0]["text"]
     # it goes on for a while and leaves by the road: the whole of it is looked at once more, as a row of its own
     for t in range(1014, 1041, 3):
@@ -244,3 +244,53 @@ def test_a_ground_that_cannot_be_looked_at_is_said_once(monkeypatch, caplog):
     d.ground_watch("gate", d.s.ground["gate"])
     assert waits == [0, watch.GROUND_RETRY_S, watch.GROUND_RETRY_S, ground.EVERY_S, watch.GROUND_RETRY_S]
     assert sum("no look" in r.message for r in caplog.records) == 2
+
+
+def test_a_look_that_stood_in_line_is_no_slow_one(monkeypatch):
+    """At the first site 15 s lay between two looks at the ground, not 3: a look had waited behind other cameras'
+    clips, and four times that wait was the rest it took. A person beside a car for 8 s was never seen. The time of
+    the look itself still counts: a slow computer rests."""
+    from diane import ground, watch
+    d = early_diane(TOML)
+    now, waits, looks = [1000.0], [], [(4.3, 4.0), (0.3, 0.0), (2.0, 0.0), (5.5, 1.5), (0.1, 0.0)]
+    line = [0.0]
+
+    class Stop:
+        def wait(self, s):
+            waits.append(round(s, 1))
+            return not looks
+        def is_set(self):
+            return False
+    d.stop, d.vision = Stop(), type("V", (), {"in_line": lambda self: line[0]})()
+    monkeypatch.setattr(watch.time, "time", lambda: now[0])
+
+    def look(cam, w, path):
+        took, line[0] = looks.pop(0)
+        now[0] += took
+        w.first = {"person": (now[0], {})} if took == 5.5 else {}
+    monkeypatch.setattr(d, "ground_look", look)
+    d.ground_watch("gate", d.s.ground["gate"])
+    assert waits == [0, ground.EVERY_S, ground.EVERY_S, 8.0, ground.SURE_S, ground.EVERY_S], \
+        "in line: no rest; slow by itself: a rest; seen once: asked again at once"
+
+
+def test_who_waits_in_line_knows_for_how_long():
+    import threading
+    import time
+    from diane.detector import Turn, Vision
+    v = Vision.__new__(Vision)
+    v.lock, v.mine, v.p = Turn(), threading.local(), type("P", (), {"poll": lambda self: None})()
+    v._answer = lambda p, req: {"ok": True, "detections": []}
+    assert v.in_line() == 0 and v.detect("x", "general") == [] and v.in_line() < 0.1
+    stood = []
+
+    def ask():
+        v.detect("x", "general", first=True)
+        stood.append(v.in_line())
+    with v.lock.take():
+        t = threading.Thread(target=ask)
+        t.start()
+        time.sleep(0.3)
+    t.join()
+    assert 0.2 < stood[0] < 2 and v.in_line() < 0.1, "each thread its own"
+
