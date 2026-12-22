@@ -50,6 +50,7 @@ EARLY_TAIL_S = 2.0        # an event that ended within this of its early look wa
 EARLY_STALE_S = 30.0      # a begin record older than this (Sara's follow started again) gets no early look
 FIRST_AGAIN_S = 600.0     # after a first word that the observer took back or could not check: none from that
                           # camera for this long
+FIRST_GONE_S = 30.0       # a thing last seen longer ago than this is not told as "just now" (Diane.first_word)
 FIRST_GAP_S = 60.0        # and never two from a camera within this (two looks at once; the seconds until the verdict)
 EARLY_AGAIN = ((30.0, 2.0), (120.0, 5.0), (None, 15.0))
                           # an early look that waits for a key picture to show the event asks Sara again while the
@@ -892,15 +893,18 @@ class Diane:
             self._record(None, lead, vis, "vision gate")
             return
         ep = self.episodes.current(cam, g["t_from"], pc)
+        waits = self.waits_for(cam, g["t_from"], ep)
+        if waits & set(sure_of(vis["tracks_all"])):
+            waits = set()                             # here they are
         self.came_back(cam, g, vis, lead, ep)
         if (ep and not self.again(rows) and not any(r.get("look_now") for r in rows)
                 and self.episodes.skip(ep, g["t_from"], vis, pc)):
             self.episodes.roll(ep, g, vis)
             self.ledger.update("events", lead, status="episode", reason=f"episode {ep['id']}")
             self._record(None, lead, vis, f"episode {ep['id']}")
-            # counted unseen among false causes: as if not real; so is one of a real episode while the operator waits
-            # to hear who comes back (somebody switches the light on first and comes into the picture then)
-            self.second(cam, g, ep["family"] == "real" and not self.awaited(cam, g["t_to"]))
+            # counted unseen among false causes: as if not real; so is one of a real episode while somebody waits to
+            # hear of a person (one switches the light on first and comes into the picture then)
+            self.second(cam, g, ep["family"] == "real" and not waits)
             return
         first = self.first_word(cam, g, vis, lead, ep)
         sheet, zoom, more = self.pictures(cam, g, stem, vis["full"], track_zoom(vis["tracks_all"], g["region"]),
@@ -943,7 +947,7 @@ class Diane:
         self.ledger.update("events", lead, status="triaged")
         self._record(vid, lead, vis, "", keep_clip=v.real)
         ep, new_ep = self.episodes.add_look(cam, g, v, vis, vid, pc)
-        self.second(cam, g, bool(v.real))
+        self.second(cam, g, bool(v.real) and (not waits or v.what in waits))
         rose = new_ep or v.severity > ep.get("prev_severity", 0)
         if v.real and v.severity >= 1 and rose:
             try:
@@ -998,7 +1002,12 @@ class Diane:
             return None
         if self.stood is not None and self.stood.covers(g["t_from"]):
             return None                          # it was while Diane stood still: "just now" would be wrong
-        kinds = sure_of(vis["tracks_all"])
+        kinds, clip = sure_of(vis["tracks_all"]), vis.get("clip_from")
+        if kinds and clip is not None and not g.get("going_on"):     # over by now, and gone: the observer's word is
+            last = [clip + t["t1"] for t in vis["tracks_all"]        # the first (first_by_observer), without "just now"
+                    if ground.kind_of(t["name"]) in kinds and alive(t) and t.get("t1") is not None]
+            if last and now - max(last) > FIRST_GONE_S:
+                return None
         if kinds and ep is not None and ep["family"] == "real":
             had = self.what_of(ep["id"])
             kinds = [k for k in kinds if k not in had]
@@ -1074,10 +1083,24 @@ class Diane:
                     failed = str(e)[:120]
         return out, failed
 
-    def awaited(self, cam: str, at: float) -> bool:
-        """Whether the operator waits to hear who comes back to this camera, and nobody of that kind is there now."""
-        return any(gap is not None and at - self.seen_at.get((cam, k), self.began) >= gap
-                   for k, gap in ((k, self.attention.back_after(cam, k)) for k in attention.SEEN_KINDS))
+    def awaited(self, cam: str, at: float) -> set[str]:
+        """The kinds of which the operator waits to hear who comes back to this camera, and nobody is there now."""
+        return {k for k, gap in ((k, self.attention.back_after(cam, k)) for k in attention.SEEN_KINDS)
+                if gap is not None and at - self.seen_at.get((cam, k), self.began) >= gap}
+
+    def waits_for(self, cam: str, at: float, ep: dict | None) -> set[str]:
+        """The kinds somebody waits to hear of at this camera: who comes back (awaited), and whoever a rule of a
+        first word names while the open real episode had none of them yet. An event that goes on is looked at again
+        until one of them is found, whatever else is known of it (Diane.second). At the first site a van seen through the
+        glass of the door had opened the reception's episode; the courier's event 5 s later was counted into it at
+        its early look, "known" by that, and nothing looked until its end: they came in 10 s after its begin, stood
+        at the desk for half a minute, left, and the first word went 40 s after that."""
+        now = time.time()
+        named = {k for k in attention.SEEN_KINDS
+                 if self.notifier.first_word(cam, [k], now) or self.attention.wants(cam, k, "start", now)}
+        if named and ep is not None and ep["family"] == "real" and named & set(self.what_of(ep["id"])):
+            named = set()
+        return self.awaited(cam, at) | named
 
     def came_back(self, cam: str, g: dict, vis: dict, lead: int, ep: dict | None) -> dict | None:
         """Somebody appears in a real episode that had such a one before, after nobody was there for as long as the
@@ -1104,8 +1127,11 @@ class Diane:
                 came[k], left[k] = min(a, came.get(k, a)), max(b, left.get(k, b))
         with self.first_lock:
             was = {k: self.seen_at.get((cam, k), self.began) for k in kinds}
+            away = self.awaited(cam, g["t_from"]) if g.get("going_on") else set()
             for k, t in left.items():
-                self.seen_at[(cam, k)] = max(self.seen_at.get((cam, k), 0.0), t)
+                if k not in away or k in kinds:       # (a glimpse of one who comes back, a door that opens, ends no
+                    # absence while the event goes on: they are told when a look again has them surely)
+                    self.seen_at[(cam, k)] = max(self.seen_at.get((cam, k), 0.0), t)
         if self.dry or not kinds or ep is None or ep["family"] != "real":
             return None                               # (an episode's first one is the first word's: Diane.first_word)
         for kind in kinds:

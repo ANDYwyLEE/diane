@@ -2849,6 +2849,85 @@ def test_the_operators_own_rules_turn_what_reaches_it(tmp_path):
     assert len(items) == 2
 
 
+def test_who_comes_in_while_the_episode_is_of_something_else_is_found(tmp_path, monkeypatch):
+    """At the first site a van behind the glass of the door had opened the reception's real episode. A courier's event
+    was counted into it at its early look, so it was "known" and nothing looked until its end: they stood at the desk
+    for half a minute and were gone for 40 s when the first word went ("just now"). It is looked at again until the
+    person is found; and what is over and gone is told by the observer's line alone."""
+    from types import SimpleNamespace
+    from diane import notify, watch
+    d, sent = early_diane(), []
+
+    class Chat(notify.Channel):
+        chat = "c1"
+
+        def deliver(self, item):
+            sent.append(item.text)
+            return [len(sent)]
+    notify.CHANNELS["chat-test"] = Chat
+    try:
+        d.notifier = notify.Notifier({"channels": [{"type": "chat-test", "name": "owner"}],
+                                      "first_word": [{"cameras": ["door"], "what": ["person"]}]}, tmp_path)
+    finally:
+        del notify.CHANNELS["chat-test"]
+    d.first_last, d.vision.enabled = {}, False
+    d.info, d.over_budget, d.operator, d.session = lambda cam: {"name": "Door"}, lambda: False, None, None
+    d.observer = SimpleNamespace(name="m")
+    sheet = tmp_path / "sheet.jpg"
+    sheet.write_bytes(b"x")
+    vis = {"full": sheet, "site_in": [], "site_out": [], "general": {"tracks": []}, "open": None, "own": None,
+           "tracks_all": [], "notes": [], "text": "", "clip": None, "best": None, "clip_from": None}
+    d.see = lambda cam, g, pc, folder, stem: dict(vis, notes=[])
+    d.pictures = lambda *a, **k: (sheet, None, [])
+    what = ["cat_or_dog"]
+    monkeypatch.setattr(watch, "describe", lambda *a, **k: [{"type": "text", "text": "the event"}])
+    monkeypatch.setattr(watch, "judge", lambda model, content: (
+        SimpleNamespace(real=True, what=what[0], label=f"seen: {what[0]}", count=1, severity=1, confidence=0.9, reason="",
+                        escalate=False),
+        SimpleNamespace(usage=SimpleNamespace(input_tokens=1, output_tokens=1), ms=10, cost=0.0, model="m")))
+    monkeypatch.setattr(watch.sara, "note", lambda *a, **k: None)
+
+    def early(t, n=0, cam="door"):
+        """A look at the event that began at t and goes on: the early one, or the look again n."""
+        ev = {"kind": "motion", "state": "end", "t": t + 3, "from": {"t": t}, "to": {"t": t + 3}, "found_by": "both",
+              "region": "0,0,1,1", "region_at": {"t": t + 1}, "early": True, **({"look_again": n} if n else {})}
+        if not n:
+            d.running[cam] = {"from": t, "ev": ev, "row": None, "to": None, "seen": set(), "known": False, "looking": {},
+                              "due": None}
+        d.queue(cam, ev, 0, early=True)
+        d.look(cam, [d.pending[cam].pop()])
+        return d.ledger.q("SELECT status FROM events ORDER BY id DESC LIMIT 1")[0][0], d.running[cam]["known"]
+
+    def told(n):
+        for _ in range(200):
+            if len(sent) >= n:
+                break
+            time.sleep(0.01)
+        return sent
+    t = time.time() - 20
+    assert early(t, cam="yard") == ("triaged", True), "nobody waits for a person there: a cat is the thing"
+    assert early(t) == ("triaged", False), "a cat, and a person is what somebody waits to hear of"
+    assert early(t + 10) == ("episode", False), "counted into the cat's episode: looked at again all the same"
+    person = {"name": "person", "frames": 30, "conf": 0.9, "first": [0.1, 0.2, 0.1, 0.4], "last": [0.5, 0.2, 0.1, 0.4],
+              "moved": 0.4, "alive": True, "t0": 5.0, "t1": 8.0}
+    what[0], vis["tracks_all"] = "person", [person]
+    assert early(t + 10, 1) == ("triaged", True)
+    assert told(2) == ["Door: a person, just now. More in a moment.", "seen: person"]
+    assert early(t + 15) == ("episode", True), "the episode has its person: known, as before"
+
+    # over, and gone for longer than half a minute: one line, not "just now"
+    d.episodes.open.clear()
+    d.running.clear()
+    d.first_last.clear()
+    sent.clear()
+    vis["clip_from"] = t - 100
+    ev = {"kind": "motion", "state": "end", "t": t - 80, "from": {"t": t - 98}, "to": {"t": t - 80}, "found_by": "both",
+          "region": "0,0,1,1", "region_at": {"t": t - 97}}
+    d.queue("door", ev, 60)
+    d.look("door", [d.pending["door"].pop()])
+    assert told(1) == ["Door: seen: person"]
+
+
 def test_a_look_says_its_first_word_before_the_observer_is_asked(tmp_path, monkeypatch):
     """The whole look with a first-word rule for the door: the line is out before the observer is asked, the
     observer's label follows, the first message is about the look's episode, and the look after it (the episode

@@ -336,8 +336,16 @@ def test_who_comes_back_to_an_empty_room_is_told_and_who_sat_still_is_not(monkey
     assert look(t + 800, t + 800, t + 805, conf=0.5) is None and not d.awaited("hall", t + 900)
     assert look(t + 990, t + 990, t + 995, ep={"id": 8, "family": "false"}) is None
     assert look(t + 1200, t + 1200, t + 1205, ep=None) is None and len(told) == 1
+    # a glimpse of them at the early look of an event that goes on (a door opens) ends no absence: the look again
+    # that has them surely tells
+    glimpse = {"name": "person", "frames": 3, "conf": 0.6, "first": [0.1, 0.2, 0.1, 0.4], "alive": True,
+               "last": [0.1, 0.2, 0.1, 0.4], "moved": 0.0, "t0": 5.0, "t1": 5.2}
+    g = {"t_from": t + 1400, "t_to": t + 1404, "going_on": True}
+    assert d.came_back("hall", g, {"tracks_all": [glimpse], "clip_from": t + 1398, "full": None}, 1, ep) is None
+    assert d.awaited("hall", t + 1404) == {"person"}
+    assert look(t + 1400, t + 1410, t + 1416)["back"]["nobody_s"] == 205
     d.what_of = lambda eid: ["vehicle"]
-    assert look(t + 1400, t + 1400, t + 1405) is None, "the episode's first person is the first word's"
+    assert look(t + 1800, t + 1800, t + 1805) is None, "the episode's first person is the first word's"
 
 
 def test_who_was_there_while_their_event_waited_for_its_look_is_not_back(monkeypatch, tmp_path):
