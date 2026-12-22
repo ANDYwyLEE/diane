@@ -112,6 +112,22 @@ def outside(name: str, boxes: list, ground: Ground, ignored: list) -> bool:
     return all(there(b) and not any(stands(g, b) for g in inside) for b in boxes)
 
 
+PASSED_S = 3.0      # a vehicle that comes in or leaves is in motion before the camera for longer than this
+
+
+def passed(still: list[dict], tracks: list[dict], ground: Ground, ignored: list) -> bool:
+    """Whether a look had a vehicle on the road alone: in its still outside, and no person or vehicle inside, neither
+    there nor followed by a tracker. At the first site a car that drove by was in one key picture, too short for the
+    trackers, and the observer, who sees a car between the posts of a gate, called it one that came in or left; told
+    in words where it stood it did so as often (10 of 20, 11 of 20). Of the 29 looks in five days with a vehicle
+    outside alone, 26 were cars passing by, 24 of them 2 s or shorter; the two that did come in took 7 and 11 s."""
+    found = [d for d in still if kind_of(d["name"]) and not d.get("fixed")]
+    out = [d for d in found if outside(d["name"], [d["box"]], ground, ignored)]
+    return (any(kind_of(d["name"]) == "vehicle" for d in out) and len(out) == len(found)
+            and all(outside(t["name"], track_boxes(t), ground, ignored)
+                    for t in tracks if kind_of(t["name"]) and t.get("alive", True)))
+
+
 def track_boxes(t: dict) -> list:
     """The places a track is known at: its first, its last and its best."""
     return [t["first"], t["last"]] + ([t["best"]["box"]] if (t.get("best") or {}).get("box") else [])

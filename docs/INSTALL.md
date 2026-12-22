@@ -164,6 +164,8 @@ says what is wrong). `[watch]` says which cameras, `[site]` holds the rest:
   part of the picture, and a person or a vehicle that stands on it in two pictures running (feet or wheels: the
   middle of its box's lower edge) is an event, looked at at once and once more as a whole when it is gone. A cyclist
   or a car on the road outside is none, and is taken out of what the local models tell of the camera's other events.
+  A vehicle that a look of 3 s or less had on the road alone is entered as one that passed by, not real, whatever the
+  observer made of it.
   Find the border from pictures: a still of someone passing outside (`sara look gate --at ...`) shows how low their
   wheels come; set the upper edge a little below that (0.006 of the height at the first site, whose camera moved by
   0.001 in two months), and the lower edge where Sara's motion begins, or a little under it. It needs the local

@@ -195,6 +195,33 @@ def test_what_stays_on_the_road_is_no_evidence(monkeypatch, tmp_path):
     assert watch.sure_of([track(1, "person", CYCLIST, CYCLIST)]) == ["person"], "what a first word would have said"
 
 
+def test_a_car_that_only_drove_by_is_none_that_left(monkeypatch):
+    """2026-12-22: a car on the road, a second long, was told as one that had left by the gate."""
+    from diane.observer import Verdict
+    d, _ = gate_diane(monkeypatch)
+    d.cam_info, d.cam_info_at = {"gate": {"motion_ignore": ["0,0,1,0.3333"]}}, time.time()
+    road, inside = {"name": "car", "conf": 0.84, "box": CYCLIST}, {"name": "car", "conf": 0.9, "box": CAR}
+    person = {"name": "person", "conf": 0.9, "box": CAR}
+    says = Verdict(real=True, what="vehicle", label="a car left", count=1, severity=1, confidence=0.9, reason="r",
+                   escalate=False)
+
+    def judged(still, seconds=0.0, tracks=(), v=says, light=None, going_on=False):
+        g = {"t_from": 1000.0, "t_to": 1000.0 + seconds, "going_on": going_on}
+        return d.passed_by("gate", g, v, {"site_in": still, "site_out": [], "tracks_all": list(tracks), "light": light})
+    out = judged([road])
+    assert not out.real and out.severity == 0 and out.label == "a vehicle passed by outside" and out.reason == "r"
+    assert says.real, "the observer's own answer is not changed"
+    assert not judged([road], 3.4, going_on=True).real           # so far: the event is looked at again
+    track = {"name": "car", "first": CYCLIST, "last": CAR, "alive": True}
+    for real in (judged([road, inside]), judged([road, person]), judged([]), judged([road], 7.5),
+                 judged([road], tracks=[track]), judged([road], light={"moved": 0.6}),
+                 judged([road], v=says.model_copy(update={"what": "animal"}))):
+        assert real.real and real.label == "a car left"
+    assert not judged([road, dict(inside, fixed=True)]).real     # what always stands there is no evidence
+    d.s.ground = {}
+    assert judged([road]).real                                   # a camera without a ground: as ever
+
+
 def test_a_ground_that_cannot_be_looked_at_is_said_once(monkeypatch, caplog):
     from diane import ground, sara, watch
     d = early_diane(TOML)

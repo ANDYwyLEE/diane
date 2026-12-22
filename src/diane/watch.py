@@ -702,12 +702,32 @@ class Diane:
         self.queue(cam, self.ground_event(b["from"], b["last"], b["what"], region_text(b["box"]),
                                           after_early=b["row"]), 0)
 
+    def road(self, cam: str) -> tuple:
+        """A camera's ground inside its entrance and what lies outside (Sara's ignored regions); (None, []) where
+        one of them is not set."""
+        corners = self.s.ground.get(cam)
+        ignored = [r for r in map(parse_region, self.info(cam).get("motion_ignore") or []) if r] if corners else []
+        return (corners, ignored) if ignored else (None, [])
+
+    def passed_by(self, cam: str, g: dict, v, vis: dict):
+        """The observer's verdict; "a vehicle" of a look that had one on the road alone is none of this site's
+        (ground.passed). An event that goes on is looked at again: what then comes in is found by the next look."""
+        corners, ignored = self.road(cam)
+        if (not corners or not v.real or v.what != "vehicle"
+                or not (g.get("going_on") or g["t_to"] - g["t_from"] <= ground.PASSED_S)
+                or travelling_light(vis.get("light"))
+                or not ground.passed(vis["site_in"] + vis["site_out"], vis["tracks_all"], corners, ignored)):
+            return v
+        log.info("%s %s: the vehicle was on the road outside alone (%s)", cam,
+                 time.strftime("%H:%M:%S", time.localtime(g["t_from"])), v.label)
+        return v.model_copy(update={"real": False, "severity": 0, "count": 0, "escalate": False,
+                                    "label": words.w("passed_by", self.s.language)})
+
     def leave_out(self, cam: str, vis: dict) -> list[str]:
         """On a camera with a ground of its own: what stayed outside for the whole of a look (a cyclist on the road
         behind the gate) is no evidence of it. Taken out of the trackers' and the still's findings; its names."""
-        corners = self.s.ground.get(cam)
-        ignored = [r for r in map(parse_region, self.info(cam).get("motion_ignore") or []) if r] if corners else []
-        if not ignored:
+        corners, ignored = self.road(cam)
+        if not corners:
             return []
         gone = []
         for key in ("general", "open", "own"):
@@ -896,6 +916,7 @@ class Diane:
             if self.outage.on:                  # nobody answers now: asked again when somebody does
                 raise outage.Away("the observer gives no answer now")
             v, r = judge(self.observer, content)
+            v = self.passed_by(cam, g, v, vis)
         except llm.AskError as e:
             self.ledger.add_spend(e.model or self.observer.name, "triage", e.usage, e.cost)
             if not e.later:
