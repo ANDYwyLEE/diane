@@ -1039,7 +1039,9 @@ AGO = re.compile(r"-\d+(?:\.\d+)?[a-z]*")       # a time ago: -30m, -2h, -3d
 
 def time_values(argv: list[str]) -> list[str]:
     """`--since -2h` as `--since=-2h`: argparse before Python 3.14 takes a value that begins with `-` for an option
-    and refuses the line."""
+    and refuses the line. The words of a site's own tool (`diane site NAME ...`) are the tool's: they stay."""
+    if argv[:1] == ["site"]:
+        return list(argv)
     out, i = [], 0
     while i < len(argv):
         if argv[i] == "--since" and i + 1 < len(argv) and AGO.fullmatch(argv[i + 1]):

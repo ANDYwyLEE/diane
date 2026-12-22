@@ -199,12 +199,14 @@ def test_a_sites_own_tools_live_outside_the_repository_and_run_through_diane_sit
     assert [t["name"] for t in json.loads(diane_cmd("site", "--json").stdout)["tools"]] == ["gone", "lamp", "slow"]
     ran = diane_cmd("site", "lamp", "on", "--why", "a guest came down", "--json")
     assert ran.returncode == 0 and ran.stdout.strip() == "lamp on --why a guest came down --json", "its own arguments"
+    ran = diane_cmd("site", "lamp", "--since", "-1h", "--limit", "5")
+    assert ran.stdout.strip() == "lamp --since -1h --limit 5", "a time ago is the tool's word too, not joined for ours"
     assert diane_cmd("site", "lamp", "fail").returncode == 3
     assert diane_cmd("site", "slow").returncode == 124 and diane_cmd("site", "gone").returncode == 127
     bad = diane_cmd("site", "door")
     assert bad.returncode == 1 and "this site has no tool 'door': it has gone, lamp, slow" in bad.stderr
     log = [json.loads(ln) for ln in (config.DATA / "site-tools.jsonl").read_text(encoding="utf-8").splitlines()]
-    assert [(r["tool"], r["exit"]) for r in log] == [("lamp", 0), ("lamp", 3), ("slow", 124), ("gone", 127)]
+    assert [(r["tool"], r["exit"]) for r in log] == [("lamp", 0), ("lamp", 0), ("lamp", 3), ("slow", 124), ("gone", 127)]
     assert log[0]["args"] == ["on", "--why", "a guest came down", "--json"] and log[0]["seconds"] < 5
     assert "this site's own tools: diane site gone; diane site lamp (the hall lamp" in diane_cmd("now").stdout
     (site / "site.toml").write_text("[tools.x]\nabout = 'no run'\n", encoding="utf-8")
