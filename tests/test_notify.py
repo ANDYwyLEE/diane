@@ -420,6 +420,54 @@ def test_429_is_tried_once_more_after_retry_after(tmp_path, stub, token):
     assert sleeps == [3, notify.RETRY_CAP_S]                               # capped, and only once
 
 
+def test_a_call_cut_before_it_was_out_is_tried_once_more_at_once(tmp_path, stub, token, monkeypatch, caplog):
+    """Telegram's side resets a connection now and then while the line is fine (the first site: about twenty a day);
+    a first word to the owner met one (2026-12-22), and a first word is sent once and not kept."""
+    import socket
+    import urllib.error
+    import urllib.request
+    caplog.set_level(logging.INFO, logger="diane")
+    real, fails, tries = urllib.request.urlopen, [], []
+
+    def urlopen(req, timeout=None):
+        tries.append(req.full_url)
+        if fails:
+            raise fails.pop(0)
+        return real(req, timeout=timeout)
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    sleeps = []
+    n = Notifier({"channels": [tg(stub)]}, tmp_path / "state", sleep=sleeps.append)
+    said = Item("first", "hall", "Hall: a person, just now.", said=True, picture=pic(tmp_path, "a.jpg"))
+
+    def reset():
+        return urllib.error.URLError(ConnectionResetError(104, "Connection reset by peer"))
+    fails.append(reset())
+    assert n.send_only(["owner"], said) == {"owner": "sent"}
+    assert stub.methods() == ["sendPhoto"] and len(tries) == 2 and sleeps == []
+    assert "sendPhoto: no connection: [Errno 104] Connection reset by peer; once more" in caplog.text
+    # cut twice: it did not go out, as before (what is kept for a connection is kept: Notifier.late)
+    fails[:] = [reset(), reset()]
+    assert n.send_only(["owner"], said) == {
+        "owner": "error: sendPhoto: no connection: [Errno 104] Connection reset by peer"}
+    assert len(tries) == 4 and len(stub.calls) == 1
+    fails[:] = [reset(), reset()]
+    assert n.send(Item("incident", "gate", "Someone", severity=3, t_start=at(12)), now=at(12)) == {"owner": "held"}
+    # no line at all (no name, nobody listens, no route): once, the answer is the same a moment later
+    for gone in (socket.gaierror(-3, "Temporary failure in name resolution"),
+                 ConnectionRefusedError(111, "Connection refused"), OSError(101, "Network is unreachable"),
+                 TimeoutError("timed out")):
+        tries.clear()
+        fails[:] = [urllib.error.URLError(gone)]
+        assert n.send_only(["owner"], said)["owner"].startswith("error: sendPhoto: no connection: ")
+        assert len(tries) == 1
+    # cut while the answer was read: the message may be out, and is not sent twice
+    tries.clear()
+    fails[:] = [ConnectionResetError(104, "Connection reset by peer")]
+    assert n.send_only(["owner"], said) == {"owner": "error: sendPhoto: [Errno 104] Connection reset by peer"}
+    assert len(tries) == 1 and len(stub.calls) == 1
+    assert TOKEN not in caplog.text and TOKEN.split(":")[1] not in caplog.text
+
+
 HOOK = """\
 import sys
 data = sys.stdin.buffer.read()

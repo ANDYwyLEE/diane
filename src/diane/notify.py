@@ -103,6 +103,7 @@ PART_OUT = "after a part went out"     # a NotifyError's head when a message in 
 class NotifyError(Exception):
     """A channel could not deliver; the message is the short reason shown after "error: "."""
     unreached = False           # there was no connection: it surely did not go out
+    cut = False                 # ... because the other side closed it while the request went out (_api: once more)
 
 
 class Disabled(Exception):
@@ -379,6 +380,7 @@ def _post(url: str, body: bytes, ctype: str, timeout: float, method: str,
         if isinstance(e, urllib.error.URLError):     # it never got there whole; a read that fails is no URLError
             err = NotifyError(mask(f"{method}: no connection: {reason}")[:200])
             err.unreached = True
+            err.cut = isinstance(reason, ConnectionError) and not isinstance(reason, ConnectionRefusedError)
             raise err from None
         raise NotifyError(mask(f"{method}: {reason}")[:200]) from None
 
@@ -387,7 +389,10 @@ def _api(api_base: str, token: str, method: str, *, payload: dict | None = None,
          files: dict | None = None, timeout: float = HTTP_TIMEOUT_S,
          sleep: Callable[[float], None] = time.sleep):
     """One Bot API call; its result, or NotifyError. A 429 or 5xx is tried once more, after Telegram's
-    retry_after (at most RETRY_CAP_S)."""
+    retry_after (at most RETRY_CAP_S). So is, at once, a call whose connection was cut before the request was out
+    (NotifyError.cut): it cannot have arrived, so nothing goes twice. At the first site Telegram's side reset
+    about twenty connections a day while the line itself was fine, and in three days two of them met a first
+    word to the owner, which is sent once and not kept."""
     mask = _masker(token)
     url = f"{api_base.rstrip('/')}/bot{token}/{method}"
     if files is not None:
@@ -395,7 +400,13 @@ def _api(api_base: str, token: str, method: str, *, payload: dict | None = None,
     else:
         body, ctype = json.dumps(payload or {}, ensure_ascii=False).encode("utf-8"), "application/json"
     for attempt in (0, 1):
-        status, after, raw = _post(url, body, ctype, timeout, method, mask)
+        try:
+            status, after, raw = _post(url, body, ctype, timeout, method, mask)
+        except NotifyError as e:
+            if attempt == 0 and e.cut:
+                log.info("notify: %s; once more", e)
+                continue
+            raise
         try:
             answer = json.loads(raw)
         except ValueError:
