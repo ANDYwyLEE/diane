@@ -2444,6 +2444,32 @@ def test_an_event_that_goes_on_is_looked_at_again_until_a_look_finds_the_thing(t
     config.reload()
 
 
+def test_a_camera_that_goes_first_is_looked_at_again_while_others_wait(monkeypatch):
+    """While looks waited no event was looked at again, at a reception the operator listens to neither, though its
+    requests stand before the others' in line: 18 events in a minute, and the first word of a man who came in 5 s
+    after an event's begin went 45 s after it."""
+    import threading
+    from diane import attention, sara
+    timers = []
+    monkeypatch.setattr(threading, "Timer", lambda wait, fn, args=(): timers.append(args) or
+                        type("T", (), {"start": lambda self: None, "daemon": True})())
+    d = early_diane()
+    d.vision = type("V", (), {"enabled": True, "waiting": lambda self: 4, "in_line": lambda self: 0.0})()
+    attention.add(d.ledger, "hear", ["door"], ["person"], ["start"])
+    monkeypatch.setattr(sara, "so_far", lambda cam, t: {"found_by": "both", "region": "0.5,0.2,0.2,0.3",
+                                                       "region_at": {"t": t + 5, "time": "x"}, "seconds": 7.0})
+    d.ready.put("pond")                                      # (all the workers are at work)
+    t = round(time.time() - 9, 3)
+    ev = {"kind": "motion", "state": "begin", "t": t, "from": {"t": t, "time": "x"}, "found_by": "pictures",
+          "region": "0.1,0.1,0.5,0.5", "region_at": {"t": t, "time": "x"}}
+    for cam, rows in (("door", 1), ("hens", 0)):
+        d.running[cam] = {"from": t, "ev": ev, "row": 1, "to": t + 3, "seen": set(), "known": False, "looking": {},
+                          "due": None}
+        d.early(cam, t, False, False, 1)
+        assert len(d.pending[cam]) == rows, cam
+        assert timers.pop() == (cam, t, False, False, 2) and not timers, "the next one is armed either way"
+
+
 def test_sara_says_what_it_knows_so_far_of_an_event_that_goes_on(monkeypatch):
     from diane import sara
     seen = []

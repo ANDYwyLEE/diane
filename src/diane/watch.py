@@ -493,8 +493,8 @@ class Diane:
         shown = known = None
         with self.policy_lock:
             pc = self.policy.camera(cam)
-        if nth and (self.ready.qsize() or self.vision.waiting() > 1):     # looks wait: no work of this kind now
-            return later()
+        if nth and not self.goes_first(cam) and (self.ready.qsize() or self.vision.waiting() > 1):
+            return later()                            # looks wait: no work of this kind now
         if nth:
             try:
                 known = sara.so_far(cam, t)
@@ -564,7 +564,11 @@ class Diane:
         looks waited up to 25 minutes. So since the noon of 2026-12-21: while a look of the event is under way, one
         goes beside it only when that look's local models are done and had nothing (a light went on; the observer
         is still asked): else the next look waits for its end (Diane.looked). None while cameras wait for a worker,
-        and one whose event ended before its turn costs no local model (Diane.look)."""
+        and one whose event ended before its turn costs no local model (Diane.look). A camera whose looks go before
+        the others' (goes_first) does not stand back for them here either: on a sunny afternoon with 18 events a
+        minute a reception's looks at 9 and 18 s of an event were left out while hens and a stable waited, the next
+        came at 35 s, and the first word of a man who was in the picture from the fifth second went after 45 s; the
+        trackers have him surely in the stretch of the look at 9 s."""
         if not self.vision.enabled:
             return
         age = time.time() - t

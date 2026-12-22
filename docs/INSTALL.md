@@ -154,9 +154,11 @@ says what is wrong). `[watch]` says which cameras, `[site]` holds the rest:
   and a person at 8 s. These looks are the local models' alone and cost nothing: the observer is asked only when
   they have something that the event's looks before had not (a thing that moved, a person or a vehicle followed
   surely). While a look of the event is under way, another goes beside it only when the local models had nothing in
-  that one, and none goes while cameras wait for their look (a busy computer). The ledger keeps each as an event row with `"look_again": N` in its record; one with nothing new has
-  the status `same` and is not counted among a camera's events. It needs the local models, and for the event's
-  place by now the same Sara as above.
+  that one, and none goes while cameras wait for their look (a busy computer), except at a camera whose looks go
+  before the others' (one with a `[watch.ground]`, or one the operator asked to hear of: `diane hear`). The ledger
+  keeps each as an event row with `"look_again": N` in its record; one with nothing new has the status `same` and is
+  not counted among a camera's events. It needs the local models, and for the event's place by now the same Sara as
+  above.
 - `[watch.ground]`: for a camera that looks out through an entrance onto a road. Where Sara's motion is left out for
   the road's sake (`--motion-ignore`), a car that has come in and waits just inside is left out as well: the two lie
   in the same part of the picture. Name the ground inside by its corners (`gate = "0.66,0.30 0.98,0.30 0.98,0.40
