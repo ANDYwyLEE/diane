@@ -101,6 +101,9 @@ morning, tell me"): look at `picture_small`, `sara look ID` for the scene now, a
 `diane send --channel NAME "..."`; where no order applies, take it in and wait again. Undo what you said if the
 observer's item says it was not so.
 
+A first word's picture shows one, the surest; how many are there is read from a sheet of the whole room or the
+episode's picture before saying it.
+
 ## Knowing the situation
 
 A detection is not the point; the situation is: what goes on, what led to it, what will come of it. Read each item
