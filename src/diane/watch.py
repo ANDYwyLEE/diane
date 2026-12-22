@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import (asks, attention, chat, config, ground, llm, media, notify, outage, report, sara, saracfg, session, sitetools,
@@ -66,6 +67,9 @@ LONG_CLIP_S = 30.0        # the clip of an event this long goes to the second vi
 TRACK_FRAMES = 3000       # the trackers follow this many pictures of a clip (its first 5 minutes) and no more
 THERE_CONF = 0.4          # the general model's confidence from which somebody counts as there (Diane.there)
 BEFORE_S = 3.0            # whether somebody was there before an event is asked of the picture this long before it
+BACK_STEP_S = 15.0        # and whether nobody was there all the time before, of a picture every so long ...
+BACK_LOOKS = 12           # ... at most this many of them (a longer time: further apart)
+BACK_SEEN = 2             # somebody in this many of them was not away (one alone can be a coat on a chair)
 GROUND_RETRY_S = 30.0     # a look at the ground that failed (the camera is off) is tried again after this
 TALK_LINES = 12           # an episode's end is given this many of the newest lines said in the chats that were told
 TALK_CHARS = 300          # of it, and this much of each
@@ -1014,8 +1018,24 @@ class Diane:
         "now"): [{"what": person or vehicle, "conf"}], the surest first, one for each thing."""
         sara.look_still(cam, at, path, width=1280)
         found = [{"what": ground.kind_of(d["name"]), "conf": round(float(d["conf"]), 2)}
-                 for d in self.vision.detect(path, "general") if d["conf"] >= THERE_CONF]
+                 for d in self.vision.detect(path, "general", first=True) if d["conf"] >= THERE_CONF]
         return sorted((f for f in found if f["what"]), key=lambda f: -f["conf"])
+
+    def seen_between(self, cam: str, kind: str, a: float, b: float) -> tuple[dict[float, bool], str]:
+        """Whether one of that kind is in the camera's pictures from a to b, the newest at b and one every BACK_STEP_S
+        before it: {moment: seen} without the moments that could not be asked, and why not. All at once: nine
+        pictures and the model's word on them take about half a second."""
+        step = max(BACK_STEP_S, (b - a) / (BACK_LOOKS - 1))
+        moments, failed = [b - i * step for i in range(int(max(0.0, b - a) / step + 1e-6) + 1)], ""
+        with tempfile.TemporaryDirectory(prefix="diane-before-") as d, ThreadPoolExecutor(len(moments)) as pool:
+            asked = [(t, pool.submit(self.there, cam, t, Path(d) / f"before-{i}.jpg")) for i, t in enumerate(moments)]
+            out = {}
+            for t, f in asked:
+                try:
+                    out[t] = any(x["what"] == kind for x in f.result())
+                except Exception as e:                # (its moment is out of Sara's memory)
+                    failed = str(e)[:120]
+        return out, failed
 
     def awaited(self, cam: str, at: float) -> bool:
         """Whether the operator waits to hear who comes back to this camera, and nobody of that kind is there now."""
@@ -1030,7 +1050,12 @@ class Diane:
         The time between two looks that had a person is not enough: whoever sits still makes no event, and moves
         again after minutes. So the picture BEFORE_S before the event is asked: somebody there already was never
         away. (That evening: nobody in the pictures before the three returns, a person at 0.53 to 0.89 in all six
-        before somebody seated moved.)"""
+        before somebody seated moved.)
+        Nor do the looks know all of the time between: an event that goes on for minutes is looked at after its end,
+        and "nobody was there for 139 s" was said of a desk where three people had stood through all but the last 20
+        of them (their event waited in line; the one who stayed sat behind the desk, a head's top in the picture 3 s
+        before). So the pictures of the rule's whole time are asked (Diane.seen_between), and what is told is that
+        nobody was seen."""
         kinds, now, clip = sure_of(vis["tracks_all"]), time.time(), vis.get("clip_from")
         came: dict[str, float] = {}               # kind -> when this look first had one, and last
         left: dict[str, float] = {}
@@ -1051,13 +1076,17 @@ class Diane:
             if (gap is None or nobody < gap or kind not in self.what_of(ep["id"])
                     or now - self.first_denied.get(cam, 0.0) < FIRST_AGAIN_S):
                 continue
-            try:
-                with tempfile.TemporaryDirectory(prefix="diane-before-") as d:
-                    before = self.there(cam, g["t_from"] - BEFORE_S, Path(d) / "before.jpg")
-            except Exception as e:                    # (its moment is out of Sara's memory: the looks' word alone)
-                log.info("back %s: the picture before the event could not be asked (%s)", cam, str(e)[:120])
-                before = []
-            if any(b["what"] == kind for b in before):
+            last = g["t_from"] - BEFORE_S
+            before, failed = self.seen_between(cam, kind, min(last, came[kind] - gap), last)
+            if failed:                                # (nothing left to ask: the looks' word alone)
+                log.info("back %s: %s of the pictures before the event could be asked (%s)", cam,
+                         len(before) or "none", failed)
+            seen = [t for t, yes in before.items() if yes]
+            if before.get(last) or len(seen) >= BACK_SEEN:
+                with self.first_lock:
+                    self.seen_at[(cam, kind)] = max(self.seen_at.get((cam, kind), 0.0), *seen)
+                log.info("back %s: no, a %s was there %.0f s before (in %d of %d pictures)", cam, kind,
+                         came[kind] - max(seen), len(seen), len(before))
                 continue
             with self.first_lock:
                 att = self.attention.decide(cam, kind, "back", False, now)
@@ -1067,11 +1096,16 @@ class Diane:
             picture = best if best and Path(best).exists() else str(vis["full"]) if vis["full"] else None
             after = now - g["t_from"]
             line = (f"first word: {cam}: a {kind} is back, just now ({after:.0f} s after the event's start), by the local "
-                    f"object models; nobody was there for {nobody:.0f} s, and episode {ep['id']} is still open."
+                    f"object models; the looks saw none for {nobody:.0f} s"
+                    + (f", nor did {len(before) - len(seen)} of {len(before)} pictures of the last "
+                       f"{came[kind] - min(before):.0f} s" if before else "")
+                    + f" (who sits hidden is not seen), and episode {ep['id']} is still open."
                     + (f" Picture: {picture}." if picture else "") + self.att_words(att) + " Nothing is asked.")
             item = wake.first_item(cam, self.info(cam), g["t_from"], kind, "local models", after, picture, lead,
-                                   episode=ep["id"], att=att, back={"last": was[kind], "nobody_s": nobody})
-            log.info("back %s: %s, %.1f s after the start, nobody for %.0f s", cam, kind, after, nobody)
+                                   episode=ep["id"], att=att, back={"last": was[kind], "nobody_s": nobody,
+                                                                    "pictures": len(before), "seen_in": len(seen)})
+            log.info("back %s: %s, %.1f s after the start, nobody seen for %.0f s (in %d of %d pictures)", cam, kind,
+                     after, nobody, len(seen), len(before))
             threading.Thread(target=self.first_to_agent, args=(line, item), name="back", daemon=True).start()
             return item
         return None

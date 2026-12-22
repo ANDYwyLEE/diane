@@ -296,7 +296,7 @@ def test_who_comes_back_to_an_empty_room_is_told_and_who_sat_still_is_not(monkey
     ep = {"id": 7, "family": "real"}
     before, asked, told = [[]], [], []
     monkeypatch.setattr(sara, "look_still", lambda cam, at, path, zoom=None, width=0: asked.append(at))
-    d.vision = type("V", (), {"enabled": True, "detect": lambda self, path, model: before[0]})()
+    d.vision = type("V", (), {"enabled": True, "detect": lambda self, path, model, first=False: before[0]})()
     d.what_of = lambda eid: ["person"]
     d.first_to_agent = lambda line, item: told.append((line, item)) or item
 
@@ -313,19 +313,24 @@ def test_who_comes_back_to_an_empty_room_is_told_and_who_sat_still_is_not(monkey
     assert look(t + 60, t + 60, t + 70) is None and not asked, "away for 50 s"
     # the event began with the light, 119 s after they left; they are in the picture 14 s later
     item = look(t + 189, t + 203, t + 215)
-    assert asked == [t + 186] and item["kind"] == "first_word" and item["back"]["nobody_s"] == 133
+    # (the picture 3 s before the event and one every 15 s through the rule's two minutes)
+    assert sorted(asked) == pytest.approx([t + 186 - 15 * i for i in range(6, -1, -1)])
+    assert item["kind"] == "first_word" and item["back"]["nobody_s"] == 133
+    assert (item["back"]["pictures"], item["back"]["seen_in"]) == (7, 0)
     assert item["back"]["last_seen"]["t"] == pytest.approx(t + 70, abs=0.01) and item["episode_id"] == 7
     assert item["asked"][0]["why"] == "the lamps" and item["what"] == "person"
     for _ in range(100):
         if told:
             break
         time.sleep(0.01)
-    assert "a person is back" in told[0][0] and "nobody was there for 133 s" in told[0][0]
+    assert "a person is back" in told[0][0]
+    assert "the looks saw none for 133 s, nor did 7 of 7 pictures of the last 107 s" in told[0][0]
+    asked.clear()
     # the look at the whole event, longer than the rule's time: they were in it all along
-    assert look(t + 189, t + 203, t + 400) is None and len(asked) == 1
+    assert look(t + 189, t + 203, t + 400) is None and not asked
     # seated and still for three minutes, then a move: the picture before it shows them
     before[0] = [{"name": "person", "conf": 0.53, "box": [0, 0, 0.1, 0.1]}]
-    assert look(t + 580, t + 580, t + 584) is None and len(asked) == 2
+    assert look(t + 580, t + 580, t + 584) is None and asked
     before[0] = []
     # not surely seen: nobody is told, and they count as there; an episode of false causes, or a first one: not here
     assert look(t + 800, t + 800, t + 805, conf=0.5) is None and not d.awaited("hall", t + 900)
@@ -333,6 +338,50 @@ def test_who_comes_back_to_an_empty_room_is_told_and_who_sat_still_is_not(monkey
     assert look(t + 1200, t + 1200, t + 1205, ep=None) is None and len(told) == 1
     d.what_of = lambda eid: ["vehicle"]
     assert look(t + 1400, t + 1400, t + 1405) is None, "the episode's first person is the first word's"
+
+
+def test_who_was_there_while_their_event_waited_for_its_look_is_not_back(monkeypatch, tmp_path):
+    """A desk by day (2026-12-22): three people stood at it for two minutes, an event that went on and was looked at
+    after its end; a new event was looked at first, and "nobody was there for 139 s" was said. The one who had stayed
+    sat behind the desk, seen by no model in the picture 3 s before."""
+    from diane import attention, sara
+    from test_core import early_diane
+    d = early_diane()
+    t = time.time() - 1000
+    d.began, d.info = t - 5000, lambda cam: {"name": "Hall"}
+    there, told, asked = [], [], []
+
+    def look_still(cam, at, path, zoom=None, width=0):
+        if at < t - 60:
+            raise RuntimeError("out of the camera's memory")
+        asked.append(at)
+        Path(path).write_text(json.dumps([{"name": "person", "conf": 0.9, "box": [0, 0, 0.1, 0.1]}]
+                                         if any(a <= at <= b for a, b in there) else []))
+    monkeypatch.setattr(sara, "look_still", look_still)
+    d.vision = type("V", (), {"enabled": True,
+                              "detect": lambda self, path, model, first=False: json.loads(Path(path).read_text())})()
+    d.what_of = lambda eid: ["person"]
+    d.first_to_agent = lambda line, item: told.append(line) or item
+    attention.add(d.ledger, "hear", ["hall"], ["person"], ["start", "back"], gap=120)
+
+    def look(at):
+        tr = {"name": "person", "frames": 30, "conf": 0.9, "first": [0.1, 0.2, 0.1, 0.4], "last": [0.5, 0.2, 0.1, 0.4],
+              "moved": 0.4, "alive": True, "t0": 0.0, "t1": 3.0}
+        asked.clear()
+        return d.came_back("hall", {"t_from": at, "t_to": at + 3}, {"tracks_all": [tr], "clip_from": at, "full": None},
+                           1, {"id": 7, "family": "real"})
+    d.seen_at[("hall", "person")] = t + 3.0             # the early look at that event; it goes on
+    there.append((t, t + 119))
+    assert look(t + 139) is None and len(asked) == 8, "they stood there until 20 s before"
+    assert d.seen_at[("hall", "person")] == t + 142
+    # one picture alone does not say so (a coat on a chair): told, with that
+    there[:] = [(t + 235, t + 240)]
+    item = look(t + 300)
+    assert item["back"]["nobody_s"] == 158 and (item["back"]["pictures"], item["back"]["seen_in"]) == (8, 1)
+    # nothing left to ask in Sara's memory: the looks' word alone
+    d.seen_at.clear()
+    item = look(t - 500)
+    assert (item["back"]["pictures"], item["back"]["seen_in"]) == (0, 0) and not asked
 
 
 def test_a_reminder_looks_at_its_moment_and_says_who_is_there(monkeypatch):
@@ -348,7 +397,7 @@ def test_a_reminder_looks_at_its_moment_and_says_who_is_there(monkeypatch):
         path.write_bytes(b"x")
     monkeypatch.setattr(sara, "look_still", still)
     d.stop = type("Stop", (), {"wait": lambda self, s: False, "is_set": lambda self: False})()
-    d.vision = type("V", (), {"enabled": True, "detect": lambda self, path, model: [
+    d.vision = type("V", (), {"enabled": True, "detect": lambda self, path, model, first=False: [
         {"name": n, "conf": c, "box": [0, 0, 0.1, 0.1]} for n, c in shows.pop(0)]})()
     d.first_to_agent = lambda line, item: told.append(line) or item
 

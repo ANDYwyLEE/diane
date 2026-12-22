@@ -340,11 +340,13 @@ def first_item(camera: str, info: dict | None, t_from: float, what: str, by: str
     models were not sure) or, with `update_of`, on what the local models said (`verdict.real` false: it was not
     so). `usual`: on how many of the days the ledger knows such a thing began at this camera within half an hour
     of this time of day (days 0: never). `back`: this one came back while the camera's episode is still open, the
-    agent's own rule asked for it (`diane hear --back`): when one was last seen there and how long nobody was; null
-    for an episode's first. Nothing is asked: what to do with it is the agent's, by the owner's standing orders."""
+    agent's own rule asked for it (`diane hear --back`): when one was last seen there, how long the looks saw nobody,
+    how many pictures of that time were asked and in how many of them one was; null for an episode's first. Nothing
+    is asked: what to do with it is the agent's, by the owner's standing orders."""
     item = _base("first_word", camera, info, t_from)
     item.update({
-        "back": back and {"last_seen": moment(back["last"]), "nobody_s": round(back["nobody_s"])},
+        "back": back and {"last_seen": moment(back["last"]), "nobody_s": round(back["nobody_s"]),
+                          "pictures": back["pictures"], "seen_in": back["seen_in"]},
         "update_of": update_of, "event": event, "look_id": look, "episode_id": episode,
         "what": what, "by": by, "seconds_after_start": round(float(after_s), 1), "verdict": verdict,
         "why": why("first_word"), "usual": usual,

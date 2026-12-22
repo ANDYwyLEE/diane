@@ -124,7 +124,7 @@ get it), `skill` (the path of the skill file, when the checkout has it), `needs_
 | `asked`, `expected`, `held` | `first_word`, `episode`, `site_event` | the agent's own rules that asked for this item (`[{"id", "mode", "why"}]`: `diane hear`, `diane expect`); whether it had said this would happen; how many like it its pace held back before this one |
 | `usual` | `first_word` | `{"days", "of_days", "usually_at", "usually_seconds"}`: on how many of the days the ledger knows (at most 14) such a thing began at this camera within half an hour of this time of day; `days` 0: never; null: no earlier day is known |
 | `attention` | `note` | a rule of the agent's own whose time is over: `{"id", "mode", "outcome", "cameras", "what", "moments", "held", "last", "from", "until", "why"}`; `outcome` `over` (a quiet or a pace that held `held` items back) or `missed` (an expectation that did not happen) |
-| `back` | `first_word` | `null` for an episode's first; else somebody came back while the episode is open, and the agent's own rule asked for it (`diane hear --back`): `{"last_seen", "nobody_s"}`, when one was last seen there and for how long nobody was |
+| `back` | `first_word` | `null` for an episode's first; else somebody came back while the episode is open, and the agent's own rule asked for it (`diane hear --back`): `{"last_seen", "nobody_s", "pictures", "seen_in"}`, when a look last saw one there and for how long none did; how many pictures of the rule's time before were asked for one, and in how many one was (0, or 1 that may be a mistake). Not seen is not the same as not there: whoever sits hidden behind a desk is in no picture |
 | `reminder` | `note` | the moment of a `diane remind`: `{"id", "outcome", "there", "what", "for", "set", "why"}`; `outcome` `there` (`there`: what the local models see now, `[{"what", "conf"}]`), `nobody`, or `unknown` (the camera or the models gave nothing); with a `picture` of that moment |
 | `doubt` | `note` | an episode was told as the agent decided one of its looks, although the stills across it speak against that: `{"decided", "against"}` (the decision's label; what the operator's model sees), with `episode_id`, `look_id` and `if_you_disagree` |
 | `outage` | `note` | the models could not be reached and what waited is judged now: `{"from", "until", "minutes", "why", "looks": {"judged", "counted", "lost", "over_budget"}, "real", "site_events", "passed_over", "episodes": [{"episode_id", "camera", "place", "at", "until", "severity", "events", "looks", "label", "report", "picture", "clip"}]}` (the 30 that weigh most, by time) |
@@ -189,8 +189,9 @@ with the situation):
   most one item per that long from a camera; the others are counted and the next item says how many (`held`).
   `--follow`: whether the observer's verdict comes after a first word. `--back`: an episode of a room stays open while
   people come and go, and only its first person is a first word; with it, one who appears after nobody was there for
-  that long is told too (`back`; persons and vehicles, by the local models). Whoever sat still and moves again is not:
-  the picture 3 s before the event is asked. On a camera the site's rule names already,
+  that long is told too (`back`; persons and vehicles, by the local models). Whoever sat still and moves again is not,
+  nor who was there while an event waited for its look: the picture 3 s before the event and one every 15 s through
+  that time are asked. On a camera the site's rule names already,
   such a rule sets the pace. `diane hear --drop N` ends rule N.
 - `diane quiet CAMERA [--what ...] [--for 40m | --until 10:00] [--keep-end] [--why "..."]`: nothing of that from
   that camera reaches the agent for that long (people's channels are not touched); what was held back is counted,
