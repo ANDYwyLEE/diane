@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import (asks, attention, chat, config, ground, llm, media, notify, outage, report, sara, saracfg, session, sitetools,
-               translate, wake, words)
+               standstill, translate, wake, words)
 from .episodes import Episodes, plain_label, seen_names
 from .detector import (FIXED_WINDOW_S, Vision, alive, anything_found, default_vocab, fixed_names, mark_fixed,
                        light_words, split_by_region, summary, sure_of, track_summary, track_zoom, travelling_light,
@@ -123,6 +123,8 @@ FEED_OLD_S = 600.0              # an event of a site's feed older than this is k
 
 
 class Diane:
+    stood = None                           # (standstill.Standstill, set at the start of a watcher that asks models)
+
     def __init__(self, dry: bool = False):
         self.s = config.current()
         self.ledger = Ledger()
@@ -132,6 +134,7 @@ class Diane:
         if self.observer is not None and self.observer.provider == "claude-code" and self.observer.timeout is None:
             self.observer.timeout = outage.OBSERVER_WAIT_S
         self.outage = outage.Outage(self)       # looks wait while the observer cannot be reached
+        self.stood = None if dry else standstill.Standstill(self)       # whether Diane was away before this start
         self.vision = Vision()
         self.episodes = Episodes(self.ledger)
         if self.episodes.left:
@@ -964,6 +967,8 @@ class Diane:
         now = time.time()
         if self.dry or not (self.notifier.first or self.attention.any(now)):
             return None
+        if self.stood is not None and self.stood.covers(g["t_from"]):
+            return None                          # it was while Diane stood still: "just now" would be wrong
         kinds = sure_of(vis["tracks_all"])
         if kinds and ep is not None and ep["family"] == "real":
             had = self.what_of(ep["id"])
@@ -1919,14 +1924,28 @@ class Diane:
             tmp.write_text(json.dumps({**llm.QUOTA, "used": llm.quota_used()}), encoding="utf-8")
             tmp.replace(config.DATA / "quota.json")
 
+    def close_over(self) -> None:
+        """The episodes that are over, each told; after a standstill all of them in one message, when the looks at
+        what was missed are done (src/diane/standstill.py)."""
+        stood = self.stood if self.stood is not None and self.stood.on else None
+        if stood is not None and not stood.settled():
+            return
+        gaps = {cam: self.policy.camera(cam).get("episode_gap_s", 300) for cam, _ in list(self.episodes.open)}
+        over = self.episodes.due(gaps=gaps)
+        if stood is not None:
+            stood.tell(over)
+            return
+        for ep in over:
+            try:
+                self.tell(ep)
+            except Exception as e:
+                log.exception("episode %s: %s", ep["id"], e)
+            if self.stood is not None:
+                self.stood.alive()                        # (each may wait for the operator's model)
+
     def closer(self) -> None:
         while not self.stop.wait(20):
-            gaps = {cam: self.policy.camera(cam).get("episode_gap_s", 300) for cam, _ in list(self.episodes.open)}
-            for ep in self.episodes.due(gaps=gaps):
-                try:
-                    self.tell(ep)
-                except Exception as e:
-                    log.exception("episode %s: %s", ep["id"], e)
+            self.close_over()
             self.storms()
             try:
                 self.attention_over()
@@ -1934,6 +1953,8 @@ class Diane:
                     self.session.maybe_compact()                # every turn re-reads the whole context
                 self.notifier.tick()                         # the morning digest of what was held overnight
                 self.save_quota()
+                if self.stood is not None and not self.stood.on:       # (a stop before it was told: told next time)
+                    self.stood.alive()
                 today = time.strftime("%Y-%m-%d")
                 if today != self.pruned_day:
                     self.pruned_day = today
@@ -2029,7 +2050,9 @@ class Diane:
             log.warning("episode %s: the talk since it was told: %s", eid, e)
         return [ln for _, ln in sorted(lines)[-TALK_LINES:]]
 
-    def tell(self, ep: dict) -> None:
+    def tell(self, ep: dict, late: bool = False) -> dict | None:
+        """An episode that is over: closed, into the report, to the operator's agent and to people. late: one of the
+        time Diane stood still; nobody hears of it here, and a real one is given back (standstill.tell)."""
         cam = ep["camera"]
         sev = self.ledger.episode_severity(ep["id"])        # the second looks stand over the first looks they checked
         label, rep, sev, urgent, sheet, cost, by, hint = (plain_label(ep), "", ep["severity"] if sev is None else sev,
@@ -2075,7 +2098,8 @@ class Diane:
             log.exception("media ep%s: %s", ep["id"], e)
         report.episode(ep, label, rep, sev, urgent, kept)
         try:
-            self.wake_episode(ep, label, rep, msg, sev, urgent, kept, sheet)
+            if not late:
+                self.wake_episode(ep, label, rep, msg, sev, urgent, kept, sheet)
         except Exception as e:
             log.exception("wake ep%s: %s", ep["id"], e)
         try:
@@ -2089,6 +2113,8 @@ class Diane:
                            "count": ep["max_count"], "report": rep, **{k: v for k, v in kept.items() if k != "look"}})
             except sara.SaraError as e:
                 log.warning("episode note %s: %s", cam, e)
+        if late:
+            return {**ep, "label": label, "report": rep, "severity": sev, "kept": kept}
         long = lasted >= self.s.timelapse_from_s and kept.get("timelapse")
         if not _end_goes(told, adds, sev):
             log.info("episode %s: its end adds nothing to what was told", ep["id"])   # one happening, one message
@@ -2211,6 +2237,7 @@ class Diane:
         threads += self.feed_threads()
         if not self.dry:
             threads.append(threading.Thread(target=self.outage.run, name="outage", daemon=True))
+            threads.append(threading.Thread(target=self.stood.missed, name="standstill", daemon=True))
             threads.append(threading.Thread(target=self.reminder, name="reminders", daemon=True))
         if self.s.ground and not self.dry:
             if self.vision.enabled:

@@ -49,6 +49,7 @@ WORDS = {
         "first_not": "Looked closer: not that. {label}", "first_failed": "I could not look closer this time.",
         "first_waits": "I cannot look closer now (no connection). I will when it is back.",
         "outage": "I could not judge what I saw from {a} to {b} (no connection). Looked at now, this happened meanwhile:",
+        "standstill": "I was interrupted from {a} to {b}. Looked at now, this happened meanwhile:",
         "chat_help": "I am Diane, I watch the cameras. Ask me in words (in a group: start with {names}, mention me "
             "or reply to one of my messages), by voice, or with a photo. Reply to an alert to ask about it or to "
             "correct me.\n/today  today's real episodes\n/look CAMERA  a picture now\n/cameras  the cameras",
@@ -84,6 +85,7 @@ WORDS = {
         "first_not": "다시 보니 아니에요. {label}", "first_failed": "이번에는 자세히 보지 못했어요.",
         "first_waits": "지금은 연결이 끊겨 자세히 볼 수 없어요. 다시 연결되면 살펴볼게요.",
         "outage": "{a}부터 {b}까지 연결이 끊겨 본 것을 판단하지 못했어요. 이제 살펴보니 그동안 이런 일이 있었어요:",
+        "standstill": "{a}부터 {b}까지 제가 멈춰 있었어요. 이제 살펴보니 그동안 이런 일이 있었어요:",
         "chat_help": "저는 카메라를 지켜보는 Diane입니다. 글, 음성, 사진으로 물어보세요(그룹에서는 {names}(으)로 "
             "시작하거나, 저를 멘션하거나, 제 메시지에 답장). 알림에 답장하면 그 사건에 대해 묻거나 바로잡을 수 "
             "있습니다.\n/today  오늘의 진짜 사건\n/look 카메라  지금 사진\n/cameras  카메라 목록",
@@ -124,6 +126,7 @@ WORDS = {
         "first_failed": "Je n'ai pas pu regarder de plus près cette fois.",
         "first_waits": "Pas de connexion : je ne peux pas regarder de plus près. Je le ferai dès son retour.",
         "outage": "De {a} à {b}, sans connexion, je n'ai pas pu juger ce que je voyais. Après examen, voici ce qui s'est passé :",
+        "standstill": "J'ai été interrompue de {a} à {b}. Après examen, voici ce qui s'est passé :",
         "chat_help": "Je suis Diane, je surveille les caméras. Posez-moi vos questions par écrit (dans un groupe : "
             "commencez par {names}, mentionnez-moi ou répondez à un de mes messages), par message vocal ou avec "
             "une photo. Répondez à une alerte pour en savoir plus.\n/today  les épisodes réels du jour\n"

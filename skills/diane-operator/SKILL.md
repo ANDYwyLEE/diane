@@ -198,6 +198,9 @@ Write the answers in your notes, in the owner's words; they are the owner's, not
   and told to nobody yet. It is past: tell the owner once, in one message with the times, by their standing orders,
   what they would have wanted to know (a person or a vehicle at an entrance, anything of severity 2 or more), and that
   the rest was quiet. Look at the pictures of what weighs most before you say it. Do not answer it as an alarm.
+- After a time in which Diane herself stood still (the machine froze, a power cut) you get one note with `standstill`:
+  treat it like `outage`. Its `from_feeds` are events you were never given; `not_looked_at` were never judged: say so
+  when the owner asks about that time, and never that it was quiet.
 - "Nobody listens for me" means your `diane wait` is not running: `diane pending` first, then start it.
 - A camera without a picture reaches you as one line (and again when it is back); whether the owner hears it is
   yours to judge. An ignored region is blind too: say so when they ask whether false alarms are handled.

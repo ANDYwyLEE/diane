@@ -296,6 +296,16 @@ Code's sign-in is in the login keychain, which only that session opens; on Windo
 session with their own rights), so a machine that should run Diane without a person logs in by itself (the
 owner's setting).
 
+### When Diane herself stood still
+
+Nothing has to be set. When the machine froze or lost its power, or the watcher was stopped or hung for two minutes
+and more, the next start makes good what it can: what Sara wrote meanwhile and Diane never took is looked at now as
+long as a camera still holds its pictures (they are in the memory of the camera's own process, so a reboot ends them),
+the happenings that are over are closed into the report under their own time, and one message tells the whole: to the
+operator's agent as a note ([WAKE.md](WAKE.md#what-a-wake-holds), `standstill`), without one to the channels, by their
+own rules. It names the site's own events that nobody was given, and says how many events could not be looked at any
+more. No first word goes out for a moment that is over. The minutes in which no camera ran are lost.
+
 ### When the internet is away
 
 Nothing has to be set. Diane notices it by a question that gets no answer: within about 5 seconds when connections

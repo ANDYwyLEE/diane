@@ -128,6 +128,7 @@ get it), `skill` (the path of the skill file, when the checkout has it), `needs_
 | `reminder` | `note` | the moment of a `diane remind`: `{"id", "outcome", "there", "what", "for", "set", "why"}`; `outcome` `there` (`there`: what the local models see now, `[{"what", "conf"}]`), `nobody`, or `unknown` (the camera or the models gave nothing); with a `picture` of that moment |
 | `doubt` | `note` | an episode was told as the agent decided one of its looks, although the stills across it speak against that: `{"decided", "against"}` (the decision's label; what the operator's model sees), with `episode_id`, `look_id` and `if_you_disagree` |
 | `outage` | `note` | the models could not be reached and what waited is judged now: `{"from", "until", "minutes", "why", "looks": {"judged", "counted", "lost", "over_budget"}, "real", "site_events", "passed_over", "episodes": [{"episode_id", "camera", "place", "at", "until", "severity", "events", "looks", "label", "report", "picture", "clip"}]}` (the 30 that weigh most, by time) |
+| `standstill` | `note` | Diane herself stood still (the machine, or the watcher) and is back: `{"from", "until", "minutes", "real", "episodes": [as in `outage`], "site_events", "from_feeds": [{"feed", "camera", "at", "what", "moment", "text"}], "not_looked_at", "without_pictures": [{"camera", "at"}]}`: what happened in that time and was told to nobody, and how many events could not be looked at any more |
 | `by`, `seconds_after_start`, `event`, `verdict` | `first_word` | who says it (`local models`, `observer`); how long after the event's start; Diane's number of the event; the observer's `real`, `what`, `label`, `reason`, `severity` (null until it has looked) |
 | `from`, `where`, `mention`, `voice`, `files` | `message` | who wrote (as Diane's people list names them), the channel or `private`, whether Diane was addressed, a transcribed voice message, the pictures' paths |
 
@@ -174,7 +175,9 @@ reported it). The first is the rule that made the wake;
   several gone within two minutes of each other come in one); `camera` is set when there is one. A note with
   `outage` comes once, after a time without the models: all that happened in it, judged now, with nothing told to
   people yet. None of it is now: whether and how people hear of it, in one message, is the agent's. First words and
-  site events of that time that nobody was given are not handed on any more (`passed_over`: how many).
+  site events of that time that nobody was given are not handed on any more (`passed_over`: how many). A note with
+  `standstill` is the same after a time in which Diane herself did not run or hung; it holds the feeds' events that
+  nobody was given (`from_feeds`), since nothing else will tell them.
 
 ## What the agent sets itself to hear
 

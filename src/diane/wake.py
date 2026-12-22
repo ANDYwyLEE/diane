@@ -306,12 +306,33 @@ def outage_item(a: float, b: float, why_: str, done: dict, shown: list, real: in
     item.update({"needs_answer": False, "answer": [], "outage": {
         "from": moment(a), "until": moment(b), "minutes": max(1, round((b - a) / 60)), "why": why_, "looks": done,
         "real": real, "site_events": site, "passed_over": passed,
-        "episodes": [{"episode_id": int(e["id"]), "camera": e["camera"], "place": place_of(info(e["camera"])),
-                      "at": moment(e["t_start"]), "until": moment(e["t_last"]), "severity": int(e["severity"]),
-                      "events": e["events"], "looks": e["looks"], "label": e["label"], "report": e["report"],
-                      "picture": existing(e["kept"].get("picture")), "clip": existing(e["kept"].get("clip"))}
-                     for e in shown]}, "more": [f"{diane()} episode N --json", f"{diane()} now"]})
+        "episodes": [_late_episode(e, info) for e in shown]}, "more": [f"{diane()} episode N --json", f"{diane()} now"]})
     return item
+
+
+def standstill_item(a: float, b: float, shown: list, real: int, site: list, sites: int, lost: list,
+                    info: Callable[[str], dict]) -> dict:
+    """Diane herself stood still from a to b (src/diane/standstill.py): a note with all that was not told. shown:
+    the real episodes (of `real`) that weigh most, by time; site: the feeds' events (of `sites`) nobody was given;
+    lost: the events whose pictures were gone."""
+    item = _base("note", None, None, b)
+    item.update({"needs_answer": False, "answer": [], "standstill": {
+        "from": moment(a), "until": moment(b), "minutes": max(1, round((b - a) / 60)), "real": real,
+        "episodes": [_late_episode(e, info) for e in shown],
+        "site_events": sites, "from_feeds": [{"feed": r["feed"], "camera": r["camera"], "at": moment(r["t"]),
+                                              "what": r["what"], "moment": r["moment"], "text": r["text"]}
+                                             for r in site],
+        "not_looked_at": len(lost),
+        "without_pictures": [{"camera": r["camera"], "at": moment(r["t_from"])} for r in lost[:30]]},
+        "more": [f"{diane()} episode N --json", f"{diane()} now"]})
+    return item
+
+
+def _late_episode(e: dict, info: Callable[[str], dict]) -> dict:
+    return {"episode_id": int(e["id"]), "camera": e["camera"], "place": place_of(info(e["camera"])),
+            "at": moment(e["t_start"]), "until": moment(e["t_last"]), "severity": int(e["severity"]),
+            "events": e["events"], "looks": e["looks"], "label": e["label"], "report": e["report"],
+            "picture": existing(e["kept"].get("picture")), "clip": existing(e["kept"].get("clip"))}
 
 
 def pass_over(led, a: float, b: float) -> int:
