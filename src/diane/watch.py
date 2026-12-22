@@ -1115,7 +1115,11 @@ class Diane:
         and "nobody was there for 139 s" was said of a desk where three people had stood through all but the last 20
         of them (their event waited in line; the one who stayed sat behind the desk, a head's top in the picture 3 s
         before). So the pictures of the rule's whole time are asked (Diane.seen_between), and what is told is that
-        nobody was seen."""
+        nobody was seen.
+        And the observer's word is a sight like the local models': where they were not sure of the one who came
+        in, the observer's verdict was the episode's first word, and the next event 6 s later, of which they were
+        sure, was told as "back, the looks saw none for 8814 s" (the time since Diane's start). The absence counts
+        from the last real verdict of that kind in the episode too."""
         kinds, now, clip = sure_of(vis["tracks_all"]), time.time(), vis.get("clip_from")
         came: dict[str, float] = {}               # kind -> when this look first had one, and last
         left: dict[str, float] = {}
@@ -1135,9 +1139,15 @@ class Diane:
         if self.dry or not kinds or ep is None or ep["family"] != "real":
             return None                               # (an episode's first one is the first word's: Diane.first_word)
         for kind in kinds:
-            gap, nobody = self.attention.back_after(cam, kind, now), came[kind] - was[kind]
-            if (gap is None or nobody < gap or kind not in self.what_of(ep["id"])
-                    or now - self.first_denied.get(cam, 0.0) < FIRST_AGAIN_S):
+            gap = self.attention.back_after(cam, kind, now)
+            if gap is None:
+                continue
+            judged = self.judged_last(ep["id"], kind)
+            if judged is None:                        # (the episode had none yet: the first word's)
+                continue
+            since = max(was[kind], judged)
+            nobody = came[kind] - since
+            if nobody < gap or now - self.first_denied.get(cam, 0.0) < FIRST_AGAIN_S:
                 continue
             last = g["t_from"] - BEFORE_S
             before, failed = self.seen_between(cam, kind, min(last, came[kind] - gap), last)
@@ -1149,7 +1159,7 @@ class Diane:
                 with self.first_lock:
                     self.seen_at[(cam, kind)] = max(self.seen_at.get((cam, kind), 0.0), *seen)
                 log.info("back %s: no, a %s was there %.0f s before (in %d of %d pictures)", cam, kind,
-                         came[kind] - max(seen), len(seen), len(before))
+                         max(0.0, came[kind] - max(seen)), len(seen), len(before))
                 continue
             with self.first_lock:
                 att = self.attention.decide(cam, kind, "back", False, now)
@@ -1165,7 +1175,7 @@ class Diane:
                     + f" (who sits hidden is not seen), and episode {ep['id']} is still open."
                     + (f" Picture: {picture}." if picture else "") + self.att_words(att) + " Nothing is asked.")
             item = wake.first_item(cam, self.info(cam), g["t_from"], kind, "local models", after, picture, lead,
-                                   episode=ep["id"], att=att, back={"last": was[kind], "nobody_s": nobody,
+                                   episode=ep["id"], att=att, back={"last": since, "nobody_s": nobody,
                                                                     "pictures": len(before), "seen_in": len(seen)})
             log.info("back %s: %s, %.1f s after the start, nobody seen for %.0f s (in %d of %d pictures)", cam, kind,
                      after, nobody, len(seen), len(before))
@@ -1837,6 +1847,12 @@ class Diane:
             return []
         return [r[0] for r in self.ledger.q("SELECT DISTINCT what FROM verdicts WHERE episode_id=? AND real=1 AND "
                                             "what IS NOT NULL", (episode_id,))]
+
+    def judged_last(self, episode_id, kind: str) -> float | None:
+        """Until when the episode's real looks had one of that kind, by the observer's word (the end of what the
+        last such look was given); None: none had."""
+        return self.ledger.q("SELECT MAX(t_to) FROM verdicts WHERE episode_id=? AND real=1 AND what=?",
+                             (episode_id, kind))[0][0]
 
     def announce(self, row, inc) -> None:
         """A second look confirmed something real: its picture and clip go now to the channels that take its

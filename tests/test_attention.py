@@ -285,6 +285,12 @@ def test_a_ledger_of_before_gets_the_new_column(data):
     assert att.back_after("hall", "person") == 90.0
 
 
+def judged(d, episode: int, what: str, t_to: float, cam: str = "hall") -> None:
+    """The observer called what it was shown of that episode a real one of this kind; that look's time ended at t_to."""
+    d.ledger.insert("verdicts", event_id=1, camera=cam, model="m", t_from=t_to - 3, t_to=t_to, real=1, what=what,
+                    episode_id=str(episode), created=time.time())
+
+
 def test_who_comes_back_to_an_empty_room_is_told_and_who_sat_still_is_not(monkeypatch, tmp_path):
     """The first evening of a site's lamp order (2026-12-21): the owner came back to a dark reception twice while its
     episode was still open, and nothing said so."""
@@ -297,7 +303,7 @@ def test_who_comes_back_to_an_empty_room_is_told_and_who_sat_still_is_not(monkey
     before, asked, told = [[]], [], []
     monkeypatch.setattr(sara, "look_still", lambda cam, at, path, zoom=None, width=0: asked.append(at))
     d.vision = type("V", (), {"enabled": True, "detect": lambda self, path, model, first=False: before[0]})()
-    d.what_of = lambda eid: ["person"]
+    judged(d, 7, "person", t - 5000)
     d.first_to_agent = lambda line, item: told.append((line, item)) or item
 
     def look(t_from, t0, t1, conf=0.9, name="person", ep=ep):
@@ -344,8 +350,9 @@ def test_who_comes_back_to_an_empty_room_is_told_and_who_sat_still_is_not(monkey
     assert d.came_back("hall", g, {"tracks_all": [glimpse], "clip_from": t + 1398, "full": None}, 1, ep) is None
     assert d.awaited("hall", t + 1404) == {"person"}
     assert look(t + 1400, t + 1410, t + 1416)["back"]["nobody_s"] == 205
-    d.what_of = lambda eid: ["vehicle"]
-    assert look(t + 1800, t + 1800, t + 1805) is None, "the episode's first person is the first word's"
+    judged(d, 9, "vehicle", t + 1700)
+    assert look(t + 1800, t + 1800, t + 1805, ep={"id": 9, "family": "real"}) is None, \
+        "the episode's first person is the first word's"
 
 
 def test_who_was_there_while_their_event_waited_for_its_look_is_not_back(monkeypatch, tmp_path):
@@ -368,7 +375,7 @@ def test_who_was_there_while_their_event_waited_for_its_look_is_not_back(monkeyp
     monkeypatch.setattr(sara, "look_still", look_still)
     d.vision = type("V", (), {"enabled": True,
                               "detect": lambda self, path, model, first=False: json.loads(Path(path).read_text())})()
-    d.what_of = lambda eid: ["person"]
+    judged(d, 7, "person", t - 5000)
     d.first_to_agent = lambda line, item: told.append(line) or item
     attention.add(d.ledger, "hear", ["hall"], ["person"], ["start", "back"], gap=120)
 
@@ -390,6 +397,40 @@ def test_who_was_there_while_their_event_waited_for_its_look_is_not_back(monkeyp
     d.seen_at.clear()
     item = look(t - 500)
     assert (item["back"]["pictures"], item["back"]["seen_in"]) == (0, 0) and not asked
+
+
+def test_who_the_observer_saw_a_moment_ago_is_not_back(monkeypatch):
+    """A reception in the evening (2026-12-22): the local models were not sure of the one who came in, so the
+    observer's verdict was the episode's first word; of the next event, 6 s later, they were sure, and it was told
+    as "back, the looks saw none for 8814 s": the time since Diane's start."""
+    from diane import attention, sara
+    from test_core import early_diane
+    d = early_diane()
+    t = time.time() - 1000
+    d.began, d.info = t - 8814, lambda cam: {"name": "Hall"}
+    asked, told = [], []
+    monkeypatch.setattr(sara, "look_still", lambda cam, at, path, zoom=None, width=0: asked.append(at))
+    d.vision = type("V", (), {"enabled": True, "detect": lambda self, path, model, first=False: []})()
+    d.first_to_agent = lambda line, item: told.append(line) or item
+    attention.add(d.ledger, "hear", ["hall"], ["person"], ["start", "back"], gap=120)
+
+    def look(at, ep=7):
+        tr = {"name": "person", "frames": 30, "conf": 0.9, "first": [0.1, 0.2, 0.1, 0.4], "last": [0.5, 0.2, 0.1, 0.4],
+              "moved": 0.4, "alive": True, "t0": 0.0, "t1": 3.0}
+        return d.came_back("hall", {"t_from": at, "t_to": at + 3}, {"tracks_all": [tr], "clip_from": at, "full": None},
+                           1, {"id": ep, "family": "real"})
+    judged(d, 7, "person", t)                           # the observer's word on the event before, the first word
+    assert look(t + 6) is None and not asked, "6 s after the observer saw them"
+    assert not told
+    # the local models are never sure of the one at the door, the observer is: an absence counts from its word
+    d.seen_at.clear()
+    judged(d, 7, "person", t + 500)
+    assert look(t + 560) is None and not asked
+    d.seen_at.clear()
+    item = look(t + 700)
+    assert item["back"]["nobody_s"] == 200 and item["back"]["last_seen"]["t"] == pytest.approx(t + 500, abs=0.01)
+    # ... and of that episode alone: another one's first person is its first word's
+    assert look(t + 1000, ep=8) is None
 
 
 def test_a_reminder_looks_at_its_moment_and_says_who_is_there(monkeypatch):
