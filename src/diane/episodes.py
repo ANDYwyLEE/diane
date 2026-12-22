@@ -46,11 +46,16 @@ class Episodes:
         self.lock = threading.Lock()
         self.open: dict[tuple[str, str], dict] = {}
         self._closing: list[dict] = []                     # replaced by a new one before the closer saw them
-        for r in [] if fresh else ledger.q("SELECT * FROM episodes WHERE status='open'"):
+        for r in [] if fresh else ledger.q("SELECT * FROM episodes WHERE status='open' ORDER BY t_start, id"):
             ep = dict(r)
             ep["labels"] = Counter(json.loads(ep["labels"] or "{}"))
             ep["seen"] = set(json.loads(ep["seen"] or "[]"))
+            old = self.open.get((ep["camera"], ep["family"]))
+            if old:                                        # replaced, and the watcher stopped before the closer
+                old["due"] = True                          # saw it: the closer tells it at its first round
+                self._closing.append(old)
             self.open[(ep["camera"], ep["family"])] = ep
+        self.left = len(self._closing)                     # such episodes found at this start (the watcher says it)
 
     def _save(self, ep: dict) -> None:
         self.ledger.update("episodes", ep["id"], t_last=ep["t_last"], events=ep["events"], looks=ep["looks"],

@@ -134,6 +134,9 @@ class Diane:
         self.outage = outage.Outage(self)       # looks wait while the observer cannot be reached
         self.vision = Vision()
         self.episodes = Episodes(self.ledger)
+        if self.episodes.left:
+            log.info("episodes a newer one had replaced before the watcher stopped, never closed: %d, closed now",
+                     self.episodes.left)
         self.storm_reviewed: set[int] = set()
         self.operator = None if dry or no_model(self.s.operator) else \
             Operator(llm.Model(self.s.operator), self.s, self.ledger, self.policy)

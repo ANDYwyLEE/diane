@@ -628,6 +628,42 @@ def test_episodes_ducks(tmp_path):
     assert Episodes(led).open == {}                                         # nothing open after a restart
 
 
+def test_an_episode_replaced_before_the_watcher_stopped_is_closed_at_the_next_start(tmp_path):
+    """A newer episode of the same camera and kind replaces one that is over; the closer tells the old one at its
+    next round. When the watcher stops before that round (or the closer hangs: a kernel fault did that for half an
+    hour), the old one stood open in the ledger for ever: the next start took only the newest of each camera and
+    kind. It now hands the others to the closer."""
+    from types import SimpleNamespace
+    from diane.episodes import Episodes
+    from diane.ledger import Ledger
+    led = Ledger(tmp_path / "l.sqlite3")
+    eps = Episodes(led)
+    pc = {"episode_gap_s": 300, "episode_sample_s": 60}
+    vis = {"tracks_all": [], "site_in": []}
+    v = SimpleNamespace(real=True, severity=1, count=1, label="a cat", what="cat")
+    t0 = 1_000_000.0
+    ids = []
+    for n in range(3):                                   # three happenings, each long after the one before
+        t = t0 + n * 1000
+        vid = led.insert("verdicts", event_id=n + 1, camera="salon", model="m", created=t)
+        ep, new = eps.add_look("salon", {"t_from": t, "t_to": t + 2, "events": 1}, v, vis, vid, pc)
+        assert new
+        ids.append(ep["id"])
+    other, _ = eps.add_look("gate", {"t_from": t0 + 2000, "t_to": t0 + 2002, "events": 1}, v, vis, vid, pc)
+    assert eps.left == 0
+    assert len(led.q("SELECT id FROM episodes WHERE status='open'")) == 4   # the closer never came
+    again = Episodes(led)                                # the next start
+    assert again.left == 2
+    assert again.open[("salon", "real")]["id"] == ids[2] and again.open[("gate", "real")]["id"] == other["id"]
+    assert again.current("salon", t0 + 2010, pc)["id"] == ids[2]            # the newest goes on
+    over = again.due(now=t0 + 2010)                      # the first round: the two that were replaced, in order
+    assert [e["id"] for e in over] == ids[:2] and all(e["due"] for e in over)
+    for e in over:
+        again.close(e, "a cat", "", 1, False, None, 0.0, "plain")
+    assert [r["id"] for r in led.q("SELECT id FROM episodes WHERE status='open' ORDER BY id")] == [ids[2], other["id"]]
+    assert Episodes(led).left == 0
+
+
 def test_second_look_stands_over_the_first(tmp_path):
     """A tractor in the daytime: the small model said 3, the big model's second look said 2; the episode is 2.
     A first look the big model rejected counts 0."""
