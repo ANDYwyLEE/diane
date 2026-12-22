@@ -913,12 +913,12 @@ class Listener:
                 typing.what = "upload_photo"
             ids = self.bot.file("sendPhoto", "photo", chat, path, "image/jpeg", f"{out.text}\n— {cap}", mid)
             parts.append(1)
-            self.notifier.remember(chat, ids, {**ref, **r}, "chat")
+            self.notifier.remember(chat, ids, {**ref, **r}, "chat", out.text)
             return
         if out.text:
             ids = self.bot.text(chat, out.text, mid)
             parts.append(1)
-            self.notifier.remember(chat, ids, ref, "chat")
+            self.notifier.remember(chat, ids, ref, "chat", out.text)
         if photos and typing:
             typing.what = "upload_photo"
         for path, cap, r in photos:

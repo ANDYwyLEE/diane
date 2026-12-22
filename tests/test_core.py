@@ -894,7 +894,7 @@ def test_a_second_look_sees_the_earlier_ones_of_its_episode(monkeypatch):
 def test_the_end_of_an_announced_episode_knows_what_was_told(monkeypatch):
     from diane.operator import EpisodeSummary
     answer = EpisodeSummary(label="라운지의 고양이", count=1, severity=1, report="고양이.", notify_now=False, adds=True,
-                            message="아까 사람이라고 한 건 우리 고양이였어요.", best_look=1)
+                            message="아까 사람이라고 한 건 우리 고양이였어요.", best_look=1, against="")
     op, model = _operator(answer, monkeypatch)
     t = 1797564000.0
     _look(op.ledger, 503, t, "animal", "라운지 고양이", 1)
@@ -948,7 +948,7 @@ def test_the_end_of_an_announced_episode_knows_what_was_said_in_the_chat_since(t
     assert d.talk_since(9) == []
 
     answer = EpisodeSummary(label="열린 문", count=0, severity=2, report="문이 닫혔다.", notify_now=False, adds=False,
-                            message="", best_look=1)
+                            message="", best_look=1, against="")
     op, model = _operator(answer, monkeypatch)
     t = 1797564000.0
     _look(op.ledger, 507, t, "other", "열린 문", 2)
@@ -962,6 +962,89 @@ def test_the_end_of_an_announced_episode_knows_what_was_said_in_the_chat_since(t
     assert "Since then this was said" not in model.seen[-1][1]
     op.tell(ep, {"name": "Front desk"}, told)
     assert "Since then this was said" not in model.seen[-1][1] and "already told of this episode" in model.seen[-1][1]
+
+
+def test_what_the_operators_agent_decided_stands_in_what_is_told_of_the_episode(tmp_path, monkeypatch):
+    """The agent decided "a fox" from the look's own pictures; the episode's end, from small dark stills and another
+    look that guessed a marten, told people "it was not a fox after all" (12-22), as a correction of a word that still
+    waited for the morning. The end is asked with the decision marked as one; where the stills speak against it, the
+    episode is told by it all the same and the agent hears of it."""
+    from types import SimpleNamespace
+    from diane import asks, media, notify, sara
+    from diane.episodes import Episodes
+    from diane.operator import EpisodeSummary
+    from diane.watch import Diane
+    answer = EpisodeSummary(label="A fox crossed the straw", count=1, severity=2, report="One fox.", notify_now=False,
+                            adds=False, message="A fox was in the stable.", best_look=1,
+                            against="At 05:52 the ears look small and round.")
+    op, model = _operator(answer, monkeypatch)
+    led, now = op.ledger, time.time()
+    eps = Episodes(led)
+
+    def look(label, t):
+        v = SimpleNamespace(real=True, what="animal", label=label, severity=2, count=1)
+        vid = led.insert("verdicts", event_id=0, camera="stable", model="haiku", t_from=t, t_to=t + 2, real=1,
+                         what="animal", label=label, count=1, severity=2, confidence=0.8, reason="", created=t)
+        eps.add_look("stable", {"t_from": t, "t_to": t + 2, "events": 1}, v, {}, vid, {})
+        return vid
+    first = look("a fox in the stable", now - 400)
+    look("a marten in the stable", now - 390)
+    (ep,) = eps.open.values()
+    lines = []
+    d = Diane.__new__(Diane)
+    d.s, d.ledger, d.operator, d.episodes = op.s, led, op, eps
+    d.notifier = notify.Notifier({"quiet_hours": "00:00-23:59", "channels": [
+        {"type": "command", "name": "owner", "command": "true"}]}, tmp_path / "state", "en")
+    monkeypatch.setattr(d.notifier, "quiet_at", lambda now: True)
+    d.outage, d.announced, d.told = SimpleNamespace(on=False), {}, {"stable": []}
+    d.operator_over_budget, d.info, d.localize = lambda: False, lambda cam: {}, lambda item: item
+    monkeypatch.setattr(sara, "note", lambda *a, **k: None)
+    monkeypatch.setattr(media, "keep", lambda *a: {})
+    d.wake_episode = lambda *a: None
+    d.session = SimpleNamespace(submit=lambda line, item=None: lines.append((line, item())))
+
+    def told(message):
+        item = notify.Item("incident", "stable", "a fox", message, severity=2, t_start=ep["t_start"], said=True,
+                           ref={"episode": ep["id"]})
+        assert d.notifier.send(item) == {"owner": "held"}
+        d.announced[ep["id"]] = {"severity": 2, "message": message, "urgent": False, "t": now - 380, "held": True}
+
+    def end():
+        led.update("episodes", ep["id"], status="open")
+        d.tell(ep)
+        return model.seen[-1][1]
+
+    # 1. the one-shot question took the second look: no decision of the agent's, nobody to tell
+    aid, _ = asks.open_(led, "look", asks.key_look(first), look=first)
+    token = asks.claim(led, aid, "operator")
+    assert asks.answer_look(led, aid, token, "the operator", dict(
+        camera="stable", verdict_id=first, t_from=now - 400, t_last=now - 398, confirmed=1, severity=2, label="a fox",
+        ongoing=0, notify_now=0, report="Pointed ears, a bushy tail.", message="A fox!", pictures="{}", cost=0.0,
+        created=now - 380), {"what": "confirmed"})
+    led.update("asks", aid, holder="fallback:x")
+    text = end()
+    assert "[your second look: confirmed, s2, a fox]" in text and "DECIDED" not in text and lines == []
+    # 2. the agent decided it: marked, with its reason; its word that waits is no word people know
+    led.update("asks", aid, holder="operator:x")
+    told("A fox is in the stable.")
+    text = end()
+    assert "[DECIDED: confirmed, s2, a fox: Pointed ears, a bushy tail.]" in text
+    assert text.count("DECIDED") == 1, "the look nobody decided has no such mark"
+    assert "waits for the morning message, nobody has read it yet" in text and "already told" not in text
+    ((line, item),) = lines
+    assert f"told as you decided look {first}, «a fox»" in line and "ears look small and round" in line
+    assert item["kind"] == "note" and item["doubt"] == {"decided": "a fox", "against": answer.against}
+    assert item["episode_id"] == ep["id"] and item["look_id"] == first and not item["needs_answer"]
+    assert [i.text for i in d.notifier.held()["owner"]] == ["A fox is in the stable."], "her own word stays"
+    # 3. the end adds something: it takes the waiting word's place
+    told("A fox is in the stable.")
+    answer.adds, answer.against = True, ""
+    end()
+    assert [i.text for i in d.notifier.held()["owner"]] == ["A fox was in the stable."] and len(lines) == 1
+    # 4. the digest went meanwhile: people have read it, so the end is asked as before
+    told("A fox is in the stable.")
+    d.notifier._drop_held("owner", ep["id"])
+    assert "already told of this episode at" in end()
 
 
 def test_the_same_thing_is_not_told_again_from_a_camera_for_three_hours():
@@ -2360,12 +2443,11 @@ def test_the_local_models_word_goes_first_and_the_observers_follows(tmp_path):
     d = early_diane()
     sent = []
 
-    class Chat(notify.Channel):               # (the notifier keeps what a Telegram channel sent; this one does it)
+    class Chat(notify.Channel):
         chat = property(lambda self: "c-" + self.name)
 
         def deliver(self, item):
             sent.append((self.name, item.text, item.picture, item.reply_to, item.ref))
-            d.notifier.remember(self.chat, [100 + len(sent)], item.ref, self.name)
             return [100 + len(sent)]
     notify.CHANNELS["chat-test"] = Chat
     try:
@@ -2482,7 +2564,6 @@ def test_a_first_word_reaches_the_operators_agent_and_the_observer_says_it_when_
 
         def deliver(self, item):
             sent.append((item.text, item.picture, item.ref))
-            d.notifier.remember(self.chat, [100 + len(sent)], item.ref, self.name)
             return [100 + len(sent)]
 
     class Agent:
@@ -2721,7 +2802,6 @@ def test_a_look_says_its_first_word_before_the_observer_is_asked(tmp_path, monke
 
         def deliver(self, item):
             order.append(("sent", item.text))
-            d.notifier.remember(self.chat, [len(order)], item.ref, self.name)
             return [len(order)]
     notify.CHANNELS["chat-test"] = Chat
     try:

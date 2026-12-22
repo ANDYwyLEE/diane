@@ -9,8 +9,8 @@ any hour, for the next morning's digest. What waits, and the day each channel's 
 folder, so a restart loses nothing.
 
 A channel with auto = false hears nothing by itself: only what is sent to it by name (Notifier.send_to: the owner's or the supervisor's
-message, a chat's answer). What a Telegram channel sent, with the item's ref, is kept in notify-sent.jsonl, so that a
-reply to an alert in the chat knows which episode it answers.
+message, a chat's answer). What a channel sent is kept in notify-sent.jsonl: the text as people read it (`diane sent`
+shows it) and the item's ref, so that a reply to an alert in the chat knows which episode it answers.
 
 This file uses the standard library only and nothing else of Diane's, so that it can be read, tested and replaced on
 its own. A bot token is in every Telegram URL: it never reaches a log line, an error or a return value.
@@ -51,6 +51,7 @@ RETRY_CAP_S = 30.0
 LATE_TRY_S = 60             # what could not go out for want of a connection is tried again this often
 DIGEST_RETRY_S = 600            # a digest that failed is tried again ten minutes later, not at every tick
 SENT_KEEP = 3000                # lines of notify-sent.jsonl kept (the newest)
+SENT_LINE = 1500                # bytes a line of it has at most, as a rule: over SENT_KEEP of these it is cut
 COMMAND_TIMEOUT_S = 60.0
 
 TEXTS = {
@@ -504,9 +505,9 @@ class Channel:
         raise NotImplementedError
 
     def deliver_digest(self, items: list[Item], now: float, words: str | None = None,
-                       picks: list[Item] | None = None) -> None:
+                       picks: list[Item] | None = None):
         """The held items as one digest; words: the digest's text as Diane wrote it (else the list); picks: the items
-        whose pictures go under it, as she chose them (else the weightiest)."""
+        whose pictures go under it, as she chose them (else the weightiest). May return the ids of its messages."""
         raise NotImplementedError
 
     def reachable(self) -> bool:
@@ -583,6 +584,10 @@ class TelegramChannel(Channel):
     def _id(result) -> list[int]:
         return [result["message_id"]] if isinstance(result, dict) and "message_id" in result else []
 
+    @staticmethod
+    def _ids(result) -> list[int]:
+        return [m["message_id"] for m in result or [] if isinstance(m, dict) and "message_id" in m]
+
     def _text(self, text: str) -> list[int]:
         return self._id(self._call("sendMessage", payload={"chat_id": self._chat, "text": cut(text, TEXT_MAX)}))
 
@@ -608,7 +613,7 @@ class TelegramChannel(Channel):
                      "clip": (_filename(clip, "clip.mp4"), "video/mp4", clip.read_bytes()), **thumb}
             result = self._call("sendMediaGroup", fields_={"chat_id": self._chat, "media": json.dumps(
                 media, ensure_ascii=False), **answer}, files=files)
-            ids = [m["message_id"] for m in result or [] if isinstance(m, dict) and "message_id" in m]
+            ids = self._ids(result)
         elif photo:
             ids = self._file("sendPhoto", "photo", photo, "image/jpeg", "picture.jpg", caption=caption, **answer)
         elif clip:
@@ -625,8 +630,8 @@ class TelegramChannel(Channel):
         return ids
 
     def deliver_digest(self, items: list[Item], now: float, words: str | None = None,
-                       picks: list[Item] | None = None) -> None:
-        self._text(words.strip() if words and words.strip() else digest_text(items, self.lang, now)[1])
+                       picks: list[Item] | None = None) -> list[int]:
+        ids = self._text(words.strip() if words and words.strip() else digest_text(items, self.lang, now)[1])
         pics, total = [], 0
         chosen = [it for it in picks if it in items] if picks is not None else \
             sorted(items, key=lambda i: (-i.severity, i.t_start))
@@ -637,15 +642,16 @@ class TelegramChannel(Channel):
                 total += p.stat().st_size
         if len(pics) == 1:                       # a media group needs two at least
             it, p = pics[0]
-            self._file("sendPhoto", "photo", p, "image/jpeg", "picture.jpg",
-                       caption=caption_of(it, self.lang, now, bool(words)))
+            ids += self._file("sendPhoto", "photo", p, "image/jpeg", "picture.jpg",
+                              caption=caption_of(it, self.lang, now, bool(words)))
         elif pics:
             media = [{"type": "photo", "media": f"attach://p{k}", "caption": caption_of(it, self.lang, now, bool(words))}
                      for k, (it, _) in enumerate(pics)]
             files = {f"p{k}": (_filename(p, f"p{k}.jpg"), "image/jpeg", p.read_bytes()) for k, (_, p) in
                      enumerate(pics)}
-            self._call("sendMediaGroup", fields_={"chat_id": self._chat, "media": json.dumps(media,
-                       ensure_ascii=False)}, files=files)
+            ids += self._ids(self._call("sendMediaGroup", fields_={"chat_id": self._chat, "media": json.dumps(
+                media, ensure_ascii=False)}, files=files))
+        return ids
 
 
 class CommandChannel(Channel):
@@ -788,6 +794,8 @@ class Notifier:
                     out[ch.name] = self._hold(ch, item, now)
                 else:
                     out[ch.name] = self._deliver_or_keep(ch, it, now)
+                if out[ch.name] == "sent":          # it says what an earlier word held for the digest would
+                    self._drop_held(ch.name, (item.ref or {}).get("episode"))
             except Exception as e:
                 out[ch.name] = "error: " + ch.mask(f"{type(e).__name__}: {e}")[:200]
         return out
@@ -1008,18 +1016,19 @@ class Notifier:
     def channel(self, name: str) -> Channel | None:
         return next((ch for ch in self.channels if ch.name == name), None)
 
-    def remember(self, chat: str, ids: list[int], ref: dict | None, channel: str = "") -> None:
-        """Messages made in a Telegram chat and what they are about (a chat's answers use it too)."""
-        if not ids:
+    def remember(self, chat: str, ids: list[int], ref: dict | None, channel: str = "", text: str = "") -> None:
+        """Messages made in a Telegram chat (elsewhere: no chat and no ids), what they are about and what they say
+        (a chat's answers use it too)."""
+        if not ids and not text:
             return
-        rec = json.dumps({"t": time.time(), "channel": channel, "chat": str(chat), "ids": ids, "ref": ref},
-                         ensure_ascii=False)
+        rec = json.dumps({"t": time.time(), "channel": channel, "chat": str(chat), "ids": ids, "ref": ref,
+                          **({"text": text} if text else {})}, ensure_ascii=False)
         try:
             with self._lock:
                 self.state_dir.mkdir(parents=True, exist_ok=True)
                 with open(self.sent_path, "a", encoding="utf-8") as f:
                     f.write(rec + "\n")
-                if self.sent_path.stat().st_size > SENT_KEEP * 400:
+                if self.sent_path.stat().st_size > SENT_KEEP * SENT_LINE:
                     lines = self.sent_path.read_text(encoding="utf-8").splitlines()[-SENT_KEEP:]
                     tmp = self.sent_path.with_suffix(".tmp")
                     tmp.write_text("".join(ln + "\n" for ln in lines), encoding="utf-8")
@@ -1062,9 +1071,7 @@ class Notifier:
     def _deliver(self, ch: Channel, fn: Callable, *args, tell_unreached: bool = False) -> str:
         try:
             ids = fn(*args)
-            if ids and isinstance(ch, TelegramChannel) and args and isinstance(args[0], Item):
-                self.remember(ch.chat, ids, args[0].ref or {"kind": args[0].kind, "camera": args[0].camera},
-                              ch.name)
+            self._keep_sent(ch, ids or [], *args)
             return "sent"
         except NotifyError as e:
             if tell_unreached and e.unreached:
@@ -1074,6 +1081,18 @@ class Notifier:
             reason = ch.mask(f"{type(e).__name__}: {e}")[:200]
         log.warning("notify %s: %s", ch.name, reason)
         return "error: " + reason
+
+    def _keep_sent(self, ch: Channel, ids: list[int], what=None, now: float = 0.0, words: str | None = None,
+                   *_) -> None:
+        """What went out on a channel, as people read it: an item, or a digest (a list of items, with its words)."""
+        chat = getattr(ch, "chat", "")
+        if isinstance(what, Item):
+            self.remember(chat, ids, what.ref or {"kind": what.kind, "camera": what.camera}, ch.name,
+                          message(what, ch.lang))
+        elif isinstance(what, list):
+            eids = [(it.ref or {}).get("episode") for it in what]
+            self.remember(chat, ids, {"kind": "digest", "episodes": [e for e in dict.fromkeys(eids) if e]}, ch.name,
+                          (words or "").strip() or digest_text(what, ch.lang, now)[1])
 
     def _deliver_or_keep(self, ch: Channel, item: Item, now: float) -> str:
         """The item on the channel now; when there is no connection it is kept, and goes when there is one."""
@@ -1090,10 +1109,7 @@ class Notifier:
         """Kept for the day's digest; late: for the moment there is a connection again."""
         rec = json.dumps({"channel": ch.name, "held_at": now, "item": asdict(item), **({"late": True} if late else {})},
                          ensure_ascii=False)
-        eid = (item.ref or {}).get("episode")
-        if eid:                                     # the newer word on an episode replaces the one held
-            self._unhold([raw for raw, name, it in self._read_held(late)
-                          if name == ch.name and (it.ref or {}).get("episode") == eid])
+        self._drop_held(ch.name, (item.ref or {}).get("episode"), late)     # the newer word replaces the one held
         try:
             with self._lock:
                 self.state_dir.mkdir(parents=True, exist_ok=True)
@@ -1102,6 +1118,21 @@ class Notifier:
         except OSError as e:
             return f"error: cannot hold it: {e.strerror or e}"
         return "held"
+
+    def holds(self, eid) -> bool:
+        """Whether a word about this episode waits for the digest."""
+        return any((it.ref or {}).get("episode") == eid for _, _, it in self._read_held())
+
+    def _drop_held(self, name: str, eid, late: bool = False) -> None:
+        """The words held for a channel about this episode, taken out: a newer one went out or is held instead."""
+        if not eid:
+            return
+        try:
+            gone = [raw for raw, n, it in self._read_held(late) if n == name and (it.ref or {}).get("episode") == eid]
+            if gone:
+                self._unhold(gone)
+        except OSError as e:
+            log.warning("notify: cannot take back what was held: %s", e.strerror or e)
 
     def _read_held(self, late: bool = False) -> list[tuple[str, str, Item]]:
         """What is held for the digest; late: what waits for a connection."""

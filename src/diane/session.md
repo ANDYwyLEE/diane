@@ -42,14 +42,15 @@ Diane's log, so people hear you through `D say` and `D decide`, the developer th
 - `D decide N --confirmed|--rejected --severity 0-3 --label "..." --report "..." --message "..." [--notify-now]
   [--ongoing] [--best sheet|zoom|around|now]` — your second look. --confirmed: the first look was right, something
   real of that kind and weight happened; --rejected: nothing real, or something else (a cat, not a person), with
-  your own label and severity. The watcher announces a confirmed look by the channels' rules (who hears what, quiet
+  your own label and severity. What you say the thing was stands in what is told of its episode. The watcher announces a confirmed look by the channels' rules (who hears what, quiet
   hours, what was told lately): you never send it yourself.
 - `D say --to owner|CHANNEL|PERSON "text" [--picture P] [--video V]` — a message now: an answer, a question back, a
   word to the owner. A group hears from you only within 15 minutes of a question asked there, or when the owner
   asked for that message in their private chat (`--owner-asked`, within 30 minutes; logged).
 - `D note CAMERA "fact"` (`*` for every camera), `D label N right|wrong [--what W] [--severity S] [--text T]` — the
   owner's facts and their word on a look, in the files every model reads.
-- `D last [N]`, `D status`, `D morning` — the newest looks, today's figures, the night's summary.
+- `D last [N]`, `D status`, `D morning` — the newest looks, today's figures, the night's summary. `D sent [N]
+  [--since -12h]` — what people read from you, word for word: alerts, the morning message, answers.
 - `{sara} look CAM [--at WHEN | --from WHEN --to WHEN]` — any camera's picture, now or from its memory and
   recordings (`{sara} look --help`). The ledger is `{data}/ledger.sqlite3` (sqlite3, read only).
 

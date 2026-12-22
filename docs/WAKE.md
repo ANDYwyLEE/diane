@@ -126,6 +126,7 @@ get it), `skill` (the path of the skill file, when the checkout has it), `needs_
 | `attention` | `note` | a rule of the agent's own whose time is over: `{"id", "mode", "outcome", "cameras", "what", "moments", "held", "last", "from", "until", "why"}`; `outcome` `over` (a quiet or a pace that held `held` items back) or `missed` (an expectation that did not happen) |
 | `back` | `first_word` | `null` for an episode's first; else somebody came back while the episode is open, and the agent's own rule asked for it (`diane hear --back`): `{"last_seen", "nobody_s"}`, when one was last seen there and for how long nobody was |
 | `reminder` | `note` | the moment of a `diane remind`: `{"id", "outcome", "there", "what", "for", "set", "why"}`; `outcome` `there` (`there`: what the local models see now, `[{"what", "conf"}]`), `nobody`, or `unknown` (the camera or the models gave nothing); with a `picture` of that moment |
+| `doubt` | `note` | an episode was told as the agent decided one of its looks, although the stills across it speak against that: `{"decided", "against"}` (the decision's label; what the operator's model sees), with `episode_id`, `look_id` and `if_you_disagree` |
 | `outage` | `note` | the models could not be reached and what waited is judged now: `{"from", "until", "minutes", "why", "looks": {"judged", "counted", "lost", "over_budget"}, "real", "site_events", "passed_over", "episodes": [{"episode_id", "camera", "place", "at", "until", "severity", "events", "looks", "label", "report", "picture", "clip"}]}` (the 30 that weigh most, by time) |
 | `by`, `seconds_after_start`, `event`, `verdict` | `first_word` | who says it (`local models`, `observer`); how long after the event's start; Diane's number of the event; the observer's `real`, `what`, `label`, `reason`, `severity` (null until it has looked) |
 | `from`, `where`, `mention`, `voice`, `files` | `message` | who wrote (as Diane's people list names them), the channel or `private`, whether Diane was addressed, a transcribed voice message, the pictures' paths |
@@ -252,6 +253,9 @@ took in time.
   closed as unknown after a few minutes (say it once more with `--free`).
 - `diane take ASK` (or `--look N`) holds an item some minutes more (5 by default, 15 at most): the fallback waits
   and the chat shows "typing..."; answer by then, or take it again, or it goes back to the fallback.
+- What you decide a thing was stands in what is told of its episode: the summary at the episode's end may add to it,
+  not turn it into another kind of thing. When the stills across the episode speak against you, a `note` with `doubt`
+  says so. `diane sent [N] [--since -12h] [--json]` shows what people read, word for word.
 - `diane pending` says what is open now, the items no `diane wait` gave out yet, and what was answered without you
   (or refused) since you last asked. Run it at each start, after a compaction and at each wake: a lost wake then
   costs time, never a message.

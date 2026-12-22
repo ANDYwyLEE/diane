@@ -26,7 +26,8 @@ from pathlib import Path
 from . import config
 
 ERRORS = ("bad_parameter", "not_found", "no_ledger", "ledger_unreadable")
-LIMITS = {"episodes": (20, 200), "looks": (20, 100), "episode_looks": 30}   # (default, most); looks in one episode
+LIMITS = {"episodes": (20, 200), "looks": (20, 100), "episode_looks": 30,    # (default, most); looks in one episode
+          "sent": (10, 200)}
 SECOND_LOOK_PURPOSES = ("verify", "episode", "review")
 
 
@@ -337,6 +338,38 @@ def looks(camera: str | None = None, since=None, real_only: bool = False, limit=
             return out
     except Failed as f:
         return f.reply
+
+
+@answer
+def sent(limit=None, since=None) -> dict:
+    """What went out to people, as they read it (`diane sent`), oldest first: alerts, digests, answers, on every
+    channel, from the notifier's own record (notify-sent.jsonl; messages without a kept text are left out). No chat
+    ids."""
+    try:
+        n = bounded(limit, "limit", *LIMITS["sent"])
+        t0 = when(since) if since is not None else 0.0
+    except Failed as f:
+        return f.reply
+    out = []
+    try:
+        lines = (config.DATA / "notify-sent.jsonl").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        lines = []
+    for ln in lines:
+        try:
+            r = json.loads(ln)
+            ref = r.get("ref") or {}
+            if not r.get("text") or float(r["t"]) < t0:
+                continue
+            out.append({"at": moment(r["t"]), "channel": r.get("channel") or None, "text": r["text"],
+                        "kind": ref.get("kind"), "camera": ref.get("camera") or None,
+                        "episodes": [e for e in [ref.get("episode"), *(ref.get("episodes") or [])] if e]})
+        except (ValueError, TypeError, KeyError, AttributeError):
+            continue
+    reply = {"ok": True, "sent": out[-n:], "found": len(out)}
+    if len(out) > n:
+        reply["notes"] = [f"{len(out) - n} older messages left out (limit {n})."]
+    return reply
 
 
 # ---------------------------------------------------------------------- episodes

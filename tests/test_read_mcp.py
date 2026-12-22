@@ -302,6 +302,26 @@ def run_cli(monkeypatch, capsys, *args):
     return capsys.readouterr().out, code
 
 
+def test_what_people_read_is_shown_word_for_word_and_without_chat_ids(world, data, monkeypatch, capsys):
+    from diane import config, read
+    t = time.time() - 3600
+    rows = [{"t": t, "channel": "owner", "chat": "4242", "ids": [1], "ref": {"kind": "digest", "episodes": [7, 8]},
+             "text": "Good morning.\nA fox came by."},
+            {"t": t + 5, "channel": "owner", "chat": "4242", "ids": [2], "ref": {"episode": 7}},     # of before: no text
+            {"t": t + 9, "channel": "chat", "chat": "4242", "ids": [3], "ref": {"episode": 7, "camera": "gate"},
+             "text": "Yes, a fox."}]
+    (config.DATA / "notify-sent.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows) + "not json\n", encoding="utf-8")
+    r = read.sent()
+    assert [(m["channel"], m["episodes"]) for m in r["sent"]] == [("owner", [7, 8]), ("chat", [7])] and r["found"] == 2
+    assert "4242" not in json.dumps(r) and r["sent"][0]["text"] == "Good morning.\nA fox came by."
+    assert [m["text"] for m in read.sent(1)["sent"]] == ["Yes, a fox."] and read.sent(1)["notes"]
+    assert read.sent(since="-10m")["sent"] == [] and read.sent(0)["error"] == "bad_parameter"
+    out, code = run_cli(monkeypatch, capsys, "sent", "--since", "-2h")
+    assert not code and "owner (digest ep7 ep8): Good morning.\nA fox came by." in out and "4242" not in out
+    out, _ = run_cli(monkeypatch, capsys, "sent", "--json")
+    assert json.loads(out)["found"] == 2
+
+
 def test_json_of_each_command_is_the_data(world, monkeypatch, capsys):
     from diane import read
     pairs = [(("status", "--json"), read.status()), (("last", "--json"), read.looks()),

@@ -118,6 +118,17 @@ def cmd_last(a) -> None:
               f"{v['label']} | {v['reason']}")
 
 
+def cmd_sent(a) -> None:
+    """What people read from Diane, word for word."""
+    from diane import read
+    reply = read.sent(a.n, a.since)
+    if a.json or not reply["ok"]:
+        return _print_json(reply) if a.json else sys.exit(reply["message"])
+    for m in reply["sent"]:
+        about = " ".join(x for x in (m["kind"], m["camera"], *(f"ep{e}" for e in m["episodes"])) if x)
+        print(f"{m['at']['time'][5:16]} {m['channel'] or '?'}{f' ({about})' if about else ''}: {m['text']}")
+
+
 def cmd_label(a) -> None:
     led = Ledger()
     v = led.q("SELECT event_id FROM verdicts WHERE id=?", (a.verdict,))
@@ -1076,6 +1087,9 @@ def main() -> None:
     p.add_argument("--camera"); p.add_argument("--since", help="a time ago (-2h), a time of day (14:03), a date")
     p.add_argument("--real", action="store_true", help="only looks that found something real")
     p.add_argument("--json", action="store_true"); p.set_defaults(f=cmd_last)
+    p = sub.add_parser("sent", help="what people read from Diane lately, word for word (alerts, digests, answers)")
+    p.add_argument("n", nargs="?", type=int); p.add_argument("--since", help="a time ago (-2h), a time of day, a date")
+    p.add_argument("--json", action="store_true"); p.set_defaults(f=cmd_sent)
     p = sub.add_parser("episodes", help="what happened, one episode per happening (default: those that began today)")
     p.add_argument("--day", help="YYYY-MM-DD, today or yesterday"); p.add_argument("--since")
     p.add_argument("--camera"); p.add_argument("--min-severity", type=int); p.add_argument("--family", choices=["real", "false"])

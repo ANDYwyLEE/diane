@@ -1770,7 +1770,7 @@ class Diane:
         self.remember_told(item, out)
         if eid is not None and any(v in ("sent", "held") for v in out.values()):
             self.announced[eid] = {"severity": int(inc["severity"]), "message": item.text, "urgent": item.urgent,
-                                   "t": time.time()}
+                                   "t": time.time(), "held": "sent" not in out.values()}
         log.info("announced %s %s: %s", row["camera"], inc["label"], out or "no channel")
 
     def mend_episode(self, eid) -> None:
@@ -2003,7 +2003,8 @@ class Diane:
         lasted = ep["t_last"] - ep["t_start"]
         if ep["family"] == "real" and (ep["looks"] >= 2 or lasted >= 60) and self.operator and not self.operator_over_budget():
             if told is not None:
-                told = {**told, "talk": self.talk_since(ep["id"])}
+                told = {**told, "waits": bool(told.get("held")) and self.notifier.holds(ep["id"]),
+                        "talk": self.talk_since(ep["id"])}
             try:
                 if self.outage.on and self.outage.covers(self.operator.model.provider):
                     raise outage.Away("the operator's model cannot be reached now")
@@ -2011,6 +2012,7 @@ class Diane:
                 label, rep, sev, urgent, by = (out.label, out.report, out.severity, out.notify_now,
                                                self.operator.model.name)
                 hint, msg, adds = out.best_look or None, out.message.strip(), out.adds
+                self.doubt(ep, out.against)
             except llm.AskError as e:       # told plainly; before 2026-12-21 it stayed open until the next start
                 log.warning("episode %s is told without the operator's model: %s", ep["id"], str(e)[:160])
         elif ep["family"] == "real":
@@ -2058,7 +2060,7 @@ class Diane:
                            t_start=ep["t_start"],
                            t_end=ep["t_last"], urgent=urgent and told is None, what=self.what_of(ep["id"]),
                            ref={"episode": ep["id"], "look": kept.get("look"), "camera": cam},
-                           thread=told is not None)
+                           thread=told is not None and not told.get("waits"))
         item.picture, item.video = kept.get("picture"), kept.get("timelapse") if long else kept.get("clip")
         if told is None and _told_lately(self.told[cam], item, time.time()):
             log.info("episode %s: told from %s lately, not again", ep["id"], cam)
@@ -2067,6 +2069,25 @@ class Diane:
         self.remember_told(item, out)
         if any(v != "skipped" for v in out.values()):
             log.info("episode %s sent: %s", ep["id"], out)
+
+    def doubt(self, ep: dict, against: str) -> None:
+        """The stills across an episode speak against what the operator's agent decided of one of its looks: the
+        episode is told by the decision, and the agent hears of it, to look again."""
+        against = (against or "").strip()
+        mine = self.operator.decided(ep["id"]) if against else {}
+        if not mine:
+            return
+        look, label = list(mine.items())[-1]
+        log.info("episode %s: told by the decision of look %s, against the stills", ep["id"], look)
+        if self.session is None:
+            return
+        t0, t1 = (time.strftime("%H:%M", time.localtime(x)) for x in (ep["t_start"], ep["t_last"]))
+        self.session.submit(
+            f"[Diane] episode {ep['id']} ({ep['camera']} {t0}-{t1}) is told as you decided look {look}, "
+            f"«{session.one_line(label or '', 120)}»; the stills across it speak against that: "
+            f"«{session.one_line(against, 300)}». If you see it otherwise now (case {look}, episode {ep['id']}), say so "
+            f"to the owner and note it; else nothing.",
+            lambda: wake.doubt_item(ep, self.info(ep["camera"]), look, label, against))
 
     def recall_told(self, now: float | None = None) -> None:
         """What went out lately, from the notifier's record of what it sent (a restart forgets nothing): the same

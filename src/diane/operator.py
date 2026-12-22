@@ -12,7 +12,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from . import config, llm, sara
+from . import asks, config, llm, sara
 from .policy import owner_text, severity_guide, site_orders
 from .observer import _image, pictures_dir
 
@@ -48,6 +48,7 @@ class EpisodeSummary(BaseModel):
     adds: bool          # when the people were already told of this episode: its end tells them something new (a
                         # correction of what they were told, what came of it); else nothing more is sent
     best_look: int      # the number of the look that shows the episode best (1 = the first listed; 0: none)
+    against: str        # what in the stills speaks against a look marked DECIDED (it is looked at again); else empty
 
 
 class CameraReview(BaseModel):
@@ -134,7 +135,17 @@ happened in one line, the way a person would tell it ("a delivery van stood at t
 waited at the desk for 5 minutes", "about 40 birds fed on the lawn"), with a fair count, and judge the episode as a
 whole by the severity guide. Be literal: what the pictures and looks support. If the looks disagree, the pictures
 decide: a second look stands over the first look it checked, and a later look that plainly shows what an earlier
-one only guessed at (an animal clearly seen where a person was guessed) corrects it. Name in best_look the look whose moment shows the episode
+one only guessed at (an animal clearly seen where a person was guessed) corrects it.
+
+A look marked DECIDED is your own answer, given with larger pictures than these stills: what it says the thing was
+stands, and is part of what you tell. You may add to it (how many, how long, what came before and after, what else
+there was), never turn it into another kind of thing, in label, report or message, however another look or a small
+dark still seems to show it: looks at one animal that name two kinds saw one animal, the decided one. Of two
+decisions the later stands. When the stills plainly speak against a decision, tell the episode by the decision all
+the same and say in against, in one sentence, what you see and when; it is then looked at again. Else against is
+empty.
+
+Name in best_look the look whose moment shows the episode
 best (the most of the main thing, clearly seen): its picture and clip are what the owner will see. Write label and
 report in the language the site's notes name, and the message too.
 """
@@ -265,7 +276,6 @@ class Operator:
                       pictures=json.dumps({"best": best, **pics}), cost=cost, created=time.time())
         if ask is None:
             return self.ledger.insert("incidents", **values)
-        from . import asks
         aid, token, by = ask
         return asks.answer_look(self.ledger, aid, token, by, values, {
             "what": f"{'confirmed' if out.confirmed else 'rejected'}, s{out.severity}, «{out.label}»"
@@ -302,14 +312,22 @@ class Operator:
         out.text = out.text.strip()
         return out
 
+    def decided(self, eid: int) -> dict[int, str]:
+        """The episode's looks the operator's agent itself decided (not the one-shot question in its place), each
+        with its label: they stand in what is told of the episode."""
+        return {r["look"]: r["label"] for r in self.ledger.q(
+            "SELECT a.look, i.label, a.holder FROM asks a JOIN verdicts v ON v.id=a.look JOIN incidents i ON "
+            "i.verdict_id=v.id WHERE a.kind='look' AND a.done IS NOT NULL AND v.episode_id=? ORDER BY a.done, i.id",
+            (eid,)) if asks.role(r["holder"]) in ("operator", "take")}
+
     # -- one line for an episode that is over
     def tell(self, ep: dict, cam_info: dict, told: dict | None = None) -> tuple[EpisodeSummary, float, str | None]:
         """The episode in one line; told: what the people were told of it at its second look (message, urgent, t)."""
         cam = ep["camera"]
         pc = self.policy.camera(cam)
         looks = self.ledger.q("SELECT v.id, v.t_from, v.label, v.what, v.count, v.severity, v.confidence, v.reason, v.zoom, "
-                              "v.sheet, i.confirmed AS i_confirmed, i.severity AS i_severity, i.label AS i_label "
-                              "FROM verdicts v LEFT JOIN incidents i ON i.verdict_id = v.id WHERE v.episode_id=? "
+                              "v.sheet, i.confirmed AS i_confirmed, i.severity AS i_severity, i.label AS i_label, "
+                              "i.report AS i_report FROM verdicts v LEFT JOIN incidents i ON i.verdict_id = v.id WHERE v.episode_id=? "
                               "ORDER BY v.t_from", (ep["id"],))
         lines = [
             f"Camera: {cam} ({cam_info.get('name') or ''}); shows: {cam_info.get('description') or 'not given'}",
@@ -324,11 +342,14 @@ class Operator:
             "", "The observer's looks (number, time, label, what, count, severity, confidence, reason):",
         ]
         shown = looks[-30:]
+        mine = self.decided(ep["id"])
         for n, v in enumerate(shown, 1):
             lines.append(f"{n}. {time.strftime('%H:%M:%S', time.localtime(v['t_from']))} {v['label']} {v['what']} "
                          f"n{v['count']} s{v['severity']} c{v['confidence']:.2f} {v['reason']}"
-                         + (f" [your second look: {'confirmed' if v['i_confirmed'] else 'rejected'}, "
-                            f"s{v['i_severity']}, {v['i_label']}]" if v["i_severity"] is not None else ""))
+                         + (f" [{'DECIDED' if v['id'] in mine else 'your second look'}: "
+                            f"{'confirmed' if v['i_confirmed'] else 'rejected'}, s{v['i_severity']}, {v['i_label']}"
+                            + (f": {v['i_report']}" if v["id"] in mine and v["i_report"] else "") + "]"
+                            if v["i_severity"] is not None else ""))
         content: list = [{"type": "text", "text": "\n".join(lines)}]
         sheet = pictures_dir(cam, ep["t_start"]) / f"ep{ep['id']}-sheet.jpg"
         try:
@@ -341,7 +362,13 @@ class Operator:
         if best is not None and (best["zoom"] or best["sheet"]) and Path(best["zoom"] or best["sheet"]).exists():
             content += [{"type": "text", "text": f"The look with the most at {time.strftime('%H:%M:%S', time.localtime(best['t_from']))}:"},
                         _image(Path(best["zoom"] or best["sheet"]))]
-        if told:
+        if told and told.get("waits"):
+            content.append({"type": "text", "text": (
+                f"Your word on this episode waits for the morning message, nobody has read it yet: "
+                f"\"{told.get('message') or ''}\". Set adds to true only when the end tells something they should hear "
+                "that is not in it. Then your message takes its place: write it whole, as the first they read of it, "
+                "never as a correction of what they have not seen. Otherwise adds is false and it goes as it is.")})
+        elif told:
             content.append({"type": "text", "text": (
                 f"The people were already told of this episode at {time.strftime('%H:%M', time.localtime(told['t']))}"
                 f"{', as urgent' if told.get('urgent') else ''}: \"{told.get('message') or ''}\". Set adds to true only "

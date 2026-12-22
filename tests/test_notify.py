@@ -207,6 +207,41 @@ def test_held_at_night_then_one_digest_once_a_day(tmp_path, stub, token):
     assert len(stub.calls) == 3                                            # no picture, no media group
 
 
+def test_what_people_read_is_kept_word_for_word(tmp_path, stub, token):
+    """A wrong word stood in a morning message and nobody could look up what the owner had read (12-22): the text of
+    everything that goes out is kept with it, a digest's too, on every channel; without the token."""
+    state = tmp_path / "state"
+    n = Notifier({**NIGHT, "channels": [tg(stub, min_severity=2),
+                                        {"type": "command", "name": "mail", "command": [sys.executable, "-c", ""]}]},
+                 state, "en",
+                 writer=lambda items, lang, now: ("Good morning. A fox came by.", items[:1]))
+
+    def kept():
+        return [json.loads(ln) for ln in (state / "notify-sent.jsonl").read_text(encoding="utf-8").splitlines()]
+    fox = Item("incident", "stable", "A fox", "A fox is here.", severity=2, t_start=at(5, 52), said=True,
+               ref={"episode": 7, "camera": "stable"}, picture=pic(tmp_path, "f.jpg"))
+    cat = Item("episode", "gate", "A cat", severity=2, t_start=at(6), ref={"episode": 8, "camera": "gate"})
+    n.send(fox, now=at(5, 53))
+    n.send(cat, now=at(6, 1))
+    assert n.holds(7) and n.holds(8) and not n.holds(9)
+    assert n.tick(now=at(8)) == {"owner": "sent", "mail": "sent"}
+    a, b = kept()
+    assert a["text"] == b["text"] == "Good morning. A fox came by." and [a["channel"], b["channel"]] == ["owner", "mail"]
+    assert a["ref"] == {"kind": "digest", "episodes": [7, 8]} and len(a["ids"]) == 2 and b["ids"] == []
+    assert n.about("4242", a["ids"][0]) == a["ref"]
+    n.send(fox, now=at(10))
+    assert kept()[-2]["text"] == "A fox is here." and kept()[-2]["ref"]["episode"] == 7
+    assert TOKEN not in (state / "notify-sent.jsonl").read_text(encoding="utf-8")
+
+
+def test_what_goes_out_takes_the_place_of_what_was_held_about_the_same_episode(tmp_path, stub, token):
+    n = Notifier({**NIGHT, "channels": [tg(stub)]}, tmp_path / "state", "en")
+    fox = Item("incident", "stable", "A fox", severity=2, t_start=at(6, 55), ref={"episode": 7})
+    assert n.send(fox, now=at(6, 56)) == {"owner": "held"}
+    assert n.send(notify.replace(fox, title="A fox stayed a while", kind="episode"), now=at(7, 5)) == {"owner": "sent"}
+    assert n.held() == {} and n.tick(now=at(7, 31)) == {}                  # not told a second time in the digest
+
+
 def test_one_picture_in_a_digest_is_a_photo(tmp_path, stub, token):
     n = Notifier({**NIGHT, "channels": [tg(stub)]}, tmp_path / "state", "ko")
     n.send(Item("episode", "etang", "청둥오리", severity=2, t_start=at(2), picture=pic(tmp_path, "d.jpg")), now=at(2))

@@ -255,6 +255,21 @@ def decided_item(row, inc, waited: float, how: str, update_of: str | None = None
     return item
 
 
+def doubt_item(ep: dict, info: dict | None, look: int, label: str | None, against: str) -> dict:
+    """An episode told as the agent decided one of its looks, although the stills across it speak against that: a
+    note, so that the agent can look again."""
+    eid = int(ep["id"])
+    item = _base("note", ep["camera"], info, ep["t_start"])
+    item.update({
+        "episode_id": eid, "look_id": int(look), "until": moment(ep["t_last"]),
+        "doubt": {"decided": label, "against": against}, "needs_answer": False, "answer": [],
+        "if_you_disagree": [commands.SAY_SYNTAX.replace("diane say", f"{diane()} say"),
+                            commands.NOTE_SYNTAX.replace("diane note", f"{diane()} note")],
+        "more": [f"{diane()} case {int(look)}", f"{diane()} episode {eid} --json"],
+    })
+    return item
+
+
 def episode_item(kind: str, ep: dict, info: dict | None, label: str, report: str, message: str, severity: int,
                  urgent: bool, what: list[str], kept: dict, sheet: str | None, why_: dict,
                  suppressed: dict | None, update_of: str | None = None) -> dict:
