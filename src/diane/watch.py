@@ -162,6 +162,7 @@ class Diane:
         self.first_denied: dict[str, float] = {}    # camera -> when the observer took one back or could not check it
         self.first_lock = threading.Lock()
         self.first_stands: dict[str, dict] = {}     # camera -> its last first word that the observer bore out
+        self.first_open: dict[str, dict] = {}       # camera -> its last first word the observer has not answered yet
         self.first_weak: dict[str, int] = {}        # camera -> the episode whose first person the observer alone saw
         self.attention = attention.Attention(self.ledger)   # what the operator set itself to hear (diane hear)
         self.started = time.time()
@@ -1041,7 +1042,7 @@ class Diane:
                            said=True, t_start=g["t_from"], t_end=g["t_to"], what=[kind], picture=picture,
                            texts={lang: {"title": t, "text": t} for lang, t in said.items()},
                            ref={"first": lead, "camera": cam})
-        first = {"kind": kind, "names": people, "lead": lead, "out": {}, "agent": None, "att": att}
+        first = {"kind": kind, "names": people, "lead": lead, "out": {}, "agent": None, "att": att, "t": now}
 
         def send():
             after = time.time() - g["t_from"]
@@ -1064,6 +1065,8 @@ class Diane:
                      " operator" if first["agent"] else "")
         first["thread"] = threading.Thread(target=send, name="first-word", daemon=True)
         first["thread"].start()
+        with self.first_lock:
+            self.first_open[cam] = first
         return first
 
     # -- who comes back, who is still there (diane hear --back, diane remind)
@@ -1308,11 +1311,33 @@ class Diane:
             if v is not None:
                 self.first_taken_back(cam, g, v, vid, ep)
             if first is not None:
+                with self.first_lock:
+                    if self.first_open.get(cam) is first:
+                        del self.first_open[cam]
+                    elif first.get("borne_out"):    # the look at another event of the same thing has answered it
+                        return
                 self._first_follow(first, cam, g, v, vid, ep, waits)
             elif v is not None and ep is not None:
-                self.first_by_observer(cam, g, vis or {}, lead, v, vid, ep)
+                same = self.first_of_same(cam, v)
+                if same is not None:
+                    self._first_follow(same, cam, g, v, vid, ep)
+                else:
+                    self.first_by_observer(cam, g, vis or {}, lead, v, vid, ep)
         except Exception as e:
             log.exception("first word %s: what follows it: %s", cam, e)
+
+    def first_of_same(self, cam: str, v) -> dict | None:
+        """The local models' first word of this kind from this camera, a moment ago and not answered yet: a real
+        verdict on another event is the observer's word on it, not a first word of its own. One car had made two
+        events 3 s apart; the looks ran side by side, the second event's verdict came before the first's, and the
+        operator heard of a vehicle twice: after dark that is a second car (12-23, looks 8920 and 8921)."""
+        with self.first_lock:
+            first = self.first_open.get(cam)
+            if first is None or not v.real or v.what != first["kind"] or time.time() - first["t"] >= FIRST_GAP_S:
+                return None
+            del self.first_open[cam]
+            first["borne_out"] = True
+            return first
 
     def stands(self, first: dict, cam: str, g: dict) -> None:
         """A first word the observer bore out while its event goes on is kept for the look at the whole event."""

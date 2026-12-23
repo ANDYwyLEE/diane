@@ -2010,7 +2010,7 @@ def early_diane(toml: str = '[watch]\nearly_look_seconds = 3\n'):
     from diane.attention import Attention
     d.attention = Attention(d.ledger)
     d.seen_at, d.began, d.first_lock, d.first_denied, d.first_stands = {}, 0.0, threading.Lock(), {}, {}
-    d.first_weak = {}
+    d.first_weak, d.first_open = {}, {}
     d.vision = type("V", (), {"enabled": False, "waiting": lambda self: 0, "in_line": lambda self: 0.0})()   # (no local models: no look again, Diane.look_again)
     return d
 
@@ -2980,6 +2980,30 @@ def test_a_first_word_reaches_the_operators_agent_and_the_observer_says_it_when_
     d.first_follow(None, "door", g, verdict(True, "a guest"), vid, {"id": 21}, {**alone, "general": None}, 64)
     assert len(sent) == 2 and items[-1][1]["weak"] is False and "saw no person" not in items[-1][0]
     del items[1:], sent[1:]
+
+    # ... one car, two events 3 s apart, looked at side by side: the other event's verdict is the observer's word on the
+    #    first word that went, and its own look says nothing more, not even against it (12-23)
+    del items[:], sent[:]
+    d.first_last.clear()
+    car = dict(person, name="car")
+    first = d.first_word("stairs", g, {"tracks_all": [car], "best": None, "full": full}, 70, None)
+    first["thread"].join(5)
+    vid = look("stairs", "vehicle", 30)
+    d.first_follow(None, "stairs", g, verdict(True, "a car leaves", "vehicle"), vid, {"id": 30}, vis, 71)
+    assert [i["update_of"] for _, i in items] == [None, items[0][1]["id"]] and items[1][1]["look_id"] == vid
+    vid = look("stairs", "vehicle", 30)
+    d.first_follow(first, "stairs", g, verdict(False, "headlights", "light"), vid, {"id": 30})
+    assert len(items) == 2 and "stairs" not in d.first_denied
+    d.first_last.clear()                    # a verdict on something else, or one long after, is no word on it
+    first = d.first_word("stairs", g, {"tracks_all": [car], "best": None, "full": full}, 72, None)
+    first["thread"].join(5)
+    vid = look("stairs", "person", 31)
+    d.first_follow(None, "stairs", g, verdict(True, "a guest"), vid, {"id": 31}, vis, 73)
+    assert items[-1][1]["update_of"] is None and items[-1][1]["what"] == "person" and len(items) == 4
+    d.first_follow(first, "stairs", g, verdict(False, "headlights", "light"), 1, {"id": 32})
+    assert len(items) == 5 and "not real" in items[-1][0] and "stairs" in d.first_denied
+    d.first_denied.clear()
+    del items[1:]
 
     # 4. no agent runs: the people's channel has its word all the same
     d.session = None
