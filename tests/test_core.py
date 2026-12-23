@@ -1079,6 +1079,75 @@ def test_what_the_operator_said_itself_stands_in_what_is_told_later(tmp_path, mo
     assert "\"The parcel is probably behind the desk.\"" in model.seen[-1][1]
 
 
+def test_a_look_labelled_wrong_counts_for_its_episode(tmp_path, monkeypatch, capsys):
+    """The first site, 2026-12-23: the observer saw legs in an empty dining room; the operator labelled the look wrong
+    five minutes before the episode ended, and it closed as real all the same: "staff clear the tables"."""
+    from types import SimpleNamespace
+    from diane import cli, config, notify, read
+    from diane.ledger import Ledger
+    led, now = Ledger(), time.time()
+
+    def episode(*looks, status="closed"):
+        eid = led.insert("episodes", camera="room", family="real", t_start=now - 60, t_last=now, events=len(looks),
+                         looks=len(looks), severity=1, status=status, label="staff at the tables", labels="{}", seen="[]",
+                         report="A person clears the tables.", created=now)
+        vids = []
+        for real, what, sev in looks:
+            ev = led.insert("events", camera="room", kind="motion", t_from=now - 60, t_to=now, received=now, status="looked", raw="{}")
+            vids.append(led.insert("verdicts", event_id=ev, camera="room", model="m", t_from=now - 60, t_to=now,
+                                   real=real, what=what, label="legs", severity=sev, confidence=0.75, episode_id=eid,
+                                   created=now))
+        return eid, vids
+
+    def label(vid, word="wrong", what=None, severity=None, text=None):
+        cli.cmd_label(SimpleNamespace(verdict=vid, word=word, what=what, severity=severity, text=text))
+        return capsys.readouterr().out
+
+    def row(eid):
+        return led.q("SELECT family, severity, label, report FROM episodes WHERE id=?", (eid,))[0]
+    # over already: a false cause from now on, and the look shows the word on it
+    eid, (vid,) = episode((1, "person", 1))
+    assert f"nothing real of episode {eid} stands" in label(vid, what="light", severity=0, text="sun on the chairs")
+    assert tuple(row(eid)) == ("false", 0, "sun on the chairs", "sun on the chairs")
+    look = read.episode(eid)["looks"][0]
+    assert look["real"] is True and look["labelled"]["right"] is False and look["labelled"]["what"] == "light"
+    # another real look stands: the episode does too, with that look's severity
+    eid, (one, two) = episode((1, "person", 2), (1, "person", 1))
+    assert label(one) == "noted\n" and row(eid)["family"] == "real" and led.episode_severity(eid) == 1
+    label(two)
+    assert row(eid)["family"] == "false" and led.episode_severity(eid) == 0
+    # wrong only in its kind, or right after all (the last word counts): real
+    eid, (vid,) = episode((1, "person", 2))
+    label(vid, what="cat_or_dog", severity=1)
+    assert row(eid)["family"] == "real" and led.episode_severity(eid) == 1
+    label(vid, "right")
+    assert led.episode_severity(eid) == 2 and led.refuted(eid) is None
+
+    # still open: weighed at its end, which nobody hears of
+    d = early_diane()
+    d.ledger = led
+    from diane.episodes import Episodes
+    d.episodes, d.operator, d.announced = Episodes(led), None, {}
+    monkeypatch.setattr(d, "wake_episode", lambda *a: pytest.fail("nobody is woken for it"))
+    eid, (vid,) = episode((1, "person", 1), status="open")
+    assert "it closes as a false cause" in label(vid, text="an empty room") and row(eid)["family"] == "real"
+    d.tell(d.episodes.open[("room", "real")] if ("room", "real") in d.episodes.open else
+           next(e for e in Episodes(led).open.values() if e["id"] == eid))
+    assert row(eid)["family"] == "false" and row(eid)["severity"] == 0 and "an empty room" in row(eid)["label"]
+
+    # what waited of it for the morning is not sent
+    n = notify.Notifier({"digest_at": "00:00", "channels": [{"type": "command", "name": "owner", "command": "true",
+                         "digest_min_severity": 1, "min_severity": 3}]}, tmp_path / "state", "en")
+    n.fallen = d.fallen
+    gone, stays = (notify.Item("episode", "room", t, "x", severity=1, t_start=now, ref={"episode": e})
+                   for t, e in (("legs", eid), ("a guest", episode((1, "person", 1))[0])))
+    assert n.send(gone) == n.send(stays) == {"owner": "held"}
+    seen = []
+    monkeypatch.setattr(n.channels[0], "deliver_digest", lambda items, *a, **k: seen.extend(i.title for i in items) or [])
+    n.tick(now + 86400)
+    assert seen == ["a guest"] and not n.held().get("owner")
+
+
 def test_an_episode_of_an_early_look_alone_is_false_when_the_whole_event_is(tmp_path):
     """The gate, 2026-12-23: a car on the road outside stood in the day's record as one that came in, after the look
     at the whole event had said that it was none; a car that really came within the next five minutes would have had

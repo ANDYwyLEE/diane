@@ -11,7 +11,7 @@ import signal
 import tempfile
 import threading
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -146,6 +146,7 @@ class Diane:
             Operator(llm.Model(self.s.operator), self.s, self.ledger, self.policy)
         self.notifier = notify.Notifier({"quiet_hours": self.s.quiet_hours, **self.s.notify}, config.DATA,
                                         self.s.language, writer=None if dry else self.morning_words)
+        self.notifier.fallen = self.fallen
         self.pruned_day = ""
         self.announced: dict[int, dict] = {}  # episodes told at their second look: severity, message, urgent, t
         self.pending: dict[str, list[dict]] = defaultdict(list)   # camera -> events waiting to be looked at
@@ -1902,6 +1903,12 @@ class Diane:
         picks = [order[k - 1] for k in dict.fromkeys(note.pictures) if 1 <= k <= len(order)]
         return note.text, picks
 
+    def fallen(self, item: notify.Item) -> bool:
+        """An item held for the morning whose episode turned out a false cause since (a look labelled wrong)."""
+        eid = (item.ref or {}).get("episode")
+        r = self.ledger.q("SELECT family FROM episodes WHERE id=?", (eid,)) if eid else []
+        return bool(r) and r[0]["family"] == "false"
+
     def what_of(self, episode_id) -> list[str]:
         """What an episode's real first looks saw (person, vehicle, animal...)."""
         if not episode_id:
@@ -2186,6 +2193,10 @@ class Diane:
         """An episode that is over: closed, into the report, to the operator's agent and to people. late: one of the
         time Diane stood still; nobody hears of it here, and a real one is given back (standstill.tell)."""
         cam = ep["camera"]
+        word = self.ledger.refuted(ep["id"]) if ep["family"] == "real" else None
+        if word is not None:                # its looks were labelled wrong meanwhile (diane label): a false cause
+            ep.update(family="false", labels=Counter({word["text"] or word["what"] or "?": 1}))
+            self.ledger.update("episodes", ep["id"], family="false")
         # the second looks stand over the first looks they checked; a false one weighs nothing, also when its early
         # look had thought otherwise (Episodes.taken_back)
         sev = self.ledger.episode_severity(ep["id"]) if ep["family"] == "real" else 0

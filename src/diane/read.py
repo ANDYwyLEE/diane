@@ -473,6 +473,13 @@ def episode(episode_id) -> dict:
             second = _seconds(rd, [v["id"] for v in shown])
             out = {"ok": True, "episode": ep, "looks": [_look(v, second.get(v["id"])) for v in shown],
                    "looks_found": len(vs)}
+            for lk, v in zip(out["looks"], shown):      # the word on it since (diane label), where there is one
+                lab = rd.q("SELECT * FROM labels WHERE event_id=? ORDER BY created DESC LIMIT 1", (v["event_id"],)) \
+                    if v.get("event_id") and rd.cols("labels") else []
+                if lab:
+                    lk["labelled"] = {"right": bool(lab[0]["right"]), "what": lab[0]["what"],
+                                      "severity": lab[0]["severity"], "text": lab[0]["text"],
+                                      "at": moment(lab[0]["created"])}
             if len(vs) > len(shown):
                 out["notes"] = [f"{len(vs) - len(shown)} looks in the middle of the episode left out (the first "
                                 f"{most // 2} and the last {most - most // 2} are here); diane_looks with its camera "

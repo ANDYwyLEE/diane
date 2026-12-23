@@ -246,7 +246,8 @@ took in time.
 
 - A second or late answer is **refused**, exit code 3, with one line on standard error: what was decided or said,
   by whom, to whom, when. It is kept in the row for review, and nobody is told again. To say otherwise after the
-  fallback answered: `diane label N wrong ...` for a look, `diane say --correct ASK ...` for a message (kept with
+  fallback answered: `diane label N wrong ...` for a look (it counts: an episode of which nothing real stands is a
+  false cause from then on, also one that is over, and what waited of it for the morning is not sent), `diane say --correct ASK ...` for a message (kept with
   it as a correction).
 - `diane say --free` is your own word, never refused. A plain `diane say --to X` answers the oldest open message
   from X; when the chat model answered X in your place lately and you said nothing there since, it is refused and

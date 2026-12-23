@@ -177,6 +177,22 @@ class Episodes:
                            events=ep["events"], looks=ep["looks"], t_last=ep["t_last"])
 
 
+def labelled(ledger, eid: int) -> str:
+    """After a label on one of its looks (diane label): what became of the episode, "false" when nothing real of it
+    stands (one that is over is mended here, an open one at its end: Diane.tell), "open", or "" (nothing changed).
+    An empty dining room with the sun on its chairs closed as "staff at the tables", five minutes after the
+    operator had labelled its only look wrong."""
+    rows = ledger.q("SELECT status, family FROM episodes WHERE id=?", (eid,)) if eid else []
+    word = ledger.refuted(eid) if rows and rows[0]["family"] == "real" else None
+    if word is None:
+        return ""
+    if rows[0]["status"] != "closed":
+        return "open"
+    said = word["text"] or word["what"] or "?"
+    ledger.update("episodes", eid, family="false", severity=0, notify_now=0, label=said, report=said, message="")
+    return "false"
+
+
 def plain_label(ep: dict) -> str:
     """The episode told without a model: its most frequent first-look label, its length and its events."""
     from .words import span, w

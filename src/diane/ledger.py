@@ -174,12 +174,36 @@ class Ledger:
         r = self.q("SELECT MAX(created) FROM changes WHERE camera=? AND what=? AND applied=1", (camera, what))
         return r[0][0]
 
+    def weighed(self, episode_id: int) -> list[dict]:
+        """The episode's first looks, each with what it weighs by the last word on it: the operator's second look (a
+        first look it rejected weighs 0), or a label (diane label): one that says `wrong` weighs the severity it
+        names, else 0, unless it names another real kind. `nothing`: that word found nothing real; `word`: the label,
+        when it is the last."""
+        out = []
+        for v in self.q("SELECT id, event_id, real, severity FROM verdicts WHERE episode_id=? ORDER BY id", (episode_id,)):
+            inc = self.second_look(v["id"])
+            lab = self.q("SELECT * FROM labels WHERE event_id=? ORDER BY created DESC, rowid DESC LIMIT 1",
+                         (v["event_id"],)) if v["event_id"] else []
+            lab = lab[0] if lab and (inc is None or lab[0]["created"] >= inc["created"]) else None
+            sev = v["severity"] if inc is None else inc["severity"] if inc["confirmed"] else 0
+            nothing = inc is not None and not inc["confirmed"]
+            if lab is not None:
+                thing = bool(lab["right"]) or lab["what"] in attention.KINDS
+                sev = lab["severity"] if lab["severity"] is not None else sev if thing else 0
+                nothing = not thing and not sev
+            out.append({"id": v["id"], "real": bool(v["real"]), "severity": sev, "nothing": nothing, "word": lab})
+        return out
+
     def episode_severity(self, episode_id: int) -> int | None:
-        """The episode's severity with the operator's second look in place of the observer's first look it
-        checked (a first look it rejected counts 0)."""
-        return self.q("SELECT MAX(CASE WHEN i.id IS NULL THEN v.severity WHEN i.confirmed THEN i.severity ELSE 0 END) "
-                      "FROM verdicts v LEFT JOIN incidents i ON i.verdict_id = v.id WHERE v.episode_id=?",
-                      (episode_id,))[0][0]
+        """The episode's severity by the last word on each of its looks (weighed)."""
+        return max((w["severity"] or 0 for w in self.weighed(episode_id)), default=None)
+
+    def refuted(self, episode_id: int):
+        """The label that leaves nothing real of the episode: every look that said "real" was called wrong since, by
+        a label or by the operator's second look, one label at least among them; else None."""
+        real = [w for w in self.weighed(episode_id) if w["real"]]
+        words = [w["word"] for w in real if w["word"] is not None]
+        return words[-1] if words and all(w["nothing"] for w in real) else None
 
     def second_look(self, verdict_id: int):
         """The operator's second look at a first look, or None."""

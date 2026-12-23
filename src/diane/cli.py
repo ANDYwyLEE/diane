@@ -131,12 +131,21 @@ def cmd_sent(a) -> None:
 
 def cmd_label(a) -> None:
     led = Ledger()
-    v = led.q("SELECT event_id FROM verdicts WHERE id=?", (a.verdict,))
+    v = led.q("SELECT event_id, episode_id FROM verdicts WHERE id=?", (a.verdict,))
     if not v:
         sys.exit(f"no verdict {a.verdict}")
     led.insert("labels", event_id=v[0][0], created=time.time(), by="owner", right=int(a.word == "right"),
                what=a.what, severity=a.severity, text=a.text)
-    print("noted")
+    from diane.episodes import labelled
+    eid = int(v[0]["episode_id"] or 0)
+    became = labelled(led, eid)
+    if became == "false":
+        from diane import report
+        t = led.q("SELECT t_start FROM episodes WHERE id=?", (eid,))[0][0]
+        report.gallery(led, time.strftime("%Y-%m-%d", time.localtime(t)))
+    print("noted" + {"false": f"; nothing real of episode {eid} stands: it is a false cause now",
+                     "open": f"; nothing real of episode {eid} stands so far: it closes as a false cause unless a "
+                             "later look finds something"}.get(became, ""))
 
 
 def cmd_policy(a) -> None:
@@ -202,7 +211,9 @@ def cmd_episode(a) -> None:
         print(f"{v['id']:>6} {v['from']['time'][5:19] if v['from'] else '?':<14} {'REAL ' if v['real'] else 'false'} "
               f"s{v['severity']} {conf} {v['label']}"
               + (f" | second look: {'confirmed' if s2['confirmed'] else 'rejected'} s{s2['severity']} {s2['label']}"
-                 if s2 else ""))
+                 if s2 else "")
+              + (f" | labelled {'right' if v['labelled']['right'] else 'wrong'}: "
+                 + (v["labelled"]["text"] or v["labelled"]["what"] or "") if v.get("labelled") else ""))
     for n in reply.get("notes") or []:
         print(n)
     print(f"picture: {reply['picture'] or '(none on the disk)'}")

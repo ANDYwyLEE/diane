@@ -161,7 +161,10 @@ What the owner tells you about the site goes where every model reads it:
 
 - `diane note CAMERA "fact"` (`*` for every camera): a standing fact ("a cat lives in the lounge", "a party
   tonight until 2"). `diane note CAMERA --clear N` removes one.
-- `diane label N right|wrong [--what W] [--severity S] [--text T]`: the owner's word on look N.
+- `diane label N right|wrong [--what W] [--severity S] [--text T]`: the owner's word on look N. `wrong` counts like a
+  rejected second look: 0, or the severity you give; name the real thing in `--what` when there was one (`person`,
+  `vehicle`, `animal`, `bird`, `cat_or_dog`, `other`). When no other real look stands, the episode becomes a false
+  cause, also one that is over, and nothing of it is told in the morning.
 - `diane policy CAMERA --json`: what a camera's policy holds now, before you suggest a change to it.
 
 Write the owner's words, not your own guesses. Notes are read by every model, so keep them short and true; a fact

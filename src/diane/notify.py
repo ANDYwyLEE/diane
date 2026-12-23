@@ -716,6 +716,7 @@ class Notifier:
                  writer: Callable[[list[Item], str, float], str | None] | None = None):
         cfg = cfg or {}
         self.writer = writer        # the digest's words as Diane says them (items, language, now); None: the list
+        self.fallen: Callable[[Item], bool] | None = None   # whether a held item stands no longer: not in the digest
         self.language = re.split(r"[-_.]", str(lang or "en"))[0].lower()    # the site's
         self.quiet = parse_span(cfg.get("quiet_hours"))
         at = cfg.get("digest_at")
@@ -964,6 +965,10 @@ class Notifier:
             today, state, out = _day(now), self._read_state(), {}
             for ch in self.channels:
                 mine = [(raw, it) for raw, name, it in held if name == ch.name and self._due(raw, now)]
+                fallen = [raw for raw, it in mine if self.fallen and self.fallen(it)]
+                if fallen:
+                    self._unhold(fallen)
+                    mine = [(raw, it) for raw, it in mine if raw not in fallen]
                 st = state.get(ch.name) or {}
                 if not mine or st.get("day") == today or now - float(st.get("failed_at") or 0) < DIGEST_RETRY_S:
                     continue
