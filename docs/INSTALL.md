@@ -250,7 +250,8 @@ model: `[models.chat]`, else the operator's). With an agent you already have as 
    once that someone is there, a short line with the picture goes out as soon as the local object models followed a
    living person or vehicle in the event's clip, before the observer has looked; the observer's line follows some
    seconds later, or says that it was not so (then that camera gets no first word for ten minutes). Where the local
-   models were not sure, the observer's first real verdict of that kind is the first word. When the look at the whole
+   models were not sure, the observer's first real verdict of that kind is the first word; a person of whom they saw
+   nothing at all goes to the operator's agent alone until they see one too. When the look at the whole
    event does not bear out what the early look said, that follows too. A rule names `cameras`,
    and may name `what` (`person`, `vehicle`), `hours` and `channels`; a channel's `min_severity`, the quiet hours
    and `skip` do not apply to a first word, so ask the owner for which cameras and hours they want it. `operator`

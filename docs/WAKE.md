@@ -129,7 +129,7 @@ get it), `skill` (the path of the skill file, when the checkout has it), `needs_
 | `doubt` | `note` | an episode was told as the agent decided one of its looks, although the stills across it speak against that: `{"decided", "against"}` (the decision's label; what the operator's model sees), with `episode_id`, `look_id` and `if_you_disagree` |
 | `outage` | `note` | the models could not be reached and what waited is judged now: `{"from", "until", "minutes", "why", "looks": {"judged", "counted", "lost", "over_budget"}, "real", "site_events", "passed_over", "episodes": [{"episode_id", "camera", "place", "at", "until", "severity", "events", "looks", "label", "report", "picture", "clip"}]}` (the 30 that weigh most, by time) |
 | `standstill` | `note` | Diane herself stood still (the machine, or the watcher) and is back: `{"from", "until", "minutes", "real", "episodes": [as in `outage`], "site_events", "from_feeds": [{"feed", "camera", "at", "what", "moment", "text"}], "not_looked_at", "without_pictures": [{"camera", "at"}]}`: what happened in that time and was told to nobody, and how many events could not be looked at any more |
-| `by`, `seconds_after_start`, `event`, `verdict` | `first_word` | who says it (`local models`, `observer`); how long after the event's start; Diane's number of the event; the observer's `real`, `what`, `label`, `reason`, `severity` (null until it has looked) |
+| `by`, `weak`, `seconds_after_start`, `event`, `verdict` | `first_word` | who says it (`local models`, `observer`); a person the observer alone saw, the local models nobody at all; how long after the event's start; Diane's number of the event; the observer's `real`, `what`, `label`, `reason`, `severity` (null until it has looked) |
 | `from`, `where`, `mention`, `voice`, `files` | `message` | who wrote (as Diane's people list names them), the channel or `private`, whether Diane was addressed, a transcribed voice message, the pictures' paths |
 
 Paths are absolute, on Diane's computer. A wake holds no camera address, token, chat id, or anything from
@@ -162,7 +162,9 @@ reported it). The first is the rule that made the wake;
   `operator` among its channels ([INSTALL.md](INSTALL.md), 5). `by: "local models"`: the object models followed it in
   the event's clip and the observer has not looked yet (about 6 s after the event's start with the early look); a
   second wake with `update_of` then brings the observer's `verdict` (`real: false`: it was not so). `by: "observer"`
-  without `update_of`: the local models were not sure and the observer's verdict is the first word. Either may have
+  without `update_of`: the local models were not sure and the observer's verdict is the first word; with `weak: true`
+  they saw no person at all, neither in the still nor in the clip: such a word is often wrong, so look at the picture
+  before acting on it (the people's channels get none until a later look has the local models' person too). Either may have
   come from the early look, while the event went on: when the look at the whole event then says that it was not so,
   one more wake with `update_of` says that (`by: "observer"`, `real: false` or another `what`). Once per kind in
   a real episode. Nothing is asked: what to do is the agent's, by the owner's standing orders ("tell me when the

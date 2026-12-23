@@ -1941,6 +1941,7 @@ def early_diane(toml: str = '[watch]\nearly_look_seconds = 3\n'):
     from diane.attention import Attention
     d.attention = Attention(d.ledger)
     d.seen_at, d.began, d.first_lock, d.first_denied, d.first_stands = {}, 0.0, threading.Lock(), {}, {}
+    d.first_weak = {}
     d.vision = type("V", (), {"enabled": False, "waiting": lambda self: 0, "in_line": lambda self: 0.0})()   # (no local models: no look again, Diane.look_again)
     return d
 
@@ -2882,7 +2883,36 @@ def test_a_first_word_reaches_the_operators_agent_and_the_observer_says_it_when_
     d.first_follow(None, "yard", g, verdict(True, "a walker"), vid, {"id": 10}, vis, 56)
     assert len(sent) == 1 and len(items) == 1
 
-    # 3. no agent runs: the people's channel has its word all the same
+    # 3. the observer alone saw a person, the local models nobody at all (a table's feet in the sun, 12-23): the agent
+    #    hears it with that said, the people when a later look has the local models' person too
+    del items[:], sent[:]
+    chair = {"name": "chair", "conf": 0.9, "box": [0.6, 0.6, 0.1, 0.3], "fixed": True}
+    cat = dict(person, name="cat")
+    alone = {"tracks_all": [cat], "best": None, "full": full, "general": {"tracks": []}, "site_in": [chair],
+             "site_out": [dict(chair, name="person")]}
+    vid = look("door", "person", 20)
+    d.first_follow(None, "door", g, verdict(True, "legs between the tables"), vid, {"id": 20}, alone, 60)
+    assert not sent and len(items) == 1 and "The local models saw no person at all" in items[0][0]
+    assert items[0][1]["weak"] is True and items[0][1]["by"] == "observer"
+    vid = look("door", "person", 20)
+    d.first_follow(None, "door", g, verdict(True, "legs again"), vid, {"id": 20}, alone, 61)
+    assert not sent and len(items) == 1
+    seen = {**alone, "site_out": [dict(chair, name="person", conf=0.3, fixed=False)]}
+    vid = look("door", "person", 20)
+    d.first_follow(None, "door", g, verdict(True, "a guest sits down"), vid, {"id": 20}, seen, 62)
+    assert [x[0] for x in sent] == ["Stairs: a guest sits down"] and len(items) == 1
+    vid = look("door", "person", 20)
+    d.first_follow(None, "door", g, verdict(True, "the guest eats"), vid, {"id": 20}, seen, 63)
+    assert len(sent) == 1 and len(items) == 1
+    from diane.detector import nobody_there
+    assert not nobody_there({**alone, "tracks_all": [dict(person, alive=False, moved=0.0)]}), "somebody sits still"
+    # ... where they did not look (no vision server, no clip), nothing speaks against the observer
+    vid = look("door", "person", 21)
+    d.first_follow(None, "door", g, verdict(True, "a guest"), vid, {"id": 21}, {**alone, "general": None}, 64)
+    assert len(sent) == 2 and items[-1][1]["weak"] is False and "saw no person" not in items[-1][0]
+    del items[1:], sent[1:]
+
+    # 4. no agent runs: the people's channel has its word all the same
     d.session = None
     d.first_last.clear()
     first = d.first_word("door", g, {"tracks_all": [person], "best": None, "full": full}, 57, None)

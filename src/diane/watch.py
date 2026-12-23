@@ -19,8 +19,8 @@ from . import (asks, attention, chat, config, ground, llm, media, notify, outage
                standstill, translate, wake, words)
 from .episodes import Episodes, plain_label, seen_names
 from .detector import (FIXED_WINDOW_S, Vision, alive, anything_found, default_vocab, fixed_names, mark_fixed,
-                       light_words, split_by_region, summary, sure_of, track_summary, track_zoom, travelling_light,
-                       zoom_moment, zoom_track)
+                       light_words, nobody_there, split_by_region, summary, sure_of, track_summary, track_zoom,
+                       travelling_light, zoom_moment, zoom_track)
 from .ledger import Ledger
 from .policy import Policy, parse_region, region_text
 from .operator import Operator
@@ -160,6 +160,7 @@ class Diane:
         self.first_denied: dict[str, float] = {}    # camera -> when the observer took one back or could not check it
         self.first_lock = threading.Lock()
         self.first_stands: dict[str, dict] = {}     # camera -> its last first word that the observer bore out
+        self.first_weak: dict[str, int] = {}        # camera -> the episode whose first person the observer alone saw
         self.attention = attention.Attention(self.ledger)   # what the operator set itself to hear (diane hear)
         self.started = time.time()
         self.pending_lock = threading.Lock()
@@ -1393,18 +1394,31 @@ class Diane:
         """The observer's verdict as the first word: the local models were not sure at this look (on the first
         site's early clips, 10 of 60 person events and 9 of 17 vehicles), the verdict is real and of a kind a rule
         names for the camera, and no earlier look of the episode had that kind. One line with the picture to the
-        rule's channels ("Reception: two guests come down the stairs"), the item to the agent."""
+        rule's channels ("Reception: two guests come down the stairs"), the item to the agent. A person of whom the
+        local models saw nothing at all (detector.nobody_there) is told to the agent alone, with that said; the people hear
+        of it when a later look of the episode has the local models' person too."""
         now = time.time()
         if self.dry or not v.real or not (self.notifier.first or self.attention.any(now)):
             return
         if not (v.what in notify.FIRST_KINDS and self.notifier.first_word(cam, [v.what], now)) \
                 and not self.attention.wants(cam, v.what, "start", now):
             return
-        if self.ledger.q("SELECT COUNT(*) FROM verdicts WHERE episode_id=? AND real=1 AND what=?",
-                         (ep["id"], v.what))[0][0] != 1:
+        weak = v.what == "person" and nobody_there(vis)
+        later = v.what == "person" and self.first_weak.get(cam) == ep["id"]      # the agent has heard of it
+        if later and weak:
+            return
+        if not later and self.ledger.q("SELECT COUNT(*) FROM verdicts WHERE episode_id=? AND real=1 AND what=?",
+                                       (ep["id"], v.what))[0][0] != 1:
             return
         with self.first_lock:
-            people, att = self.first_for(cam, v.what, now)
+            if later:
+                del self.first_weak[cam]
+                want = self.notifier.first_word(cam, [v.what], now)
+                people, att = self.first_targets(want[1])[0] if want else [], {"tell": False}
+            else:
+                people, att = self.first_for(cam, v.what, now)
+            if weak:
+                self.first_weak[cam], people = ep["id"], []
             if not people and not att["tell"]:
                 return
             self.first_last[cam] = now
@@ -1432,11 +1446,13 @@ class Diane:
                 first["agent"] = self.first_to_agent(
                     f"first word: {cam}: {v.what}, by the observer ({after:.0f} s after the event's start): {v.label} "
                     f"(look {vid}, episode {ep['id']})." + (f" Picture: {picture}." if picture else "")
+                    + (" The local models saw no person at all, in the still or the clip: such a word is often "
+                       "wrong, look at the picture before you act on it; the people were not told." if weak else "")
                     + self.usual_words(usual) + self.att_words(att) + " Nothing is asked.",
                     wake.first_item(cam, self.info(cam), g["t_from"], v.what, "observer", after, picture, lead,
                                     {"real": True, "what": v.what, "label": v.label,
                                      "reason": getattr(v, "reason", ""), "severity": int(v.severity)},
-                                    vid, ep["id"], att=att, usual=usual))
+                                    vid, ep["id"], att=att, usual=usual, weak=weak))
             if told is not None:
                 told.join()
             log.info("first word %s: %s by the observer, %.1f s after the start: %s%s", cam, v.what, after,

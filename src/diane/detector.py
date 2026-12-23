@@ -400,6 +400,18 @@ def sure_of(tracks: list[dict], conf: float = FIRST_CONF, frames: int = FIRST_FR
     return [kind for kind, known in FIRST_NAMES.items() if names & known]
 
 
+def nobody_there(vis: dict) -> bool:
+    """The local models looked, the still and the clip, and found no person at all, however unsure: a person the
+    observer names then is weak. 14 of the first site's 1055 person looks in six days were so; of the 11 that opened
+    an episode 3 were surely people, and a table's feet in the sun were "legs with dark trousers". A tracked person who
+    never stirred counts as found: with those left out it would be 94 looks, most of them of people who sat still."""
+    if vis.get("full") is None or vis.get("general") is None:
+        return False                            # they did not look: nothing speaks against it
+    still = [d for d in (vis.get("site_in") or []) + (vis.get("site_out") or []) if not d.get("fixed")]
+    return not any(str(t.get("name") or "").lower() in FIRST_NAMES["person"]
+                   for t in still + (vis.get("tracks_all") or []))
+
+
 def zoom_track(tracks: list[dict], region: str | None = None, min_conf: float = 0.3) -> dict | None:
     """The track the zoom picture is about: the longest one that travelled; when nothing travelled, the one that
     stayed and stirred the longest, where Sara gave no region (motion found by sizes) or the track lies in it (a
