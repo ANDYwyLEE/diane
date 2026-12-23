@@ -1000,6 +1000,126 @@ def test_the_end_of_an_announced_episode_knows_what_was_said_in_the_chat_since(t
     assert "Since then this was said" not in model.seen[-1][1] and "already told of this episode" in model.seen[-1][1]
 
 
+def test_what_the_operator_said_itself_stands_in_what_is_told_later(tmp_path, monkeypatch):
+    """A courier at a desk (2026-12-22): the operator told the owner at once that the parcel was probably left behind
+    it. The episode's end was written on "nothing of this episode was told", and the next morning's message said that
+    the courier had just left and advised to call the carrier."""
+    import json
+    from types import SimpleNamespace
+    from diane import notify
+    from diane.operator import EpisodeSummary, MorningNote
+    from diane.watch import Diane
+    now = time.time()
+    n = notify.Notifier({"channels": [{"type": "command", "name": "owner", "command": "true"},
+                                      {"type": "command", "name": "events", "command": "true", "auto": False}]},
+                        tmp_path / "state", "en")
+    n.remember("c1", [1], {"kind": "message", "camera": ""}, "owner", "The parcel is probably behind the desk.")
+    n.remember("c1", [2], {"episode": 7, "camera": "desk"}, "owner", "A person, just now.")      # not its own words
+    n.remember("c2", [3], {"kind": "message"}, "events", "in a chat that hears nothing by itself")
+    n.remember("c1", [4], {"kind": "message"}, "owner")                                          # its text not kept
+    with open(n.sent_path, "a", encoding="utf-8") as f:
+        f.write("not json\n" + json.dumps({"t": now - 900, "channel": "owner", "chat": "c1", "ids": [5],
+                                           "ref": {"kind": "message"}, "text": "before it began"}) + "\n")
+    said = n.own_words(now - 60)
+    assert [w for _, w in said] == ["The parcel is probably behind the desk."] and now - 5 < said[0][0]
+    assert len(n.own_words(0)) == 2
+
+    def summary(adds, severity=2, notify_now=False):
+        return EpisodeSummary(label="a courier at the desk", count=1, severity=severity, report="A courier.",
+                              notify_now=notify_now, adds=adds, message="A courier waited.", best_look=1, against="")
+    op, model = _operator(summary(True), monkeypatch)
+    t = 1797564000.0
+    _look(op.ledger, 507, t, "person", "a courier", 2)
+    ep = {"id": 507, "camera": "desk", "t_start": t, "t_last": t + 90, "events": 4, "looks": 3, "seen": set()}
+    told = {"severity": 2, "message": "A courier waits.", "urgent": False, "t": t + 60}
+    for given in (None, told):
+        op.tell(ep, {"name": "Desk"}, given, said)
+        text = model.seen[-1][1]
+        assert "\"The parcel is probably behind the desk.\"" in text and "Contradict none of it" in text
+        assert "Nothing of this episode was told" not in text
+        op.tell(ep, {"name": "Desk"}, given, [])
+        assert "Contradict none of it" not in model.seen[-1][1]
+    assert "already told of this episode" in model.seen[-1][1]
+
+    # the watcher asks with it, and an end that tells nothing beyond those words is not sent; a grave one always is
+    d = early_diane()
+    d.notifier, sent, asked = n, [], []
+    n.send = lambda item: sent.append(item) or {}
+    d.announced, d.told, d.session = {}, __import__("collections").defaultdict(list), None
+    d.info, d.localize = lambda cam: {"name": "Desk"}, lambda item: item
+    d.operator_over_budget = lambda: False
+    monkeypatch.setattr("diane.media.keep", lambda *a: {})
+    monkeypatch.setattr("diane.report.episode", lambda *a: None)
+    monkeypatch.setattr("diane.report.gallery", lambda *a: None)
+    monkeypatch.setattr("diane.sara.note", lambda *a, **k: None)
+    d.wake_episode = lambda *a: None
+    for answer, goes in ((summary(False), 0), (summary(True), 1), (summary(False, 3), 1), (summary(False, 2, True), 1)):
+        del sent[:]
+        d.operator = SimpleNamespace(model=SimpleNamespace(name="m", provider="p"), decided=lambda eid: {},
+                                     tell=lambda *a, answer=answer: asked.append(a) or (answer, 0.0, None))
+        eid = d.ledger.insert("episodes", camera="desk", family="real", t_start=now - 30, t_last=now, status="open",
+                              created=now)
+        vid = d.ledger.insert("verdicts", event_id=1, camera="desk", model="m", real=1, what="person",
+                              severity=answer.severity, episode_id=eid, created=now)
+        d.told["desk"].clear()
+        d.tell({"id": eid, "camera": "desk", "family": "real", "t_start": now - 30, "t_last": now, "looks": 2,
+                "events": 2, "severity": 2, "max_count": 1, "labels": {}, "seen": set(), "first_verdict": vid})
+        assert len(sent) == goes, answer
+        assert [w for _, w in asked[-1][3]] == ["The parcel is probably behind the desk."]
+
+    # the morning message: under its list, what was said to the same people since the first thing on it
+    got = []
+    d.operator = SimpleNamespace(morning=lambda *a: got.append(a) or MorningNote(text="Good morning.", pictures=[]))
+    d.morning_words([notify.Item(kind="episode", camera="desk", title="a courier", text="", t_start=now - 60,
+                                 t_end=now)], "en", now)
+    assert [w for _, w in got[0][2]] == ["The parcel is probably behind the desk."]
+    op, model = _operator(MorningNote(text="Good morning.", pictures=[]), monkeypatch)
+    op.morning(["1. 14:56 desk: a courier"], "English", said)
+    assert "What you said to them yourself meanwhile" in model.seen[-1][1]
+    assert "\"The parcel is probably behind the desk.\"" in model.seen[-1][1]
+
+
+def test_an_episode_of_an_early_look_alone_is_false_when_the_whole_event_is(tmp_path):
+    """The gate, 2026-12-23: a car on the road outside stood in the day's record as one that came in, after the look
+    at the whole event had said that it was none; a car that really came within the next five minutes would have had
+    no first word, since the open episode had a vehicle already."""
+    from types import SimpleNamespace
+    from diane.episodes import Episodes
+    from diane.ledger import Ledger
+    led = Ledger(tmp_path / "l.sqlite3")
+    t, vis = time.time() - 60, {"tracks_all": [], "site_in": []}
+
+    def verdict(real, label):
+        return SimpleNamespace(real=real, label=label, severity=int(real), count=int(real), what="vehicle")
+
+    def look(eps, real, label, t0, t1):
+        vid = led.insert("verdicts", event_id=1, camera="gate", model="m", real=int(real), what="vehicle",
+                         severity=int(real), created=time.time())
+        return eps.add_look("gate", {"t_from": t0, "t_to": t1, "events": 1}, verdict(real, label), vis, vid, {})[0]
+
+    def whole(t0, t1):
+        return {"t_from": t0, "t_to": t1, "events": 1}
+    eps = Episodes(led)
+    early = look(eps, True, "a car comes in", t, t + 6)
+    other = look(eps, False, "lights on the road", t, t + 9)
+    assert eps.taken_back("gate", whole(t, t + 9), "lights on the road") == early["id"]
+    assert eps.current("gate", t + 30, {})["id"] == other["id"], "no real episode is open any more"
+    row = led.q("SELECT * FROM episodes WHERE id=?", (early["id"],))[0]
+    assert (row["family"], row["severity"]) == ("false", 0) and "lights on the road" in row["labels"]
+    assert [e["id"] for e in eps.due()] == [early["id"]] and eps.due() == []
+    assert eps.taken_back("gate", whole(t, t + 9), "x") is None
+
+    # not one with a look before that event, with two looks, or that the operator was asked about
+    eps = Episodes(led, fresh=True)
+    look(eps, True, "a car comes in", t, t + 6)
+    assert eps.taken_back("gate", whole(t + 20, t + 29), "x") is None
+    eps.open[("gate", "real")]["verified"] = 1
+    assert eps.taken_back("gate", whole(t, t + 9), "x") is None
+    eps.open[("gate", "real")]["verified"] = 0
+    look(eps, True, "somebody gets out", t + 7, t + 8)
+    assert eps.taken_back("gate", whole(t, t + 9), "x") is None
+
+
 def test_what_the_operators_agent_decided_stands_in_what_is_told_of_the_episode(tmp_path, monkeypatch):
     """The agent decided "a fox" from the look's own pictures; the episode's end, from small dark stills and another
     look that guessed a marten, told people "it was not a fox after all" (12-22), as a correction of a word that still

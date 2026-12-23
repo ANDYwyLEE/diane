@@ -105,6 +105,9 @@ after an early look, the one on the whole event ("taken back").
 A first word's picture shows one, the surest; how many are there is read from a sheet of the whole room or the
 episode's picture before saying it.
 
+What you say to people yourself (`diane say`, `diane send`) is read by whoever writes the episode's end and the
+morning message: it stands there, and is not told again. So say there what you know and what is still open.
+
 ## Knowing the situation
 
 A detection is not the point; the situation is: what goes on, what led to it, what will come of it. Read each item

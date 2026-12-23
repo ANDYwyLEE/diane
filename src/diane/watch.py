@@ -948,6 +948,10 @@ class Diane:
         self.ledger.update("events", lead, status="triaged")
         self._record(vid, lead, vis, "", keep_clip=v.real)
         ep, new_ep = self.episodes.add_look(cam, g, v, vis, vid, pc)
+        if not v.real and not g.get("going_on"):
+            back = self.episodes.taken_back(cam, g, v.label)
+            if back:
+                log.info("episode %s %s: its early look alone made it real, the whole event does not", back, cam)
         self.second(cam, g, bool(v.real) and (not waits or v.what in waits))
         rose = new_ep or v.severity > ep.get("prev_severity", 0)
         if v.real and v.severity >= 1 and rose:
@@ -1874,7 +1878,7 @@ class Diane:
             about = (self.info(it.camera).get("description") or self.info(it.camera).get("name") or "")[:120]
             told = " ".join(x for x in (it.title, it.text) if x)
             lines.append(f"{n}. {time.strftime('%H:%M', time.localtime(it.t_start))} {it.camera} ({about}): {told}")
-        note = self.operator.morning(lines, translate.name(language))
+        note = self.operator.morning(lines, translate.name(language), self.notifier.own_words(order[0].t_start))
         if not note.text:
             return None
         picks = [order[k - 1] for k in dict.fromkeys(note.pictures) if 1 <= k <= len(order)]
@@ -2164,12 +2168,15 @@ class Diane:
         """An episode that is over: closed, into the report, to the operator's agent and to people. late: one of the
         time Diane stood still; nobody hears of it here, and a real one is given back (standstill.tell)."""
         cam = ep["camera"]
-        sev = self.ledger.episode_severity(ep["id"])        # the second looks stand over the first looks they checked
+        # the second looks stand over the first looks they checked; a false one weighs nothing, also when its early
+        # look had thought otherwise (Episodes.taken_back)
+        sev = self.ledger.episode_severity(ep["id"]) if ep["family"] == "real" else 0
         label, rep, sev, urgent, sheet, cost, by, hint = (plain_label(ep), "", ep["severity"] if sev is None else sev,
                                                           False, None, 0.0, "plain", None)
         msg = None                                          # None: made from the report below
         adds = None                                         # the operator's word on an end after an announcement
         told = self.announced.pop(ep["id"], None)
+        known = False                                       # the operator told the people all of it itself
         lasted = ep["t_last"] - ep["t_start"]
         if ep["family"] == "real" and (ep["looks"] >= 2 or lasted >= 60) and self.operator and not self.operator_over_budget():
             if told is not None:
@@ -2178,10 +2185,12 @@ class Diane:
             try:
                 if self.outage.on and self.outage.covers(self.operator.model.provider):
                     raise outage.Away("the operator's model cannot be reached now")
-                out, cost, sheet = self.operator.tell(ep, self.info(cam), told)
+                said = self.notifier.own_words(ep["t_start"])
+                out, cost, sheet = self.operator.tell(ep, self.info(cam), told, said)
                 label, rep, sev, urgent, by = (out.label, out.report, out.severity, out.notify_now,
                                                self.operator.model.name)
                 hint, msg, adds = out.best_look or None, out.message.strip(), out.adds
+                known = told is None and bool(said) and not adds and not urgent and sev < 3
                 self.doubt(ep, out.against)
             except llm.AskError as e:       # told plainly; before 2026-12-21 it stayed open until the next start
                 log.warning("episode %s is told without the operator's model: %s", ep["id"], str(e)[:160])
@@ -2226,7 +2235,7 @@ class Diane:
         if late:
             return {**ep, "label": label, "report": rep, "severity": sev, "kept": kept}
         long = lasted >= self.s.timelapse_from_s and kept.get("timelapse")
-        if not _end_goes(told, adds, sev):
+        if known or not _end_goes(told, adds, sev):
             log.info("episode %s: its end adds nothing to what was told", ep["id"])   # one happening, one message
             return
         item = notify.Item(kind="episode", camera=cam, title=label, text=msg, said=said, severity=sev,

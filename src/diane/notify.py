@@ -928,6 +928,26 @@ class Notifier:
                 first.setdefault(str(rec["chat"]), float(rec.get("t") or 0))
         return list(first.items())
 
+    def own_words(self, since: float) -> list[tuple[float, str]]:
+        """What the operator said itself (`diane say`, `diane send`) on the automatic channels from then on, oldest
+        first: (time, words). It names no camera or episode: who reads this judges what it is about."""
+        names = {ch.name for ch in self.channels if ch.auto}
+        try:
+            with self._lock:
+                lines = self.sent_path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return []
+        out = []
+        for ln in lines:
+            try:
+                rec = json.loads(ln)
+                if (rec.get("text") and rec.get("channel") in names and float(rec["t"]) >= since
+                        and (rec.get("ref") or {}).get("kind") == "message"):
+                    out.append((float(rec["t"]), str(rec["text"])))
+            except (ValueError, TypeError, KeyError, AttributeError):
+                continue
+        return out
+
     def tick(self, now: float | None = None) -> dict[str, str]:
         """Once a day, when digest_at has passed and quiet hours are over, each channel's held items go as one
         digest and are cleared. The channels that had one to send, with their answer."""

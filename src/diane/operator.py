@@ -16,6 +16,9 @@ from . import asks, config, llm, sara
 from .policy import owner_text, severity_guide, site_orders
 from .observer import _image, pictures_dir
 
+OWN_LINES = 12            # what the operator said to the people itself: this many of the newest messages at most
+OWN_CHARS = 400           # and this much of each
+
 
 class Region(BaseModel):
     x: float
@@ -80,7 +83,9 @@ just now, in your own voice (how Diane speaks, in the site's notes). As long as 
 or 1, one short sentence; 2, one or two; 3 that need not be told at once (no notify_now), two, calm, with what to
 check; when it must be told now (notify_now), say first that it is urgent, then what is seen and what to check, in
 two or three sentences. No reasoning, coordinates, picture names, severity
-numbers or doubts about spiders or lights.
+numbers or doubts about spiders or lights. Advise something to do only where the pictures show that it is needed; what
+they leave open (where a parcel went, whether somebody was served) you say is open, or leave out, and build no advice
+on it.
 """
 
 MORNING_SYSTEM = """\
@@ -88,8 +93,10 @@ You are Diane, writing the morning message for the team's chat, in {language}: w
 that is worth knowing, from the numbered list below (each line: number, time, camera, what the camera sees, what was
 told), the way a colleague says it in the morning: a short greeting, then one short sentence per thing that matters,
 alike things together ("a cat went back and forth between the reception and the lounge from 4:30 to 6:30"), the most
-important first, what someone should do about it when something needs doing (a door to close, a fence to check),
-the times said simply, at most six sentences. Name the places as the team calls them in {language} (the site's notes
+important first, what someone should do about it when the list shows that something needs doing (a door to close, a
+fence to check; no advice on what it leaves open), the times said simply, at most six sentences. Under the list may
+stand what you said yourself to the same people meanwhile: they know it and it stands. Contradict none of it, and tell
+none of it again as news: a thing they know from there gets a few words at most. Name the places as the team calls them in {language} (the site's notes
 may say), never by a camera's id. Plain text: no list marks, brackets, camera ids or severity numbers.
 In pictures, give the numbers of the lines whose pictures follow your message: one for each thing you tell that a
 picture shows well, the clearest moment, at most three; none when no picture adds anything.
@@ -183,6 +190,25 @@ kept behind, a door). An ignore list that would hide real events is worse than f
 change nothing (give the current values back) and say so in reason.
 Write summary in the language the site's notes name.
 """
+
+
+def own_words(said: list[tuple[float, str]] | None) -> list[str]:
+    """What the operator said to the people itself, as lines (the newest OWN_LINES of it)."""
+    return [f"- {time.strftime('%H:%M', time.localtime(t))}: \"{' '.join(words.split())[:OWN_CHARS]}\""
+            for t, words in (said or [])[-OWN_LINES:]]
+
+
+def _own(said: list[tuple[float, str]] | None) -> str:
+    """The same for the question of an episode's end. A courier stood at a desk: the operator told the owner at once,
+    with a picture, that the parcel was probably left behind it; the episode's end was written as if nothing had been
+    said, and the next morning's message told him that the courier had just left and to call the carrier (12-22)."""
+    if not said:
+        return ""
+    return ("\nSince it began you said this yourself to the people who read your messages (time, your words):\n"
+            + "\n".join(own_words(said)) +
+            "\nWhat of it is about this episode they know, and it stands: you had looked at larger pictures then. "
+            "Contradict none of it in label, report or message, and leave open what it leaves open. The rest is about "
+            "other things: leave it alone.")
 
 
 def _talk(lines: list[str] | None) -> str:
@@ -305,8 +331,11 @@ class Operator:
         return out
 
     # -- the morning digest in Diane's words
-    def morning(self, lines: list[str], language: str) -> MorningNote:
-        """The morning message; lines are numbered by the caller (the numbers its pictures refer to)."""
+    def morning(self, lines: list[str], language: str, said: list[tuple[float, str]] | None = None) -> MorningNote:
+        """The morning message; lines are numbered by the caller (the numbers its pictures refer to). said: what the
+        operator said to the same people itself since the first of them (Notifier.own_words)."""
+        if said:
+            lines = [*lines, "", "What you said to them yourself meanwhile (time, your words):", *own_words(said)]
         out, _ = self._ask("morning", MORNING_SYSTEM.replace("{language}", language),
                            [llm.text("\n".join(lines))], MorningNote)
         out.text = out.text.strip()
@@ -321,8 +350,10 @@ class Operator:
             (eid,)) if asks.role(r["holder"]) in ("operator", "take")}
 
     # -- one line for an episode that is over
-    def tell(self, ep: dict, cam_info: dict, told: dict | None = None) -> tuple[EpisodeSummary, float, str | None]:
-        """The episode in one line; told: what the people were told of it at its second look (message, urgent, t)."""
+    def tell(self, ep: dict, cam_info: dict, told: dict | None = None,
+             said: list[tuple[float, str]] | None = None) -> tuple[EpisodeSummary, float, str | None]:
+        """The episode in one line; told: what the people were told of it at its second look (message, urgent, t);
+        said: what the operator said to them itself since it began (Notifier.own_words)."""
         cam = ep["camera"]
         pc = self.policy.camera(cam)
         looks = self.ledger.q("SELECT v.id, v.t_from, v.label, v.what, v.count, v.severity, v.confidence, v.reason, v.zoom, "
@@ -375,7 +406,11 @@ class Operator:
                 "when its end tells them something they should hear and were not told: above all, when what they were "
                 "told was wrong, a correction (say plainly and kindly what it was after all), or what came of something "
                 "that mattered. Then the message says only that, without repeating the alarm. Otherwise adds is false "
-                "and nothing more is sent." + _talk(told.get("talk")))})
+                "and nothing more is sent." + _talk(told.get("talk")) + _own(said))})
+        elif said:
+            content.append({"type": "text", "text": (
+                "No alert went out on this episode." + _own(said) + " Set adds to false only when those words of yours "
+                "told the people of this very episode, and all of it that they should hear; else adds is true.")})
         else:
             content.append({"type": "text", "text": "Nothing of this episode was told to the people yet (adds: false)."})
         content.append({"type": "text", "text": "Tell this episode in one line, as a person would say what happened."})

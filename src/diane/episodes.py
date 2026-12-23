@@ -125,6 +125,24 @@ class Episodes:
         self.ledger.update("verdicts", vid, episode_id=ep["id"])
         return ep, new
 
+    def taken_back(self, cam: str, g: dict, label: str) -> int | None:
+        """The look at a whole event found nothing real: the open real episode that rests on the early look at that
+        event alone was a false cause too, and is over (its id, or None when there is none). It stayed real before: a
+        car on the road outside stood in the day's record as one that came in, and a car that really came within the
+        episode's gap would have had no first word, since the episode had a vehicle already. Not when the operator was
+        asked for a second look: that one stands."""
+        with self.lock:
+            ep = self.open.get((cam, "real"))
+            if (ep is None or ep["looks"] != 1 or ep["verified"]
+                    or ep["t_start"] < g["t_from"] - 0.01 or ep["t_last"] > g["t_to"] + 0.01):
+                return None
+            del self.open[(cam, "real")]
+            ep.update(family="false", severity=0, labels=Counter({label: 1}), due=True)
+            self._save(ep)
+            self.ledger.update("episodes", ep["id"], family="false")
+            self._closing.append(ep)
+        return ep["id"]
+
     def second_look(self, episode_id: int) -> dict | None:
         """The operator looked again at one of the episode's first looks: its severity now stands for that look.
         Returns the episode while it is open, None when it is over (the caller mends the closed row)."""
