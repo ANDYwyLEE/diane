@@ -2961,9 +2961,9 @@ def test_a_first_word_is_taken_back_when_the_whole_event_says_otherwise(tmp_path
     assert [i["update_of"] for _, i in items] == [None, "w1", "w1"]
     assert items[2][1]["verdict"]["what"] == "cat_or_dog" and sent[-1][0] == "a big dog"
 
-    # 3. nothing is taken back by a look that agrees, by one that sees who got out of the car, by another look while
-    #    the event goes on, or by the look at a later event
-    for n, (real, what, k) in enumerate(((True, "vehicle", {}), (True, "person", {}),
+    # 3. nothing is taken back by a look that agrees, by one that sees who got out of the car, by one that files a
+    #    tractor under "other", by another look while the event goes on, or by the look at a later event
+    for n, (real, what, k) in enumerate(((True, "vehicle", {}), (True, "person", {}), (True, "other", {}),
                                          (False, "light_change", {"going_on": True}),
                                          (False, "light_change", {"t0": t + 12})), 10):
         fresh()
@@ -2971,6 +2971,13 @@ def test_a_first_word_is_taken_back_when_the_whole_event_says_otherwise(tmp_path
         look(True, "vehicle", "a car comes in", n, going_on=True)
         look(real, what, "x", n, **k)
         assert not any("taken back" in line for line, _ in items), (real, what, k)
+
+    # a thing that is no person takes a person back, of whatever kind it is
+    fresh()
+    d.first_stands.clear()
+    look(True, "person", "somebody at the gate", 18, going_on=True)
+    look(True, "other", "a ball", 18)
+    assert "taken back" in items[-1][0]
 
     # 4. the operator's own rule: only when it was not so (changes), or never
     d.notifier.first = []

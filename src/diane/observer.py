@@ -49,6 +49,8 @@ Rules:
   under its box: an animal eating, a bird preening, a person at a desk), where the pictures show a thing supports
   it; the name comes from what you see. What stood still with nothing changing under it did not move.
   A thing they did not find can still be there (small, far, dark).
+- what=vehicle is everything people drive or ride: a car, a van, a lorry, a tractor or another machine, a motorcycle,
+  a bicycle.
 - A vehicle's direction: read it first from where it goes and whether it grows or shrinks in the pictures (the
   trackers' lines say from where to where, and whether its box grew: it came nearer, or shrank: it went away). The
   colour or brightness of its lamps alone does not tell front from back: in a black-and-white picture tail lights

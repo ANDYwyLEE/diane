@@ -1324,13 +1324,15 @@ class Diane:
         a car that passed on the road outside was "came in" at the early look; ten seconds later the look at the
         whole event said that it was no vehicle, nobody was told, and the operator lit the way for it seven seconds
         after that. Rare: 3 of 422 early looks with a person or a vehicle in two and a half days. A vehicle where a
-        person was said, or the other way round, takes nothing back: somebody gets out of a car."""
+        person was said, or the other way round, takes nothing back: somebody gets out of a car. Neither does a real
+        thing of kind "other" where a vehicle was said: it was a tractor (12-23, look 8177)."""
         with self.first_lock:
             first = self.first_stands.get(cam)
             if first is None or g.get("going_on") or not g["t_from"] - 0.01 <= first["t_from"] <= g["t_to"]:
                 return
             del self.first_stands[cam]                # the whole event is judged: this is the last word on it
-        if not v.real or v.what not in notify.FIRST_KINDS:
+        stands = (*notify.FIRST_KINDS, "other") if first["kind"] == "vehicle" else notify.FIRST_KINDS
+        if not v.real or v.what not in stands:
             self._first_follow(first, cam, g, v, vid, ep, whole=True)
 
     def _first_follow(self, first: dict, cam: str, g: dict, v, vid: int | None, ep: dict | None,
