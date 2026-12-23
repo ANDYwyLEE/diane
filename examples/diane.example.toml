@@ -148,6 +148,9 @@ timelapse_seconds = 30
 [notify]
 quiet_hours = "23:00-07:00"
 digest_at = "07:30"               # what was held in the quiet hours goes as one digest
+# through_operator = true         # the operator's agent writes the morning summary (its material comes morning_minutes = 15
+#                                 # before digest_at) and is asked first when an episode's end would go to people at once;
+#                                 # what it leaves goes as it would without this
 
 # Telegram: make a bot with @BotFather, put its token in a file only you can read
 # (chmod 600 ~/.config/diane/telegram.token), write to the bot once, then run `diane telegram-setup`

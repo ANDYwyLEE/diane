@@ -92,10 +92,13 @@ on it.
 MORNING_SYSTEM = """\
 You are Diane, writing the morning message for the team's chat, in {language}: what happened since the last one
 that is worth knowing, from the numbered list below (each line: number, time, camera, what the camera sees, what was
-told), the way a colleague says it in the morning: a short greeting, then one short sentence per thing that matters,
+told), the way a colleague says it in the morning: a short greeting whose sentence says that this is the summary of the
+night, then one short sentence per thing that matters,
 alike things together ("a cat went back and forth between the reception and the lounge from 4:30 to 6:30"), the most
 important first, what someone should do about it when the list shows that something needs doing (a door to close, a
-fence to check; no advice on what it leaves open), the times said simply, at most six sentences. Under the list may
+fence to check; no advice on what it leaves open), the times said simply, at most six sentences. The night's numbers
+stand above the list: say from them in one sentence how the rest of the night was, routine things together ("otherwise
+only the cats and four guests on their way to bed"); with an empty list that sentence is the summary. Under the list may
 stand what you said yourself to the same people meanwhile: they know it and it stands. Contradict none of it, and tell
 none of it again as news: a thing they know from there gets a few words at most. Name the places as the team calls them in {language} (the site's notes
 may say), never by a camera's id. Plain text: no list marks, brackets, camera ids or severity numbers.
@@ -462,6 +465,7 @@ class Operator:
         pc = self.policy.camera(cam)
         text = [
             f"Camera: {cam} ({cam_info.get('name') or ''}); shows: {cam_info.get('description') or 'not given'}",
+            f"Now: {time.strftime('%Y-%m-%d %H:%M')}. A date you write into the policy is the one of the look it is about.",
             f"Since {time.strftime('%Y-%m-%d %H:%M', time.localtime(since))}: {len(evs)} motion events; "
             f"by Diane's status {dict(status)}; left out by the free filter, why: {dict(dropped.most_common(8))}",
             f"The observer's verdicts: {len(vs)}; by (real, what): "
@@ -476,7 +480,7 @@ class Operator:
             "", "The latest verdicts (time, real, what, label, severity, confidence, region, reason):",
         ]
         for v in vs[-40:]:
-            text.append(f"- {time.strftime('%H:%M:%S', time.localtime(v['t_from']))} {bool(v['real'])} {v['what']} "
+            text.append(f"- {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(v['t_from']))} {bool(v['real'])} {v['what']} "
                         f"{v['label']} s{v['severity']} c{v['confidence']:.2f} {v['region']} {v['reason']}")
         content: list = [{"type": "text", "text": "\n".join(text)}]
         # A few pictures: the newest false ones from the commonest false regions, and the newest real ones.

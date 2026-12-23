@@ -49,7 +49,8 @@ LISTEN_GRACE_S = 300.0      # a `diane wait` that ended this lately: its agent i
 RECALL_S = 2 * 86400        # what is read again of it
 SMALL_PX = 960              # picture_small: at most this many pixels on its long side
 KINDS = ("second_look", "decided_without_you", "episode", "episode_update", "message", "note", "first_word",
-         "site_event")
+         "site_event", "episode_end", "morning")
+THREAD = ("second_look", "episode", "episode_update", "episode_end", "decided_without_you")   # an episode's words
 _NO_WINDOW = 0x08000000     # Windows: CREATE_NO_WINDOW
 _NEW_GROUP = 0x00000200     # Windows: CREATE_NEW_PROCESS_GROUP
 _seq = itertools.count(1)
@@ -174,6 +175,8 @@ WHY = {
     "watch_region": "Inside a watched region of this camera.",
     "episode_end": "The episode is over and weighs severity {severity}, the least that is told is {least}.",
     "urgent": "Diane judged that it cannot wait.",
+    "would_go": "Its end would go to people now: whether and how is your word first.",
+    "morning": "The morning summary goes at {at}: it is yours to write.",
     "dwell": "It went on for {minutes:.0f} minutes.",
     "changed": "Something changed since the last word on this episode: {change}.",
     "no_answer": "No second look came in time: {how}.",
@@ -295,6 +298,43 @@ def episode_item(kind: str, ep: dict, info: dict | None, label: str, report: str
         "_what": list(what or []),         # for the thread of the episode (remember()); not sent
     })
     return item
+
+
+def end_item(ep: dict, info: dict | None, label: str, report: str, item, kept: dict, sheet: str | None,
+             suppressed: dict | None, ask: int, answer_s: float, update_of: str | None = None) -> dict:
+    """An episode's end that would go to people now, asked of the agent first ([notify] through_operator): `message`
+    is what would go, as written (item: a notify.Item)."""
+    n = int(ep["id"])
+    out = episode_item("episode_end", ep, info, label, report, item.text or item.title, item.severity, item.urgent,
+                       item.what, kept, sheet, why("would_go", ["urgent"] if item.urgent else None), suppressed,
+                       update_of)
+    line = commands.END_SYNTAX.replace("diane end EPISODE", f"{diane()} end {n}").split(" | ")
+    out.update({"needs_answer": True, "ask": ask, "answer": [line[0], f"{diane()} end {n} {line[1]}"],
+                "answer_within_s": int(answer_s), "if_no_answer": "it goes as written"})
+    return out
+
+
+def morning_item(names: list[str], at: float, since: float, night: tuple[float, float], eps: list[dict],
+                 numbers: dict, said: list[tuple[float, str]], ask: int, info: Callable[[str], dict]) -> dict:
+    """The material of the morning summary, some minutes before it goes: the agent writes it (diane morning --say).
+    eps: the real episodes to choose from (dicts of the ledger, with `kept`, `by`, `held`, `told`), by time;
+    numbers: all of the time, counted; said: what the agent said to people itself meanwhile."""
+    now = time.time()
+    out = _base("morning", None, None, now)
+    hm = time.strftime("%H:%M", time.localtime(at))
+    out.update({
+        "channels": names, "goes_at": moment(at), "since": moment(since),
+        "night": {"from": moment(night[0]), "until": moment(night[1])}, "numbers": numbers,
+        "episodes": [{**{k: v for k, v in _late_episode(e, info).items()       # a routine one: its line is enough
+                         if int(e["severity"]) >= 2 or k not in ("report", "picture", "clip", "events", "looks")},
+                      "by": e["by"], "held": e["held"], "told": e["told"]} for e in eps],
+        "said": [{"at": moment(t), "text": x} for t, x in said],
+        "why": why("morning", at=hm), "needs_answer": True, "ask": ask,
+        "answer": [commands.MORNING_SYNTAX.replace("diane morning", f"{diane()} morning")],
+        "answer_within_s": max(0, int(at - now)),
+        "if_no_answer": f"the automatic summary goes at {hm}, from what was held",
+        "more": [f"{diane()} episode N --json", f"{diane()} sent --since -24h", f"{diane()} now"]})
+    return out
 
 
 def outage_item(a: float, b: float, why_: str, done: dict, shown: list, real: int, site: int, passed: int,
@@ -625,7 +665,7 @@ class Wake:
             if obj.get("camera"):
                 self.cameras[obj["camera"]] = time.time()
             eid = obj.get("episode_id")
-            if eid and obj["kind"] in ("second_look", "episode", "episode_update", "decided_without_you"):
+            if eid and obj["kind"] in THREAD:
                 prev = self.episodes.get(int(eid)) or {}
                 what = obj.get("verdict", {}).get("what") if obj["kind"] == "second_look" else None
                 self.episodes[int(eid)] = {
@@ -649,8 +689,7 @@ class Wake:
                     continue
                 if r.get("camera"):
                     self.cameras[r["camera"]] = float(r["t"])
-                if r.get("episode_id") and r.get("kind") in ("second_look", "episode", "episode_update",
-                                                             "decided_without_you"):
+                if r.get("episode_id") and r.get("kind") in THREAD:
                     self.episodes[int(r["episode_id"])] = {"id": r["id"], "severity": int(r.get("severity") or 0),
                                                            "what": list(r.get("what_classes") or []),
                                                            "urgent": bool(r.get("urgent"))}
@@ -757,7 +796,7 @@ class Wake:
         if not rec.get("ok") and aid and not (self.s.session_listen and listening()):
             try:
                 r = asks.get(self.ledger(), aid)
-                if r is not None and r["kind"] in ("look", "message") and r["done"] is None:
+                if r is not None and r["kind"] in ("look", "message", "end") and r["done"] is None:
                     asks.set_due(self.ledger(), aid, time.time())
             except Exception as e:
                 log.warning("wake: %s", e)

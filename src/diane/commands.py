@@ -7,5 +7,7 @@ DECIDE_SYNTAX = ('diane decide N --confirmed|--rejected --severity 0-3 --label "
                  '[--notify-now] [--ongoing] [--best sheet|zoom|around|now]')
 SAY_SYNTAX = ('diane say --to owner|CHANNEL|PERSON "text" [--picture P] [--video V] [--owner-asked]; a chat message\'s '
               'answer: diane say --answer ASK "text" (--correct ASK after it was answered; --free: your own word)')
+END_SYNTAX = 'diane end EPISODE --send [--say "..."] | --drop --why "..."'
+MORNING_SYNTAX = 'diane morning --say "..." [--picture P]... [--to CHANNEL]'
 LABEL_SYNTAX = 'diane label N right|wrong [--what W] [--severity S] [--text T]'
 NOTE_SYNTAX = 'diane note CAMERA "fact"'

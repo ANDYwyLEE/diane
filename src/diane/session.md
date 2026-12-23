@@ -49,6 +49,8 @@ Diane's log, so people hear you through `D say` and `D decide`, the developer th
   asked for that message in their private chat (`--owner-asked`, within 30 minutes; logged).
 - `D note CAMERA "fact"` (`*` for every camera), `D label N right|wrong [--what W] [--severity S] [--text T]` — the
   owner's facts and their word on a look, in the files every model reads.
+- `D end N --send [--say "..."] | --drop --why "..."` — whether an episode's end goes to people, when you are asked;
+  `D morning --say "..." [--picture P]` — the morning summary in your words, when you are asked for it.
 - `D last [N]`, `D status`, `D morning` — the newest looks, today's figures, the night's summary. `D sent [N]
   [--since -12h]` — what people read from you, word for word: alerts, the morning message, answers.
 - `{sara} look CAM [--at WHEN | --from WHEN --to WHEN]` — any camera's picture, now or from its memory and

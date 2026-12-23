@@ -675,3 +675,130 @@ def test_session_send_reaches_an_operator_that_listens_whole(tmp_path):
     (config.DATA / wake.WAIT_BEAT).unlink()
     (config.DATA / "diane.toml").unlink()
     config.reload()
+
+
+# --- what people hear goes through the operator ([notify] through_operator)
+
+def people(tmp_path, d, **cfg):
+    """The watcher with a real notifier whose one channel writes what it is given into a file."""
+    from collections import defaultdict
+    from diane import config, notify
+    out = tmp_path / "people.jsonl"
+    keep = "import sys; open(sys.argv[1], 'a', encoding='utf-8').write(sys.stdin.buffer.read().decode('utf-8').strip() + chr(10))"
+    d.notifier = notify.Notifier({"through_operator": True, "channels": [
+        {"type": "command", "name": "owner", "command": [sys.executable, "-c", keep, str(out)], "min_severity": 3,
+         "digest_min_severity": 2}], **cfg}, config.DATA, "en")
+    d.told, d.announced, d.dry = defaultdict(list), {}, False
+    d.localize = lambda item: item
+    return lambda: [json.loads(x) for x in out.read_text(encoding="utf-8").splitlines()] if out.exists() else []
+
+
+def end_of(d, ep, severity=3, **kw):
+    from diane import notify
+    row = dict(d.ledger.q("SELECT * FROM episodes WHERE id=?", (ep,))[0])
+    item = notify.Item(kind="episode", camera="gate", title="A man at the gate", text="A man waits at the gate.", said=True,
+                       severity=severity, t_start=row["t_start"], t_end=row["t_last"], what=["person"],
+                       ref={"episode": ep, "camera": "gate"}, **kw)
+    return d.ask_end(row, item, "A man at the gate", "He came at two and waits.", {}, None)
+
+
+def diane(*args):
+    return subprocess.run([sys.executable, "-m", "diane", *map(str, args)], capture_output=True, text=True, encoding="utf-8")
+
+
+def test_an_episodes_end_is_the_operators_word_first(tmp_path):
+    """One end in five days went to the owner at severity 3 by the one-shot model, of a look the observer had called
+    routine; his word (12-23): what matters, by the operator's judgement."""
+    s = settings(tmp_path)
+    d, led, ep, _ = world(tmp_path, s)
+    sent = people(tmp_path, d)
+    assert end_of(d, ep) and d.session.flush()
+    w = heard(tmp_path)[-1]
+    assert w["kind"] == "episode_end" and w["needs_answer"] and w["message"] == "A man waits at the gate."
+    assert w["answer_within_s"] == 240 and w["answer"][0].endswith(f'end {ep} --send [--say "..."]')
+    d.session_answers()
+    assert sent() == []                                                     # nothing before its word
+    r = diane("end", ep, "--send", "--say", "A man waits at the gate; he looks lost.")
+    assert r.returncode == 0, r.stderr
+    d.session_answers()
+    d.session_answers()
+    assert [m["text"] for m in sent()] == ["A man waits at the gate; he looks lost."]
+    r = diane("end", ep, "--drop", "--why", "the gardener")                  # one answer
+    assert r.returncode == 3 and "already answered" in r.stderr
+
+
+def test_an_end_the_operator_drops_is_not_sent_and_one_it_leaves_goes_as_written(tmp_path):
+    from diane import asks
+    s = settings(tmp_path)
+    d, led, ep, _ = world(tmp_path, s)
+    sent = people(tmp_path, d)
+    assert end_of(d, ep)
+    assert diane("end", ep, "--drop").returncode != 0                        # it says why
+    assert diane("end", ep, "--drop", "--why", "the gardener").returncode == 0
+    d.session_answers()
+    assert sent() == []
+    ep2 = led.insert("episodes", camera="gate", family="real", status="closed", t_start=time.time() - 60,
+                     t_last=time.time(), events=2, looks=2, severity=3, max_count=1, created=time.time())
+    assert end_of(d, ep2, urgent=True) and d.session.flush()
+    assert heard(tmp_path)[-1]["answer_within_s"] == 90                      # urgent: not longer than an urgent look
+    d.session_answers(time.time() + 80)
+    assert sent() == []
+    d.session_answers(time.time() + 100)
+    assert [m["text"] for m in sent()] == ["A man waits at the gate."]
+    assert d.session.flush() and "went to people as written" in heard(tmp_path)[-1]["text"]
+    assert asks.by_key(led, asks.key_end(ep2))["answered_by"] == "Diane"
+
+
+def test_an_end_nobody_takes_goes_at_once_and_an_old_one_waits_for_the_digest(tmp_path, monkeypatch):
+    from diane import asks
+    d, led, ep, _ = world(tmp_path, settings(tmp_path))
+    sent = people(tmp_path, d)
+    monkeypatch.setenv("AGENT_FAIL", "1")                                    # the wake fails: nobody is there
+    assert end_of(d, ep) and d.session.flush()
+    d.session_answers()
+    assert len(sent()) == 1
+    ep2 = led.insert("episodes", camera="gate", family="real", status="closed", t_start=1, t_last=2, events=1, looks=1,
+                     severity=3, max_count=1, created=1)
+    assert end_of(d, ep2)
+    led.update("asks", asks.by_key(led, asks.key_end(ep2))["id"], created=time.time() - 7200)
+    d.session_answers(time.time() + 300)                                     # Diane was down for two hours
+    assert len(sent()) == 1 and len(d.notifier.held()["owner"]) == 1
+
+
+def test_an_end_that_waits_for_the_morning_or_a_site_without_the_setting_asks_nothing(tmp_path):
+    d, led, ep, _ = world(tmp_path, settings(tmp_path))
+    people(tmp_path, d)
+    assert not end_of(d, ep, severity=2)                                     # for the digest: in the morning's material
+    people(tmp_path, d, through_operator=False)
+    assert not end_of(d, ep)
+    d.session = None
+    people(tmp_path, d)
+    assert not end_of(d, ep)
+
+
+def test_the_operator_gets_the_mornings_material_once_and_writes_the_summary(tmp_path):
+    from diane import notify
+    d, led, ep, looks = world(tmp_path, settings(tmp_path))
+    hm = lambda t: time.strftime("%H:%M", time.localtime(t))
+    now = time.time()
+    if hm(now) >= "23:40":
+        pytest.skip("the summary's time would be tomorrow")
+    sent = people(tmp_path, d, digest_at=hm(now + 600))
+    led.update("episodes", ep, status="closed", told_by="plain", label="a person at the gate", report="a figure walks in")
+    d.notifier.send(notify.Item("episode", "gate", "a person at the gate", severity=2, t_start=now - 60, ref={"episode": ep}))
+    assert not d.morning_to_agent(now - 900)                                 # too early
+    assert d.morning_to_agent(now) and not d.morning_to_agent(now + 20)
+    assert d.session.flush()
+    w = heard(tmp_path)[-1]
+    assert w["kind"] == "morning" and w["needs_answer"] and w["channels"] == ["owner"]
+    assert [(e["episode_id"], e["severity"], e["by"], e["held"]) for e in w["episodes"]] == [(ep, 2, "the observer alone", True)]
+    assert w["numbers"]["since"]["real"] == 1 and w["numbers"]["since"]["by_what"]["person"]["episodes"] == 1
+    from diane import config
+    (config.DATA / "diane.toml").write_text(
+        f'[notify]\nthrough_operator = true\ndigest_at = "{hm(now + 600)}"\n[[notify.channels]]\ntype = "command"\n'
+        f'name = "owner"\ncommand = ["true"]\n[watch]\nquiet_hours = ""\n', encoding="utf-8")
+    r = diane("morning", "--say", "Good morning! One visitor at the gate.")
+    assert r.returncode == 0, r.stderr
+    d.notifier.tick(now + 700)
+    assert [(m["kind"], m["text"]) for m in sent()] == [("digest", "Good morning! One visitor at the gate.")]
+    assert d.notifier.held() == {}

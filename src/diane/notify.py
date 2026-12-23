@@ -59,16 +59,19 @@ TEXTS = {
            "digest_one": "Overnight: 1 item", "more": "... and {n} more", "test": "Diane test message",
            "test_text": "If you read this, the channel {name} works.",
            "late_one": "Not sent at {a} (no connection), only now:",
-           "late": "I had no connection to you from {a} to {b}. What I wanted to say meanwhile ({n}):"},
+           "late": "I had no connection to you from {a} to {b}. What I wanted to say meanwhile ({n}):",
+           "nothing": "The night's summary: nothing more to tell."},
     "ko": {"severity": "[경중 {n}]", "urgent": "[긴급]", "digest": "밤사이 {n}건", "digest_one": "밤사이 1건",
            "more": "... 외 {n}건", "test": "Diane 알림 시험", "test_text": "이 메시지가 보이면 {name} 채널이 작동합니다.",
            "late_one": "{a}에 연결이 끊겨 보내지 못한 소식이에요:",
-           "late": "{a}부터 {b}까지 연결이 끊겨 보내지 못한 소식 {n}건이에요:"},
+           "late": "{a}부터 {b}까지 연결이 끊겨 보내지 못한 소식 {n}건이에요:",
+           "nothing": "밤사이 요약: 따로 전할 일은 없어요."},
     "fr": {"severity": "[gravité {n}]", "urgent": "[URGENT]", "digest": "Cette nuit : {n} événements",
            "digest_one": "Cette nuit : 1 événement", "more": "... et {n} de plus", "test": "Message de test de Diane",
            "test_text": "Si vous lisez ceci, le canal {name} fonctionne.",
            "late_one": "Pas envoyé à {a} (pas de connexion), seulement maintenant :",
-           "late": "Je n'avais pas de connexion de {a} à {b}. Ce que je voulais dire entre-temps ({n}) :"},
+           "late": "Je n'avais pas de connexion de {a} à {b}. Ce que je voulais dire entre-temps ({n}) :",
+           "nothing": "Résumé de la nuit : rien de plus à signaler."},
 }
 
 
@@ -95,6 +98,7 @@ class Item:
                                     # no title); the title stays for digests and records
 
 
+QUIET_NIGHT_S = 3600.0     # a summary with nothing held goes at its time, not hours later (Diane started at noon)
 FIRST_KINDS = ("person", "vehicle")    # what a first word can be about (detector.sure_of)
 OPERATOR = "operator"                  # in a first_word rule's channels: the operator's agent itself (no channel here)
 PART_OUT = "after a part went out"     # a NotifyError's head when a message in several calls failed after the first
@@ -221,9 +225,18 @@ def _when(t: float, now: float) -> str:
     return _hm(t) if abs(now - t) < 86400 else time.strftime("%m-%d %H:%M", time.localtime(t))
 
 
+def _held_at(raw: str) -> float:
+    try:
+        return float(json.loads(raw).get("held_at") or 0)
+    except (ValueError, TypeError, AttributeError):
+        return 0.0
+
+
 def caption_of(item: Item, lang: str, now: float, said: bool) -> str:
     """A digest picture's caption: its list line, or, beside Diane's own words (which tell it already), the time and
-    what it shows in a few words."""
+    what it shows in a few words; nothing under a picture the operator put to its own summary."""
+    if item.kind == "summary":
+        return ""
     if not said:
         return line(item, lang, now)
     return cut(f"{_when(item.t_start, now)} · {item.title or item.text}", LINE_MAX)
@@ -725,10 +738,15 @@ class Notifier:
             log.warning("notify: digest_at %r is not like 07:30: the end of quiet hours instead", at)
         if self.digest_at is None:                  # unset: when quiet hours end (no quiet hours: at any tick)
             self.digest_at = self.quiet[1] if self.quiet else 0
+        # what people hear goes through the operator's agent: the morning summary and an episode's end are its word
+        # first (watch.morning_to_agent, watch.ask_end); what it leaves goes as it would without this setting
+        self.through_operator = bool(cfg.get("through_operator", False))
+        self.morning_lead_s = 60 * float(cfg.get("morning_minutes", 15))
         self.state_dir = Path(state_dir).expanduser()
         self.held_path = self.state_dir / "notify-held.jsonl"
         self.digest_path = self.state_dir / "notify-digest.json"
         self.sent_path = self.state_dir / "notify-sent.jsonl"
+        self.morning_path = self.state_dir / "notify-morning.json"      # the summary as the operator wrote it
         self._lock = threading.Lock()
         self._tick_lock = threading.Lock()
         self._late_at = 0.0         # when what waits for a connection was last tried
@@ -794,18 +812,9 @@ class Notifier:
                 first = self.thread_of(ch, item) if item.thread else None
                 if first and ch.replies:
                     it = replace(it, reply_to=first)
-                if ch.skips(item):
-                    out[ch.name] = "skipped"
-                elif item.urgent and ch.urgent:
-                    out[ch.name] = self._deliver_or_keep(ch, it, now)
-                elif first:                  # a follow-up of what was told (a correction): at once, whatever its weight
-                    out[ch.name] = self._deliver_or_keep(ch, it, now)
-                elif int(item.severity) < ch.min_severity:
-                    out[ch.name] = self._hold(ch, item, now) if ch.for_digest(item) else "skipped"
-                elif self.quiet_at(now):
-                    out[ch.name] = self._hold(ch, item, now)
-                else:
-                    out[ch.name] = self._deliver_or_keep(ch, it, now)
+                way = self._way(ch, item, now, first)
+                out[ch.name] = ("skipped" if way == "skip" else self._hold(ch, item, now) if way == "hold" else
+                                self._deliver_or_keep(ch, it, now))
                 if out[ch.name] == "sent":          # it says what an earlier word held for the digest would
                     self._drop_held(ch.name, (item.ref or {}).get("episode"))
             except Exception as e:
@@ -949,9 +958,85 @@ class Notifier:
                 continue
         return out
 
+    def _way(self, ch: Channel, item: Item, now: float, first) -> str:
+        """How a channel takes an item: "now", "hold" (for the digest) or "skip". first: the message of the same
+        episode it follows (a correction goes at once, whatever its weight)."""
+        if ch.skips(item):
+            return "skip"
+        if (item.urgent and ch.urgent) or first:
+            return "now"
+        if int(item.severity) < ch.min_severity:
+            return "hold" if ch.for_digest(item) else "skip"
+        return "hold" if self.quiet_at(now) else "now"
+
+    def at_once(self, item: Item, now: float | None = None) -> bool:
+        """Whether some channel would send this item now."""
+        now = time.time() if now is None else now
+        return any(ch.auto and self._way(ch, item, now, self.thread_of(ch, item) if item.thread else None) == "now"
+                   for ch in self.channels)
+
+    def hold(self, item: Item, now: float | None = None) -> dict[str, str]:
+        """Kept for the next digest on every channel that would take it now or later."""
+        now = time.time() if now is None else now
+        return {ch.name: self._hold(ch, item, now) for ch in self.channels
+                if ch.auto and self._way(ch, item, now, None) != "skip"}
+
+    # -- the morning summary, written by the operator's agent
+    def digest_time(self, now: float) -> float:
+        """The moment of today's digest: digest_at, or the end of the quiet hours when it lies inside them."""
+        at = self.quiet[1] if in_span(self.quiet, self.digest_at) else self.digest_at
+        lt = time.localtime(now)
+        return time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, at // 60, at % 60, 0, 0, 0, -1))
+
+    def summary_open(self, name: str, now: float) -> bool:
+        """Whether today's summary on that channel is still to come (its text can be written)."""
+        return now < self.digest_time(now) and (self._read_state().get(name) or {}).get("day") != _day(now)
+
+    def morning_due(self, now: float) -> list[str]:
+        """The channels whose summary goes within morning_minutes: the operator's agent is asked for it now."""
+        if not self.through_operator or not 0 < self.digest_time(now) - now <= self.morning_lead_s:
+            return []
+        return [ch.name for ch in self.channels if ch.auto and self.summary_open(ch.name, now)]
+
+    def write_morning(self, name: str, text: str, pictures: list[str], now: float) -> None:
+        """The operator's own words for today's summary on that channel; written again, they take the place of the
+        earlier ones."""
+        with self._lock:
+            self.state_dir.mkdir(parents=True, exist_ok=True)
+            kept = {k: v for k, v in self._read_morning().items() if v.get("day") == _day(now)}
+            kept[name] = {"day": _day(now), "t": now, "text": text, "pictures": pictures}
+            tmp = self.morning_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(kept, ensure_ascii=False, indent=1), encoding="utf-8")
+            os.replace(tmp, self.morning_path)
+
+    def _read_morning(self) -> dict:
+        try:
+            d = json.loads(self.morning_path.read_text(encoding="utf-8"))
+            return d if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _own_summary(self, ch: Channel, own: dict, mine: list[tuple[str, Item]], now: float) -> str:
+        """The summary as the operator wrote it, in the digest's place. What was held before it wrote is covered by
+        it; what was held after that and is worth a message goes on its own."""
+        pics = [Item(kind="summary", camera="", title="", picture=p, t_start=now) for p in own.get("pictures") or []]
+        covered = [(raw, it) for raw, it in mine if _held_at(raw) <= float(own["t"])]
+        done = self._deliver(ch, ch.deliver_digest, pics + [it for _, it in covered], now, own["text"], pics)
+        if done == "sent":
+            self._unhold([raw for raw, _ in covered])
+            for raw, it in mine:
+                if _held_at(raw) > float(own["t"]) and int(it.severity) >= ch.min_severity and \
+                        not self._deliver_or_keep(ch, ch.localized(it), now).startswith("error"):
+                    self._unhold([raw])
+            log.info("notify %s: the summary as the operator wrote it, sent (%d held items covered)", ch.name,
+                     len(covered))
+        return done
+
     def tick(self, now: float | None = None) -> dict[str, str]:
         """Once a day, when digest_at has passed and quiet hours are over, each channel's held items go as one
-        digest and are cleared. The channels that had one to send, with their answer."""
+        digest and are cleared. The channels that had one to send, with their answer. With through_operator the
+        operator's own summary goes in its place when it wrote one, and there is one each morning, also after a
+        night with nothing to tell."""
         now = time.time() if now is None else now
         self.late(now)
         if self.quiet_at(now) or _minute(now) < self.digest_at:
@@ -960,9 +1045,10 @@ class Notifier:
             return {}
         try:
             held = self._read_held()
-            if not held:
+            if not held and not self.through_operator:
                 return {}
             today, state, out = _day(now), self._read_state(), {}
+            written = self._read_morning() if self.through_operator else {}
             for ch in self.channels:
                 mine = [(raw, it) for raw, name, it in held if name == ch.name and self._due(raw, now)]
                 fallen = [raw for raw, it in mine if self.fallen and self.fallen(it)]
@@ -970,7 +1056,15 @@ class Notifier:
                     self._unhold(fallen)
                     mine = [(raw, it) for raw, it in mine if raw not in fallen]
                 st = state.get(ch.name) or {}
-                if not mine or st.get("day") == today or now - float(st.get("failed_at") or 0) < DIGEST_RETRY_S:
+                own = written.get(ch.name) or {}
+                own = own if own.get("day") == today and own.get("text") else None
+                each = self.through_operator and ch.auto and now - self.digest_time(now) < QUIET_NIGHT_S
+                if not (mine or own or each) or st.get("day") == today \
+                        or now - float(st.get("failed_at") or 0) < DIGEST_RETRY_S:
+                    continue
+                if own:
+                    out[ch.name] = self._own_summary(ch, own, mine, now)
+                    state[ch.name] = {"day": today} if out[ch.name] == "sent" else {**st, "failed_at": now}
                     continue
                 items = [ch.localized(it) for _, it in mine]
                 words, picks = None, None
@@ -980,6 +1074,8 @@ class Notifier:
                         words, picks = w if isinstance(w, tuple) else (w, None)
                     except Exception as e:
                         log.warning("notify: the digest's words: %s", self._mask_all(f"{type(e).__name__}: {e}")[:200])
+                if not items and not words:
+                    words = _texts(ch.lang)["nothing"]
                 out[ch.name] = self._deliver(ch, ch.deliver_digest, items, now, words, picks if words else None)
                 if out[ch.name] == "sent":
                     state[ch.name] = {"day": today}

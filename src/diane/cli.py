@@ -3,7 +3,9 @@
   diane run [--dry]               the standing loop (diane.service); --dry: pictures, detector and ledger, no model
   diane status [--json]           today: events, what was looked at, verdicts, incidents, money
   diane review CAMERA             the operator's review of one camera now
-  diane morning [--from WHEN]     the summary of the night (default: since 19:00 yesterday)
+  diane morning [--since WHEN]    the summary of the night (default: since 19:00 yesterday)
+  diane morning --say "..." [--picture P] [--to CHANNEL]    today's morning summary in the operator's words
+  diane end EPISODE --send [--say "..."] | --drop --why "..."    whether an episode's end goes to people
   diane last [N] [--camera C] [--since WHEN] [--real] [--json]   the newest verdicts
   diane episodes [--day DAY | --since WHEN] [--camera C] [--min-severity N] [--family real|false] [--limit N]
                                   [--json]   what happened, one episode per happening (default: today)
@@ -219,7 +221,55 @@ def cmd_episode(a) -> None:
     print(f"picture: {reply['picture'] or '(none on the disk)'}")
 
 
+def _write_morning(a) -> None:
+    """The operator's own words for today's morning summary, sent at its time in the digest's place."""
+    from diane import notify
+    s = config.current()
+    n = notify.Notifier({"quiet_hours": s.quiet_hours, **s.notify}, config.DATA, s.language)
+    if not n.through_operator:
+        sys.exit("[notify] through_operator is off: the automatic summary would go beside yours (diane say --free sends a "
+                 "word now)")
+    names = [ch.name for ch in n.channels if ch.auto]
+    if a.to:
+        names = [x for x in names if x == a.to] or sys.exit(f"no channel {a.to} that takes announcements")
+    text, now = a.say.strip(), time.time()
+    if not text:
+        sys.exit("morning --say: the text is empty")
+    for p in a.picture or []:
+        if not Path(p).expanduser().is_file():
+            sys.exit(f"no picture {p}")
+    for name in names:
+        if not n.summary_open(name, now):
+            sys.exit(f"too late: today's summary on {name} is on its way or went (diane sent shows it); a word now: "
+                     f"diane say --free --to {name} ...")
+    for name in names:
+        n.write_morning(name, text, [str(Path(p).expanduser().resolve()) for p in a.picture or []], now)
+    print(f"kept: it goes to {', '.join(names)} at {time.strftime('%H:%M', time.localtime(n.digest_time(now)))}, and the "
+          f"automatic summary does not; written again before then, the new text goes")
+
+
+def cmd_end(a) -> None:
+    """The operator's word on an episode's end that would go to people now ([notify] through_operator)."""
+    from diane import asks
+    led = Ledger()
+    r = asks.by_key(led, asks.key_end(a.episode))
+    if r is None:
+        sys.exit(f"no end of episode {a.episode} waits (diane pending shows what is open)")
+    if not a.send and not (a.why or "").strip():
+        sys.exit("end --drop: say why in one line (--why)")
+    token = asks.claim(led, r["id"], "operator")
+    if token is None:
+        print(asks.refuse(led, r["id"], {"command": "end", "send": a.send, "text": a.say, "why": a.why}), file=sys.stderr)
+        sys.exit(asks.EXIT_ALREADY)
+    asks.finish(led, r["id"], token, "the operator", {
+        "what": (f"it goes: «{a.say[:200]}»" if a.say else "it goes as written") if a.send else f"not sent: {a.why}",
+        "send": a.send, "text": (a.say or "").strip() or None, "why": a.why})
+    print(f"the end of episode {a.episode} " + ("goes to people now" if a.send else "is not sent; it stays in the ledger"))
+
+
 def cmd_morning(a) -> None:
+    if a.say is not None:
+        return _write_morning(a)
     from diane import report
     led = Ledger()
     if a.since:
@@ -660,8 +710,8 @@ def cmd_take(a) -> None:
     from diane import asks, session
     led = Ledger()
     r = asks.by_key(led, asks.key_look(a.look)) if a.look is not None else asks.get(led, a.ask) if a.ask else None
-    if r is None or r["kind"] not in ("look", "message"):
-        sys.exit("say which: diane take ASK (a message's), or diane take --look N (diane pending shows them)")
+    if r is None or r["kind"] not in ("look", "message", "end"):
+        sys.exit("say which: diane take ASK (a message's, an episode's end's), or diane take --look N (diane pending shows them)")
     if asks.claim(led, r["id"], "take", minutes=a.minutes) is None:
         print(asks.refuse(led, r["id"], {"command": "take"}), file=sys.stderr)
         sys.exit(asks.EXIT_ALREADY)
@@ -721,16 +771,18 @@ def cmd_pending(a) -> None:
         from diane.read import moment
         return _print_json({"ok": True, "since": moment(since), **reply})
     for r in reply["open"]:
-        what = f"look {r['look']}" if r["kind"] == "look" else f"message {r['ask']} from {r['from']}: {r['text'] or ''}"
+        what = f"look {r['look']}" if r["kind"] == "look" else f"the end of episode {r['episode']}" \
+            if r["kind"] == "end" else f"message {r['ask']} from {r['from']}: {r['text'] or ''}"
         print(f"open: {what} ({'held by ' + r['held_by'] if r['held_by'] else 'free'}, "
               f"{r['answer_within_s']} s left){' ' + r['file'] if r['file'] else ''}")
     for r in reply["unread"]:
         print(f"not given out yet: {r['kind']} {r['file']}")
     for r in reply["answered_without_you"]:
-        what = f"look {r['look']}" if r["kind"] == "look" else f"message {r['ask']}"
+        what = f"look {r['look']}" if r["kind"] == "look" else f"the end of episode {r['episode']}" \
+            if r["kind"] == "end" else f"message {r['ask']}"
         print(f"answered without you: {what} by {r['by']} at {r['at']}: {r['said']}")
     for r in reply["refused"]:
-        print(f"refused at {r['at']}: your {r['command']} on {'look ' + str(r['look']) if r['look'] else 'message ' + str(r['ask'])}")
+        print(f"refused at {r['at']}: your {r['command']} on {'look ' + str(r['look']) if r['look'] else 'episode ' + str(r['episode']) if r['episode'] else 'message ' + str(r['ask'])}")
     if not any(reply.values()):
         print("nothing open")
 
@@ -951,7 +1003,7 @@ def next_item(led):
             n = led.db.execute("UPDATE asks SET given=? WHERE id=? AND given IS NULL",
                                (time.time(), rows[0]["id"])).rowcount
         r = asks.get(led, rows[0]["id"])
-        if n == 1 and not (r["kind"] in ("look", "message") and r["done"]):
+        if n == 1 and not (r["kind"] in ("look", "message", "end") and r["done"]):
             return r
 
 
@@ -1093,7 +1145,17 @@ def main() -> None:
     p = sub.add_parser("run"); p.add_argument("--dry", action="store_true"); p.set_defaults(f=cmd_run)
     p = sub.add_parser("status"); p.add_argument("--json", action="store_true"); p.set_defaults(f=cmd_status)
     p = sub.add_parser("review"); p.add_argument("camera"); p.set_defaults(f=cmd_review)
-    p = sub.add_parser("morning"); p.add_argument("--since"); p.set_defaults(f=cmd_morning)
+    p = sub.add_parser("morning", help="the night from the ledger; --say: the morning summary in the operator's words")
+    p.add_argument("--since")
+    p.add_argument("--say", metavar="TEXT", help="today's morning summary, sent at its time in the automatic one's place")
+    p.add_argument("--picture", action="append", metavar="P"); p.add_argument("--to", metavar="CHANNEL")
+    p.set_defaults(f=cmd_morning)
+    p = sub.add_parser("end", help="whether an episode's end goes to people (Diane's session)")
+    p.add_argument("episode", type=int)
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--send", action="store_true"); g.add_argument("--drop", dest="send", action="store_false")
+    p.add_argument("--say", metavar="TEXT", help="with --send: your words in place of the ones shown")
+    p.add_argument("--why", metavar="LINE"); p.set_defaults(f=cmd_end)
     p = sub.add_parser("last"); p.add_argument("n", nargs="?", type=int, default=20)
     p.add_argument("--camera"); p.add_argument("--since", help="a time ago (-2h), a time of day (14:03), a date")
     p.add_argument("--real", action="store_true", help="only looks that found something real")

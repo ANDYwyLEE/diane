@@ -91,6 +91,20 @@ Nothing is asked of you (`needs_answer: false`). Decide whether and how to tell 
 `episode_update` comes only when something changed (`why.text` says what): say only that, without repeating the
 first alarm. `diane episode N --json` gives every look in it.
 
+## An episode's end that would go to people (`episode_end`)
+
+Only where the owner has you decide what people hear (`[notify] through_operator`). `message` is what they would read
+now. Look at the picture and the `sheet`, then, within `answer_within_s`: `diane end N --send` as it is, `--send --say
+"..."` in your words, or `--drop --why "..."` when it does not matter to them. Left alone, it goes as written.
+
+## The morning summary (`morning`)
+
+The night's material some minutes before the summary goes: `numbers`, `episodes`, and `said` (what you told them
+yourself). Write it with `diane morning --say "..." [--picture P]`: begin so that it is known for the night's summary,
+tell what matters, and say in a sentence how the rest was; a quiet night has its summary too. `by: "the observer
+alone"` was checked by nobody: look at its picture before you tell it. Nothing of `told` or `said` as news again.
+Without your text the automatic summary goes, made from what is `held`.
+
 ## A first word (`first_word`)
 
 Nothing is asked of you. A rule of the owner's names you for that camera and kind, so that you know at once: `by`

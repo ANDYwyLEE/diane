@@ -1,6 +1,7 @@
 """The promise of one answer: what the operator is asked, kept in the ledger's `asks` table.
 
-A second look and a chat message meant for Diane are each one row, written before anybody is woken (a chat message
+A second look, a chat message meant for Diane, and an episode's end that would go to people at once (where the site
+lets the operator decide that: [notify] through_operator) are each one row, written before anybody is woken (a chat message
 before Telegram is told it was received). Whoever answers takes the row first, in one database step that succeeds
 only when nobody holds it: the operator's commands (`diane decide`, `diane say --answer`, `diane take`) and the
 fallback (the operator's model, the chat model, or the first look) alike. Only the holder may answer, and only once:
@@ -29,8 +30,8 @@ log = logging.getLogger("diane.asks")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS asks (
     id INTEGER PRIMARY KEY,
-    kind TEXT NOT NULL,          -- look, message: one answer promised; word: only told (an episode, a note)
-    key TEXT UNIQUE,             -- look:N, msg:CHAT:MID: the same thing is one row
+    kind TEXT NOT NULL,          -- look, message, end: one answer promised; word: only told (an episode, a note)
+    key TEXT UNIQUE,             -- look:N, msg:CHAT:MID, end:EPISODE: the same thing is one row
     look INTEGER, chat TEXT, mid INTEGER, recipient TEXT,   -- recipient: who `diane say --to` reaches (owner, ...)
     raw TEXT, question TEXT,     -- message: Telegram's message, then the question as the chat read it
     created REAL NOT NULL, due REAL, woke REAL,              -- due: the fallback answers from then; woke: handed on
@@ -60,6 +61,15 @@ def key_look(look: int) -> str:
 
 def key_message(chat, mid) -> str:
     return f"msg:{chat}:{mid}"
+
+
+def key_end(episode: int) -> str:
+    return f"end:{int(episode)}"
+
+
+def episode_of(r) -> int | None:
+    """The episode of an end's row."""
+    return int(r["key"].split(":", 1)[1]) if r["kind"] == "end" else None
 
 
 def role(holder: str | None) -> str | None:
@@ -218,7 +228,7 @@ def said(r) -> str:
 
 
 def name_of(r) -> str:
-    return f"look {r['look']}" if r["kind"] == "look" else f"message {r['id']}" + \
+    return f"the end of episode {episode_of(r)}" if r["kind"] == "end" else f"look {r['look']}" if r["kind"] == "look" else f"message {r['id']}" + \
         (f" (from {r['recipient']})" if r["recipient"] else "")
 
 
@@ -233,6 +243,7 @@ def refuse(led, ask_id: int, attempt: dict) -> str:
     r = get(led, ask_id)
     what = name_of(r)
     fix = (f"to say otherwise: diane label {r['look']} wrong ... and diane say --to owner ..." if r["kind"] == "look"
+           else "to say otherwise: diane say --free --to owner ..." if r["kind"] == "end"
            else f"to correct it: diane say --correct {r['id']} \"...\"")
     if r["done"]:
         return (f"refused: {what} was already answered by {r['answered_by']} at {_hms(r['done'])}: {said(r)}. "
@@ -277,15 +288,15 @@ def pending(led, since: float, now: float | None = None) -> dict:
     def text_of(r):
         q = json.loads(r["question"] or "{}")
         return q.get("text") or q.get("heard") or None
-    open_rows = [{"ask": r["id"], "kind": r["kind"], "look": r["look"], "from": r["recipient"], "text": text_of(r),
+    open_rows = [{"ask": r["id"], "kind": r["kind"], "look": r["look"], "episode": episode_of(r), "from": r["recipient"], "text": text_of(r),
                   "file": r["path"], "answer_within_s": None if r["due"] is None else max(0, round(r["due"] - now)),
                   "held_by": role(r["holder"]) if r["holder"] and (r["until"] or 0) > now else None}
-                 for r in led.q("SELECT * FROM asks WHERE kind IN ('look','message') AND done IS NULL AND "
+                 for r in led.q("SELECT * FROM asks WHERE kind IN ('look','message','end') AND done IS NULL AND "
                                 "due IS NOT NULL AND created > ? ORDER BY id", (now - STALE_S,))]
     unread = [{"ask": r["id"], "kind": r["kind"], "file": r["path"]}
               for r in led.q("SELECT * FROM asks WHERE path IS NOT NULL AND given IS NULL AND done IS NULL AND "
                              "created > ? ORDER BY id", (now - STALE_S,))]
-    without = [{"ask": r["id"], "kind": r["kind"], "look": r["look"], "by": r["answered_by"], "at": _hms(r["done"]),
+    without = [{"ask": r["id"], "kind": r["kind"], "look": r["look"], "episode": episode_of(r), "by": r["answered_by"], "at": _hms(r["done"]),
                 "said": said(r)}
                for r in led.q("SELECT * FROM asks WHERE done > ? AND woke IS NOT NULL AND holder NOT LIKE 'operator:%' "
                               "AND holder NOT LIKE 'take:%' ORDER BY done", (since,))]
@@ -293,6 +304,6 @@ def pending(led, since: float, now: float | None = None) -> dict:
     for r in led.q("SELECT * FROM asks WHERE refused IS NOT NULL AND created > ? ORDER BY id", (since - 86400,)):
         for a in json.loads(r["refused"]):
             if a["t"] > since:
-                refused.append({"ask": r["id"], "kind": r["kind"], "look": r["look"], "at": _hms(a["t"]),
+                refused.append({"ask": r["id"], "kind": r["kind"], "look": r["look"], "episode": episode_of(r), "at": _hms(a["t"]),
                                 "command": a.get("command")})
     return {"open": open_rows, "unread": unread, "answered_without_you": without, "refused": refused}

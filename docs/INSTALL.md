@@ -243,7 +243,11 @@ model: `[models.chat]`, else the operator's). With an agent you already have as 
 3. Uncomment a `[[notify.channels]]` block (`type = "telegram"`, with its `language` and `skip` rules) and
    `[chat]`; `diane notify-test` tries every channel. What goes at once is `min_severity` and up (and what is
    `urgent`); with `digest_min_severity` below it, the band between waits for the next digest (`digest_at`, the
-   morning message) instead. `video` sends the clip with the picture as one album. What follows an earlier message
+   morning message) instead. `through_operator = true` in `[notify]` gives the operator's agent the first word on what
+   people hear without having asked: some minutes before `digest_at` it gets the night's material and writes the summary
+   itself, and an episode's end that would go at once is asked of it first ([WAKE.md](WAKE.md), `morning` and
+   `episode_end`); what it leaves goes as it would without the setting. There is then a summary every morning, also
+   after a night with nothing to tell. `video` sends the clip with the picture as one album. What follows an earlier message
    (an episode's end, an answer in a group) comes as a new message, not as a reply quoting it: `replies = true` on a
    channel and `group_replies = true` in `[chat]` quote, which helps only a busy group.
    **A first word** (`[[notify.first_word]]`, off until a rule names a camera): where the owner wants to hear at

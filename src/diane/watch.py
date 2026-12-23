@@ -120,6 +120,7 @@ def _end_goes(told: dict | None, adds: bool | None, severity: int) -> bool:
     return severity != told["severity"]
 
 
+MORNING_LISTED = 60             # at most this many episodes in the morning summary's material
 FEED_OLD_S = 600.0              # an event of a site's feed older than this is kept and not told: old news
 
 
@@ -1672,15 +1673,17 @@ class Diane:
         """The second looks asked (rows of asks with a time): those answered are announced, once; those past their
         time without an answer go to the fallback."""
         now = time.time() if now is None else now
-        for r in self.ledger.q("SELECT * FROM asks WHERE kind='look' AND due IS NOT NULL AND told IS NULL ORDER BY id"):
+        for r in self.ledger.q("SELECT * FROM asks WHERE kind IN ('look','end') AND due IS NOT NULL AND told IS NULL "
+                               "ORDER BY id"):
+            end = r["kind"] == "end"
             try:
                 if r["done"] is None and now >= r["due"]:
-                    self.fallback_look(r, now)
+                    (self.fallback_end if end else self.fallback_look)(r, now)
                     r = asks.get(self.ledger, r["id"])
                 if r["done"] is not None:
-                    self.told_look(r, now)
+                    (self.told_end if end else self.told_look)(r, now)
             except Exception as e:
-                log.exception("verify %s: %s", r["look"], e)
+                log.exception("%s: %s", asks.name_of(r), e)
                 again = asks.get(self.ledger, r["id"])
                 if again is not None and again["done"] is None:     # not answered: asked again in a minute (an
                     asks.set_due(self.ledger, r["id"], now + asks.RETRY_S)   # hour old: the first look stands)
@@ -1735,6 +1738,62 @@ class Diane:
             self.after_second_look(row, iid)
         if r["woke"] and not by_operator and r["answered_by"] != "nobody":
             self.tell_session_of(row, iid, waited)
+
+    # -- an episode's end that would go to people: the operator's word first ([notify] through_operator)
+    def ask_end(self, ep: dict, item: notify.Item, label: str, rep: str, kept: dict, sheet: str | None) -> bool:
+        """Asks the operator's agent whether and how this end goes to people now, when the site says so and somebody
+        is there; True: asked (its answer, or the time without one, sends it: told_end)."""
+        if not (self.notifier.through_operator and self.session is not None and self.session.alive()
+                and self.session_takes("second_looks") and self.notifier.at_once(item)):
+            return False
+        now = time.time()
+        within = self.answer_s({"severity": 3 if item.urgent else 0})
+        aid, _ = asks.open_(self.ledger, "end", asks.key_end(ep["id"]),
+                            question=json.dumps({"item": notify.asdict(item)}, ensure_ascii=False))
+        asks.set_due(self.ledger, aid, now + within)
+        t0, t1 = (time.strftime("%H:%M", time.localtime(x)) for x in (ep["t_start"], ep["t_last"]))
+        prev = self.session.previous(ep["id"]) if getattr(self.session, "wants_episodes", False) else None
+        line = (f"[Diane] the end of episode {ep['id']} ({ep['camera']} {t0}-{t1}, s{item.severity}"
+                f"{', urgent' if item.urgent else ''}) would go to people now: «{session.one_line(item.text or label, 600)}». "
+                f"Yours first, within {within:.0f} s: diane end {ep['id']} --send [--say \"...\"] or --drop --why \"...\"; "
+                f"else it goes as written.")
+        taken = self.session.submit(line, lambda: wake.end_item(
+            ep, self.info(ep["camera"]), label, rep, item, kept, sheet, self.suppressed(ep["camera"]), aid, within,
+            prev and prev["id"]))
+        asks.set_due(self.ledger, aid, now + within if taken else now, woke=now if taken else None)
+        log.info("the end of episode %s: %s", ep["id"], "asked of the operator" if taken else "nobody takes it")
+        return True
+
+    def fallback_end(self, r, now: float) -> None:
+        """Nobody said whether this end goes: it goes as written; long past (Diane was down), with the next digest."""
+        token = asks.claim(self.ledger, r["id"], "fallback", now=now)
+        if token is not None:
+            old = now - r["created"] > asks.STALE_S
+            asks.finish(self.ledger, r["id"], token, "nobody" if old else "Diane",
+                        {"what": "too old when Diane came back: kept for the digest" if old else "it went as written",
+                         "send": not old, "hold": old})
+
+    def told_end(self, r, now: float) -> None:
+        """An answered end, sent once (the row marked told first), in the operator's words when it gave some."""
+        with self.ledger.lock:
+            if self.ledger.db.execute("UPDATE asks SET told=? WHERE id=? AND told IS NULL", (now, r["id"])).rowcount != 1:
+                return
+        eid, out = asks.episode_of(r), json.loads(r["outcome"] or "{}")
+        item = notify._item(json.loads(r["question"])["item"])
+        if out.get("text"):
+            item = notify.replace(item, text=out["text"], said=True, texts=None)
+        if out.get("hold"):
+            log.info("the end of episode %s: %s", eid, self.notifier.hold(item))
+        elif not out.get("send"):
+            log.info("the end of episode %s is not sent, by the operator's word: %s", eid, out.get("why"))
+        else:
+            sent = self.notifier.send(self.localize(item))
+            self.remember_told(item, sent)
+            log.info("the end of episode %s, by %s: %s", eid, r["answered_by"], sent)
+            if r["woke"] and asks.role(r["holder"]) == "fallback" and self.session is not None:
+                self.session.submit(f"[Diane] the end of episode {eid} went to people as written, {r['done'] - r['woke']:.0f} s "
+                                    f"after you were asked: «{session.one_line(item.text or item.title, 600)}». If you see it "
+                                    f"otherwise, say so to them.")
 
     def tell_session_of(self, row, iid: int | None, waited: float) -> None:
         """A second look decided the one-shot way in the session's place (iid; None: no operator model, the first
@@ -1892,16 +1951,91 @@ class Diane:
         if not self.operator or self.operator_over_budget():
             return None
         order = sorted(items, key=lambda i: i.t_start)
-        lines = []
+        a, b = self.night(now)
+        lines = [f"The night, {time.strftime('%H:%M', time.localtime(a))} to {time.strftime('%H:%M', time.localtime(b))}, "
+                 f"in numbers: {self.numbers_line(self.numbers(a, b))}.", "The list:"]
         for n, it in enumerate(order, 1):
             about = (self.info(it.camera).get("description") or self.info(it.camera).get("name") or "")[:120]
             told = " ".join(x for x in (it.title, it.text) if x)
             lines.append(f"{n}. {time.strftime('%H:%M', time.localtime(it.t_start))} {it.camera} ({about}): {told}")
-        note = self.operator.morning(lines, translate.name(language), self.notifier.own_words(order[0].t_start))
+        if not order:
+            lines.append("(empty: nothing of the night waits to be told)")
+        note = self.operator.morning(lines, translate.name(language),
+                                     self.notifier.own_words(order[0].t_start if order else a))
         if not note.text:
             return None
         picks = [order[k - 1] for k in dict.fromkeys(note.pictures) if 1 <= k <= len(order)]
         return note.text, picks
+
+    def night(self, now: float) -> tuple[float, float]:
+        """The quiet hours that ended last or end next (none set: the last twelve hours), up to now."""
+        if not self.notifier.quiet:
+            return now - 12 * 3600, now
+        first, last = self.notifier.quiet
+        end = min(now, self.notifier.digest_time(now))
+        lt = time.localtime(end)
+        b = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, last // 60, last % 60, 0, 0, 0, -1))
+        return b - 60 * ((last - first) % 1440), min(b, now)
+
+    def numbers(self, a: float, b: float) -> dict:
+        """The real episodes that began from a to b, counted: all, by severity, and by what their looks saw, each
+        with when the first began and the last ended."""
+        eps = self.ledger.q("SELECT id, t_start, t_last, severity FROM episodes WHERE family='real' AND status='closed' "
+                            "AND t_start>=? AND t_start<? ORDER BY t_start", (a, b))
+        kinds: dict[str, dict] = {}
+        for e in eps:
+            for k in self.what_of(e["id"]):
+                n = kinds.setdefault(k, {"episodes": 0, "first": e["t_start"], "last": e["t_last"]})
+                n["episodes"] += 1
+                n["last"] = max(n["last"], e["t_last"])
+        sev = Counter(int(e["severity"] or 0) for e in eps)
+        return {"real": len(eps), "by_severity": {str(k): sev[k] for k in sorted(sev)},
+                "by_what": {k: {**v, "first": wake.moment(v["first"]), "last": wake.moment(v["last"])}
+                            for k, v in sorted(kinds.items(), key=lambda kv: -kv[1]["episodes"])}}
+
+    @staticmethod
+    def numbers_line(n: dict) -> str:
+        if not n["real"]:
+            return "nothing real happened"
+        return (f"{n['real']} real happenings, the heaviest of severity {max(map(int, n['by_severity']))} (1 is routine)"
+                + "".join(f"; {k} in {v['episodes']}, from {v['first']['time'][11:16]} to {v['last']['time'][11:16]}"
+                          for k, v in n["by_what"].items()))
+
+    def morning_to_agent(self, now: float | None = None) -> bool:
+        """Some minutes before the morning summary the operator's agent gets its material, once a day, and writes it
+        (`diane morning --say`); nobody there, or no word by then: the automatic one goes (Notifier.tick)."""
+        now = time.time() if now is None else now
+        names = self.notifier.morning_due(now)
+        if not names or self.session is None or not self.session.alive():
+            return False
+        aid, new = asks.open_(self.ledger, "word", f"morning:{time.strftime('%Y-%m-%d', time.localtime(now))}")
+        if not new:
+            return False
+        at = self.notifier.digest_time(now)
+        since, night = at - 86400, self.night(now)
+        held = {(it.ref or {}).get("episode") for its in self.notifier.held().values() for it in its}
+        eps = []
+        for r in self.ledger.q("SELECT * FROM episodes WHERE family='real' AND status='closed' AND t_start>=? AND "
+                               "t_start<? AND (severity>=2 OR t_start>=?) ORDER BY severity DESC, t_start DESC LIMIT ?",
+                               (since, now, night[0], MORNING_LISTED)):
+            e = dict(r)
+            looked = self.ledger.q("SELECT a.holder FROM asks a JOIN verdicts v ON v.id=a.look WHERE a.kind='look' AND "
+                                   "a.done IS NOT NULL AND v.episode_id=?", (e["id"],))
+            by = ("you" if any(asks.role(x["holder"]) in ("operator", "take") for x in looked) else
+                  "the operator's model" if looked or e["told_by"] != "plain" else "the observer alone")
+            told = [t for _, t in self.notifier.told_in(e["id"])]
+            eps.append({**e, "kept": json.loads(e["media"] or "{}"), "by": by, "held": e["id"] in held,
+                        "told": wake.moment(min(told)) if told else None})
+        eps.sort(key=lambda e: e["t_start"])
+        n = self.numbers(since, now)
+        hm = time.strftime("%H:%M", time.localtime(at))
+        line = (f"[Diane] the morning summary goes at {hm} and is yours to write: diane morning --say \"...\". The night "
+                f"in numbers: {self.numbers_line(self.numbers(*night))}. Held for it: {len(held)}; of severity 2 or more since "
+                f"{time.strftime('%H:%M', time.localtime(since))} yesterday: {sum(int(e['severity']) >= 2 for e in eps)}. "
+                f"Without your words the automatic one goes at {hm}.")
+        return self.session.submit(line, lambda: wake.morning_item(
+            names, at, since, night, eps, {"since": n, "night": self.numbers(*night)}, self.notifier.own_words(since), aid,
+            self.info))
 
     def fallen(self, item: notify.Item) -> bool:
         """An item held for the morning whose episode turned out a false cause since (a look labelled wrong)."""
@@ -2090,6 +2224,7 @@ class Diane:
                 self.attention_over()
                 if self.session is not None:
                     self.session.maybe_compact()                # every turn re-reads the whole context
+                self.morning_to_agent()
                 self.notifier.tick()                         # the morning digest of what was held overnight
                 self.save_quota()
                 if self.stood is not None and not self.stood.on:       # (a stop before it was told: told next time)
@@ -2245,8 +2380,11 @@ class Diane:
         except Exception as e:
             log.exception("media ep%s: %s", ep["id"], e)
         report.episode(ep, label, rep, sev, urgent, kept)
+        item = None if late else self.end_message(ep, label, rep, msg, said, sev, urgent, told, adds, known, kept)
+        asked = False
         try:
-            if not late:
+            asked = item is not None and not self.dry and self.ask_end(ep, item, label, rep, kept, sheet)
+            if not late and not asked:
                 self.wake_episode(ep, label, rep, msg, sev, urgent, kept, sheet)
         except Exception as e:
             log.exception("wake ep%s: %s", ep["id"], e)
@@ -2263,10 +2401,21 @@ class Diane:
                 log.warning("episode note %s: %s", cam, e)
         if late:
             return {**ep, "label": label, "report": rep, "severity": sev, "kept": kept}
-        long = lasted >= self.s.timelapse_from_s and kept.get("timelapse")
+        if item is None or asked:
+            return
+        out = self.notifier.send(self.localize(item))
+        self.remember_told(item, out)
+        if any(v != "skipped" for v in out.values()):
+            log.info("episode %s sent: %s", ep["id"], out)
+
+    def end_message(self, ep: dict, label: str, rep: str, msg: str, said: bool, sev: int, urgent: bool,
+                    told: dict | None, adds: bool | None, known: bool, kept: dict) -> notify.Item | None:
+        """What an episode's end tells people; None: nothing they have not heard."""
+        cam = ep["camera"]
+        long = ep["t_last"] - ep["t_start"] >= self.s.timelapse_from_s and kept.get("timelapse")
         if known or not _end_goes(told, adds, sev):
             log.info("episode %s: its end adds nothing to what was told", ep["id"])   # one happening, one message
-            return
+            return None
         item = notify.Item(kind="episode", camera=cam, title=label, text=msg, said=said, severity=sev,
                            t_start=ep["t_start"],
                            t_end=ep["t_last"], urgent=urgent and told is None, what=self.what_of(ep["id"]),
@@ -2275,11 +2424,8 @@ class Diane:
         item.picture, item.video = kept.get("picture"), kept.get("timelapse") if long else kept.get("clip")
         if told is None and _told_lately(self.told[cam], item, time.time()):
             log.info("episode %s: told from %s lately, not again", ep["id"], cam)
-            return
-        out = self.notifier.send(self.localize(item))
-        self.remember_told(item, out)
-        if any(v != "skipped" for v in out.values()):
-            log.info("episode %s sent: %s", ep["id"], out)
+            return None
+        return item
 
     def doubt(self, ep: dict, against: str) -> None:
         """The stills across an episode speak against what the operator's agent decided of one of its looks: the

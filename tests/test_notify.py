@@ -778,3 +778,67 @@ def test_a_message_that_may_have_arrived_is_not_kept(tmp_path, stub, token):
     for _ in range(2):
         assert n.send(Item("incident", "gate", "Someone", severity=3), now=at(12))["owner"].startswith("error: ")
     assert not (tmp_path / "state" / "notify-held.jsonl").exists()
+
+
+OPERATOR_FIRST = {**NIGHT, "through_operator": True}
+
+
+def test_the_summary_as_the_operator_wrote_it_goes_in_the_digests_place(tmp_path, stub, token):
+    """Its owner had asked why no summary came at eight: what had come was one line on a parcel (12-23)."""
+    n = Notifier({**OPERATOR_FIRST, "quiet_hours": "23:00-07:30", "channels": [
+        tg(stub, min_severity=3, digest_min_severity=2)]}, tmp_path / "state", "en", writer=lambda *a: 1 / 0)
+    fox = pic(tmp_path, "fox.jpg")
+    n.send(Item("episode", "etang", "A fox", severity=2, t_start=at(2), ref={"episode": 7}), now=at(2))
+    assert n.morning_due(at(7, 10)) == [] and n.morning_due(at(7, 20)) == ["owner"]
+    assert n.summary_open("owner", at(7, 20)) and not n.summary_open("owner", at(7, 30))
+    n.write_morning("owner", "first try", [], at(7, 20))
+    n.write_morning("owner", "Good morning! A quiet night: only a fox at two.", [fox], at(7, 25))
+    n.send(Item("episode", "gate", "A man at the gate", severity=3, t_start=at(7, 27), ref={"episode": 8}), now=at(7, 27))
+    n.send(Item("episode", "gate", "A cat", severity=2, t_start=at(7, 28), ref={"episode": 9}), now=at(7, 28))
+    assert n.tick(now=at(7, 29)) == {} and stub.calls == []
+    assert n.tick(now=at(7, 31)) == {"owner": "sent"}
+    assert stub.methods() == ["sendMessage", "sendPhoto", "sendMessage"]
+    assert stub.calls[0]["json"]["text"] == "Good morning! A quiet night: only a fox at two."
+    assert stub.calls[1]["files"]["photo"]["data"] == Path(fox).read_bytes()
+    assert not stub.calls[1]["fields"].get("caption")
+    assert "A man at the gate" in stub.calls[2]["json"]["text"]               # held after it wrote: a message of its own
+    assert [i.title for i in n.held()["owner"]] == ["A cat"]                 # of interest only: the next morning
+    assert n.tick(now=at(7, 40)) == {} and len(stub.calls) == 3
+    assert not n.summary_open("owner", at(7, 40))
+    assert n.tick(now=at(7, 31, day=18)) == {"owner": "sent"}                # yesterday's words are not said again
+    assert "A cat" in stub.calls[-1]["json"]["text"]
+
+
+def test_a_quiet_night_has_its_summary_too_and_only_in_the_morning(tmp_path, stub, token):
+    asked = []
+    n = Notifier({**OPERATOR_FIRST, "channels": [tg(stub)]}, tmp_path / "state", "en",
+                 writer=lambda items, lang, now: asked.append(items) or ("The night's summary: only the cats.", []))
+    assert n.tick(now=at(7, 31)) == {"owner": "sent"}
+    assert asked == [[]] and stub.calls[0]["json"]["text"] == "The night's summary: only the cats."
+    n2 = Notifier({**OPERATOR_FIRST, "channels": [tg(stub)]}, tmp_path / "state2", "ko", writer=lambda *a: None)
+    assert n2.tick(now=at(12, 0)) == {}                                      # started at noon: no summary hours late
+    assert n2.tick(now=at(7, 31, day=18)) == {"owner": "sent"}               # no model: said all the same
+    assert stub.calls[-1]["json"]["text"] == "밤사이 요약: 따로 전할 일은 없어요."
+    n3 = Notifier({**NIGHT, "channels": [tg(stub)]}, tmp_path / "state3", "en")
+    assert n3.tick(now=at(7, 31)) == {} and n3.morning_due(at(7, 20)) == []  # without the setting: as before
+
+
+def test_a_summary_that_did_not_go_out_is_tried_again_and_keeps_what_was_held(tmp_path, stub, token):
+    n = Notifier({**OPERATOR_FIRST, "channels": [tg(stub)]}, tmp_path / "state", "en")
+    n.send(Item("episode", "etang", "A fox", severity=2, t_start=at(2)), now=at(2))
+    n.write_morning("owner", "A fox at two.", [], at(7, 20))
+    stub.plans["sendMessage"] = [(400, {"ok": False, "description": "Bad Request"})]
+    assert n.tick(now=at(7, 31))["owner"].startswith("error") and len(n.held()["owner"]) == 1
+    assert n.tick(now=at(7, 31) + notify.DIGEST_RETRY_S + 1) == {"owner": "sent"} and n.held() == {}
+    assert stub.calls[-1]["json"]["text"] == "A fox at two."
+
+
+def test_what_goes_at_once_is_known_beforehand(tmp_path, stub, token):
+    n = Notifier({**NIGHT, "channels": [tg(stub, min_severity=3, digest_min_severity=2,
+                                           skip=[{"camera": "gate", "what": ["vehicle"], "urgent": True}])]}, tmp_path / "state")
+    it = Item("episode", "desk", "A man", severity=3, t_start=at(14))
+    assert n.at_once(it, at(14)) and not n.at_once(it, at(2))                # held at night
+    assert not n.at_once(notify.replace(it, severity=2), at(14))             # for the digest
+    assert n.at_once(notify.replace(it, urgent=True), at(2))
+    assert not n.at_once(notify.replace(it, camera="gate", what=["vehicle"], urgent=True), at(14))
+    assert n.hold(it, at(14)) == {"owner": "held"} and stub.calls == []

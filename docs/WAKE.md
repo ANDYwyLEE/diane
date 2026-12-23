@@ -97,7 +97,7 @@ get it), `skill` (the path of the skill file, when the checkout has it), `needs_
 
 | field | in | what |
 |---|---|---|
-| `kind` | all | `second_look` (a decision is asked), `decided_without_you`, `episode`, `episode_update`, `message`, `note`, `first_word`, `site_event` |
+| `kind` | all | `second_look` (a decision is asked), `decided_without_you`, `episode`, `episode_update`, `message`, `note`, `first_word`, `site_event`, `episode_end` (a decision is asked), `morning` (a text is asked) |
 | `id`, `update_of` | all | this wake's id; the id of the earlier wake on the same episode, when this is a later word |
 | `episode_id`, `look_id` | looks, episodes | the episode and the first look (`diane episode N`, `diane case N`) |
 | `camera`, `place` | looks, episodes | Sara's camera id; the owner's line on where it is (`description` in Sara), else its name. Never an address |
@@ -116,7 +116,8 @@ get it), `skill` (the path of the skill file, when the checkout has it), `needs_
 | `zoom`, `clip` | looks; looks, episodes | the changed region; the event's clip, an episode's clip or timelapse |
 | `suppressed` | looks, episodes | `{"count", "since", "counted_in_episode", "over_rate"}`: events held back by pacing at that camera since its last wake (or since Diane started): only counted inside an episode, or over the camera's `max_per_10min` |
 | `needs_answer`, `answer` | all | whether a command is expected; the exact command line(s), e.g. `/path/diane decide 2566 --confirmed\|--rejected --severity 0-3 ...` |
-| `answer_within_s`, `if_no_answer` | `second_look` | how long Diane waits for this look (`answer_seconds`, 240 s; `urgent_answer_seconds`, 90 s, for severity 3); what happens then, in a sentence |
+| `channels`, `goes_at`, `since`, `night`, `numbers`, `episodes`, `said` | `morning` | where and when the summary goes; the last one's time and the quiet hours; the real episodes counted (`since` and `night`: how many, by severity, by what was seen, each with the first and the last time); those to choose from (all of the night, and of severity 2 and up since the last summary), each with `by` (`you`, `the operator's model`, `the observer alone`: nobody checked it), `held` (the automatic summary would tell it) and `told` (when people heard of it), a routine one without report and picture (`diane episode N --json` has them); what the agent said to people itself meanwhile |
+| `answer_within_s`, `if_no_answer` | `second_look`, `episode_end`, `morning` | how long Diane waits for this look (`answer_seconds`, 240 s; `urgent_answer_seconds`, 90 s, for severity 3); what happens then, in a sentence |
 | `outcome`, `waited_s`, `if_you_disagree` | `decided_without_you` | what stands (`by`: the operator's model or the first look; `confirmed`, `severity`, `label`, `notify_now`); how long Diane waited; the commands to say otherwise |
 | `teach`, `more` | episodes; all | commands to teach Diane (`diane label`, `diane note`) and to look further (`diane case N`, `diane episode N --json`, `sara look ID`) |
 | `feed`, `what`, `moment`, `text`, `data`, `seconds_ago` | `site_event` | which feed of the site's own told it (`diane site` lists them); the kind of thing (person, vehicle, animal, bird, cat_or_dog, other); `start` or `end`; the feed's own line; what its source gave beside it (an object, the feed's own fields); how old it was when handed on |
@@ -157,6 +158,12 @@ reported it). The first is the rule that made the wake;
 - **`episode_update`**: an episode the agent heard of (a second look, an earlier episode wake) ended differently:
   another severity than the one that stood, other kinds of thing seen, or now urgent (`why.text` says what). Sent
   only when something changed, never one per event.
+- **`episode_end`** (only with `[notify] through_operator = true`): an episode is over and its end would go to people
+  now; `message` is what they would read. `diane end EPISODE --send`, with `--say "..."` for other words, or `--drop
+  --why "..."`. Without a word in `answer_within_s` it goes as written. It stands in for the `episode` item.
+- **`morning`** (the same setting): `morning_minutes` (15) before the morning summary goes, its material. `diane
+  morning --say "..." [--picture P]` keeps the agent's text; it goes at `goes_at` in the automatic one's place.
+  Written again before then, the newer text goes. Without one the automatic summary goes.
 - **`message`**: a message in Diane's own Telegram chat (route `chat`): answer with `diane say`.
 - **`first_word`**: a person or a vehicle at a camera, now, where a `[[notify.first_word]]` rule of the site names
   `operator` among its channels ([INSTALL.md](INSTALL.md), 5). `by: "local models"`: the object models followed it in
