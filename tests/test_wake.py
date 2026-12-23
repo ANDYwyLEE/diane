@@ -757,8 +757,9 @@ def test_an_end_nobody_takes_goes_at_once_and_an_old_one_waits_for_the_digest(tm
     assert end_of(d, ep) and d.session.flush()
     d.session_answers()
     assert len(sent()) == 1
-    ep2 = led.insert("episodes", camera="gate", family="real", status="closed", t_start=1, t_last=2, events=1, looks=1,
-                     severity=3, max_count=1, created=1)
+    t = time.time() - 7300
+    ep2 = led.insert("episodes", camera="gate", family="real", status="closed", t_start=t, t_last=t + 60, events=1,
+                     looks=1, severity=3, max_count=1, created=t)
     assert end_of(d, ep2)
     led.update("asks", asks.by_key(led, asks.key_end(ep2))["id"], created=time.time() - 7200)
     d.session_answers(time.time() + 300)                                     # Diane was down for two hours
