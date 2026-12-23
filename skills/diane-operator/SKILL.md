@@ -98,8 +98,9 @@ says who saw it (`local models`: about 6 s after the event's start, before the o
 `update_of` brings the observer's `verdict`, and `real: false` there means it was not so; `observer`: the verdict
 itself is the first word). Act on the owner's standing orders in your notes ("when the guests come down in the
 morning, tell me"): look at `picture_small`, `sara look ID` for the scene now, and say it once with
-`diane send --channel NAME "..."`; where no order applies, take it in and wait again. Undo what you said if the
-observer's item says it was not so.
+`diane send --channel NAME "..."`; where no order applies, take it in and wait again. Undo what you said or did if
+an item with `update_of` says it was not so: the observer's on what the local models said, or, about ten seconds
+after an early look, the one on the whole event ("taken back").
 
 A first word's picture shows one, the surest; how many are there is read from a sheet of the whole room or the
 episode's picture before saying it.

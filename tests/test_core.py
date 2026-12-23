@@ -1769,7 +1769,7 @@ def early_diane(toml: str = '[watch]\nearly_look_seconds = 3\n'):
     d.notifier = notify.Notifier(None, config.DATA)       # no channel, no first word
     from diane.attention import Attention
     d.attention = Attention(d.ledger)
-    d.seen_at, d.began, d.first_lock, d.first_denied = {}, 0.0, threading.Lock(), {}
+    d.seen_at, d.began, d.first_lock, d.first_denied, d.first_stands = {}, 0.0, threading.Lock(), {}, {}
     d.vision = type("V", (), {"enabled": False, "waiting": lambda self: 0, "in_line": lambda self: 0.0})()   # (no local models: no look again, Diane.look_again)
     return d
 
@@ -2717,6 +2717,99 @@ def test_a_first_word_reaches_the_operators_agent_and_the_observer_says_it_when_
     first = d.first_word("door", g, {"tracks_all": [person], "best": None, "full": full}, 57, None)
     first["thread"].join(5)
     assert first["agent"] is None and first["out"] == {"owner": "sent"} and len(items) == 1
+
+
+def test_a_first_word_is_taken_back_when_the_whole_event_says_otherwise(tmp_path):
+    """The first site's gate, 2026-12-23: a car passed on the road outside, the early look called it "came in", and
+    that went to the operator as the first word. The look at the whole event said ten seconds later that it was no
+    vehicle; nobody was told, and the operator lit the way for it. The rule of that camera even asked for just this
+    (`diane hear --follow changes`: the observer's verdict only when it was not so)."""
+    import threading
+    from types import SimpleNamespace
+    from diane import attention, notify
+    d = early_diane()
+    sent, items = [], []
+
+    class Chat(notify.Channel):
+        chat = "c1"
+
+        def deliver(self, item):
+            sent.append((item.text, item.ref))
+            return [100 + len(sent)]
+
+    class Agent:
+        def submit(self, line, item=None, limit=1500):
+            item["id"] = f"w{len(items) + 1}"
+            items.append((line, item))
+            return True
+    notify.CHANNELS["chat-test"] = Chat
+    try:
+        d.notifier = notify.Notifier({"channels": [{"type": "chat-test", "name": "owner"}], "first_word": [
+            {"cameras": ["gate"], "channels": ["owner", "operator"]}]}, tmp_path, "en")
+    finally:
+        del notify.CHANNELS["chat-test"]
+    d.s.language, d.first_last = "en", {}
+    d.info = lambda cam: {"name": "Gate"}
+    d.over_budget, d.session, d.say_in = lambda: False, Agent(), lambda lines, lang: lines
+    nothing = {"tracks_all": [], "best": None, "full": None}
+    t = time.time() - 20
+
+    def look(real, what, label, ep, going_on=False, t0=t, t1=None, first=None):
+        """A look's verdict in the ledger and what follows it, as Diane.look_at does."""
+        vid = d.ledger.insert("verdicts", event_id=1, camera="gate", model="m", real=int(real), what=what,
+                              episode_id=ep, created=time.time())
+        g = {"t_from": t0, "t_to": t1 or t0 + (6 if going_on else 9), "going_on": going_on}
+        d.first_follow(first, "gate", g, SimpleNamespace(real=real, label=label, what=what, reason="",
+                                                         severity=int(real)), vid, {"id": ep}, nothing, 61)
+        return vid
+
+    def fresh():
+        del sent[:], items[:]
+        d.first_last.clear()
+
+    # 1. the observer's own first word, then its look at the whole event: once, to everybody who got the first word
+    look(True, "vehicle", "a car comes in", 1, going_on=True)
+    assert len(sent) == len(items) == 1
+    vid = look(False, "light_change", "lights on the road", 2)
+    line, item = items[1]
+    assert "taken back. The observer's look at the whole event: not real, light_change: lights on the road" in line
+    assert item["update_of"] == "w1" and item["verdict"]["real"] is False and item["look_id"] == vid
+    assert [x[0] for x in sent] == ["Gate: a car comes in", "Looked closer: not that. lights on the road"]
+    assert "gate" not in d.first_denied, "the local models said nothing wrong: the next car has its first word"
+    look(False, "light_change", "lights on the road", 2)
+    assert len(sent) == len(items) == 2
+
+    # 2. the local models' first word, which the early look bore out
+    fresh()
+    track = {"name": "car", "frames": 30, "conf": 0.9, "first": [0.1, 0.2, 0.1, 0.4], "last": [0.5, 0.2, 0.1, 0.4],
+             "moved": 0.4, "alive": True}
+    first = d.first_word("gate", {"t_from": t, "t_to": t + 6, "going_on": True},
+                         {"tracks_all": [track], "best": None, "full": None}, 62, None)
+    look(True, "vehicle", "a car comes in", 3, going_on=True, first=first)
+    look(True, "cat_or_dog", "a big dog", 3)
+    assert [i["update_of"] for _, i in items] == [None, "w1", "w1"]
+    assert items[2][1]["verdict"]["what"] == "cat_or_dog" and sent[-1][0] == "a big dog"
+
+    # 3. nothing is taken back by a look that agrees, by one that sees who got out of the car, by another look while
+    #    the event goes on, or by the look at a later event
+    for n, (real, what, k) in enumerate(((True, "vehicle", {}), (True, "person", {}),
+                                         (False, "light_change", {"going_on": True}),
+                                         (False, "light_change", {"t0": t + 12})), 10):
+        fresh()
+        d.first_stands.clear()
+        look(True, "vehicle", "a car comes in", n, going_on=True)
+        look(real, what, "x", n, **k)
+        assert not any("taken back" in line for line, _ in items), (real, what, k)
+
+    # 4. the operator's own rule: only when it was not so (changes), or never
+    d.notifier.first = []
+    for follow, told in (("changes", 2), ("never", 1)):
+        fresh()
+        rule = attention.add(d.ledger, "hear", ["gate"], ["vehicle"], follow=follow)
+        look(True, "vehicle", "a car comes in", 20 + told, going_on=True)
+        look(False, "light_change", "lights on the road", 30 + told)
+        assert len(items) == told and not sent, follow
+        attention.drop(d.ledger, rule["id"])
 
 
 def test_the_operators_own_rules_turn_what_reaches_it(tmp_path):

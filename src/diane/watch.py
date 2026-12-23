@@ -159,6 +159,7 @@ class Diane:
         self.first_last: dict[str, float] = {}      # camera -> when its last first word went
         self.first_denied: dict[str, float] = {}    # camera -> when the observer took one back or could not check it
         self.first_lock = threading.Lock()
+        self.first_stands: dict[str, dict] = {}     # camera -> its last first word that the observer bore out
         self.attention = attention.Attention(self.ledger)   # what the operator set itself to hear (diane hear)
         self.started = time.time()
         self.pending_lock = threading.Lock()
@@ -1297,6 +1298,8 @@ class Diane:
         verdict is the first word when it is real, of a kind a rule names, and the first of that kind in its
         episode (Diane.first_by_observer). Never raises: the look is done by now."""
         try:
+            if v is not None:
+                self.first_taken_back(cam, g, v, vid, ep)
             if first is not None:
                 self._first_follow(first, cam, g, v, vid, ep, waits)
             elif v is not None and ep is not None:
@@ -1304,10 +1307,38 @@ class Diane:
         except Exception as e:
             log.exception("first word %s: what follows it: %s", cam, e)
 
+    def stands(self, first: dict, cam: str, g: dict) -> None:
+        """A first word the observer bore out while its event goes on is kept for the look at the whole event."""
+        if g.get("going_on"):
+            first["t_from"] = g["t_from"]
+            with self.first_lock:
+                self.first_stands[cam] = first
+
+    def first_taken_back(self, cam: str, g: dict, v, vid: int | None, ep: dict | None) -> None:
+        """A first word that the observer's early look bore out (or was), and the look at the whole event does not:
+        told to whoever got it, once, as when the observer takes back what the local models said. At the first site
+        a car that passed on the road outside was "came in" at the early look; ten seconds later the look at the
+        whole event said that it was no vehicle, nobody was told, and the operator lit the way for it seven seconds
+        after that. Rare: 3 of 422 early looks with a person or a vehicle in two and a half days. A vehicle where a
+        person was said, or the other way round, takes nothing back: somebody gets out of a car."""
+        with self.first_lock:
+            first = self.first_stands.get(cam)
+            if first is None or g.get("going_on") or not g["t_from"] - 0.01 <= first["t_from"] <= g["t_to"]:
+                return
+            del self.first_stands[cam]                # the whole event is judged: this is the last word on it
+        if not v.real or v.what not in notify.FIRST_KINDS:
+            self._first_follow(first, cam, g, v, vid, ep, whole=True)
+
     def _first_follow(self, first: dict, cam: str, g: dict, v, vid: int | None, ep: dict | None,
-                      waits: bool = False) -> None:
-        if v is None or not v.real or v.what != first["kind"]:
+                      waits: bool = False, whole: bool = False) -> None:
+        """whole: v is of the look at the whole event, after one that bore the first word out (first_taken_back):
+        nothing against the camera's next first word."""
+        if whole:
+            pass
+        elif v is None or not v.real or v.what != first["kind"]:
             self.first_denied[cam] = time.time()
+        else:
+            self.stands(first, cam, g)
         first["thread"].join(60)
         names = [n for n, out in first["out"].items() if out == "sent"]
         follow = (first.get("att") or {}).get("follow", "always")
@@ -1317,7 +1348,8 @@ class Diane:
                                               "reason": getattr(v, "reason", ""), "severity": int(v.severity)}
             line = ("the observer cannot be reached; it looks when it can." if waits else
                     "the observer could not look." if v is None else
-                    f"the observer: {'real' if v.real else 'not real'}, {v.what}: {v.label}"
+                    ("taken back. The observer's look at the whole event: " if whole else "the observer: ")
+                    + f"{'real' if v.real else 'not real'}, {v.what}: {v.label}"
                     + (f" (look {vid}, episode {ep['id']})." if ep else "."))
             self.first_to_agent(
                 f"first word {cam}, {first['kind']}: {line} Nothing is asked.",
@@ -1374,32 +1406,39 @@ class Diane:
         best = (vis.get("best") or {}).get("path")
         picture = best if best and Path(best).exists() else str(vis["full"]) if vis.get("full") else None
         after = now - g["t_from"]
-        out = {}
+        first = {"kind": v.what, "names": people, "lead": lead, "out": {}, "agent": None, "att": att}
 
         def tell_people():
             place, site = self.place(cam), self.s.language
             said = {lang: f"{place}: {label}" for lang, label in self.labels(people, v.label).items()}
-            out.update(self.notifier.send_only(people, notify.Item(
+            first["out"].update(self.notifier.send_only(people, notify.Item(
                 kind="first", camera=cam, title=said[site], text=said[site], said=True, severity=int(v.severity),
                 t_start=g["t_from"], t_end=g["t_to"], what=[v.what], picture=picture,
                 texts={lang: {"title": t, "text": t} for lang, t in said.items()},
                 ref={"episode": ep["id"], "look": vid, "camera": cam, "first": lead})) or {})
-        told = threading.Thread(target=tell_people, name="first-word-people", daemon=True) if people else None
-        if told is not None:          # beside the agent's item: that one waits for the site's word (sitetools.context)
-            told.start()
-        if agent:
-            usual = self.usual_here(cam, v.what)
-            self.first_to_agent(
-                f"first word: {cam}: {v.what}, by the observer ({after:.0f} s after the event's start): {v.label} "
-                f"(look {vid}, episode {ep['id']})." + (f" Picture: {picture}." if picture else "")
-                + self.usual_words(usual) + self.att_words(att) + " Nothing is asked.",
-                wake.first_item(cam, self.info(cam), g["t_from"], v.what, "observer", after, picture, lead,
-                                {"real": True, "what": v.what, "label": v.label, "reason": getattr(v, "reason", ""),
-                                 "severity": int(v.severity)}, vid, ep["id"], att=att, usual=usual))
-        if told is not None:
-            told.join()
-        log.info("first word %s: %s by the observer, %.1f s after the start: %s%s", cam, v.what, after, out or "",
-                 " operator" if agent else "")
+
+        def send():
+            told = threading.Thread(target=tell_people, name="first-word-people", daemon=True) if people else None
+            if told is not None:      # beside the agent's item: that one waits for the site's word (sitetools.context)
+                told.start()
+            if agent:
+                usual = self.usual_here(cam, v.what)
+                first["agent"] = self.first_to_agent(
+                    f"first word: {cam}: {v.what}, by the observer ({after:.0f} s after the event's start): {v.label} "
+                    f"(look {vid}, episode {ep['id']})." + (f" Picture: {picture}." if picture else "")
+                    + self.usual_words(usual) + self.att_words(att) + " Nothing is asked.",
+                    wake.first_item(cam, self.info(cam), g["t_from"], v.what, "observer", after, picture, lead,
+                                    {"real": True, "what": v.what, "label": v.label,
+                                     "reason": getattr(v, "reason", ""), "severity": int(v.severity)},
+                                    vid, ep["id"], att=att, usual=usual))
+            if told is not None:
+                told.join()
+            log.info("first word %s: %s by the observer, %.1f s after the start: %s%s", cam, v.what, after,
+                     first["out"] or "", " operator" if agent else "")
+        first["thread"] = threading.Thread(target=send, name="first-word", daemon=True)
+        first["thread"].start()
+        self.stands(first, cam, g)    # (a look at the whole event that ends meanwhile waits for this thread)
+        first["thread"].join()
 
     def say_in(self, lines: list[str], lang: str) -> list[str] | None:
         """lines in lang, by the operator's model, by the observer's when it cannot; None when neither could."""

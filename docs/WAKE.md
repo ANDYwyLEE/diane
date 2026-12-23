@@ -162,7 +162,9 @@ reported it). The first is the rule that made the wake;
   `operator` among its channels ([INSTALL.md](INSTALL.md), 5). `by: "local models"`: the object models followed it in
   the event's clip and the observer has not looked yet (about 6 s after the event's start with the early look); a
   second wake with `update_of` then brings the observer's `verdict` (`real: false`: it was not so). `by: "observer"`
-  without `update_of`: the local models were not sure and the observer's verdict is the first word. Once per kind in
+  without `update_of`: the local models were not sure and the observer's verdict is the first word. Either may have
+  come from the early look, while the event went on: when the look at the whole event then says that it was not so,
+  one more wake with `update_of` says that (`by: "observer"`, `real: false` or another `what`). Once per kind in
   a real episode. Nothing is asked: what to do is the agent's, by the owner's standing orders ("tell me when the
   guests come down in the morning"); `picture` is the moment, `sara look ID` the scene now.
 - **`site_event`**: something another eye of the site saw, told by a feed of the site's own (a detector at the
