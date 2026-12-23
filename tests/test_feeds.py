@@ -76,7 +76,7 @@ if n >= 2:
 ''')
     feeds = sitetools.feeds()
     assert feeds == {"gate": {"run": [sys.executable, "-u", "feed.py"], "about": "the gate's own detector",
-                              "timeout": 30.0, "camera": "drive"}}
+                              "timeout": 30.0, "camera": "drive", "keep_days": None}}
     got, stop = [], threading.Event()
     t = threading.Thread(target=sitetools.follow_feed, daemon=True, args=(
         "gate", feeds["gate"], stop, got.append, lambda: (got[-1]["t"], got[-1]["id"]) if got else (None, None),
@@ -139,6 +139,38 @@ def test_an_event_of_a_feed_is_kept_and_told_unless_the_operator_holds_it_back(t
         ("a car came in", True), ("a van came in", False), ("a person walks in", True)]
     out = diane_cmd("now").stdout
     assert "from the site's feeds:" in out and "gate: drive: a van came in (not told)" in out
+
+
+def test_what_a_feed_says_is_forgotten_after_its_keep_days(tmp_path):
+    """The staff's group chat as a feed: its words stay a week. The event's id and time stay, so that it is not told
+    again; another feed's events and items stay whole."""
+    from diane import config, sitetools
+    from diane.ledger import Ledger
+    folder = site(tmp_path, "", 'keep_days = 7\n[feeds.bell]\nrun = "bell"\n')
+    assert {n: f["keep_days"] for n, f in sitetools.feeds().items()} == {"gate": 7, "bell": None}
+    led, now = Ledger(), time.time()
+    items = config.DATA / "items"
+    items.mkdir()
+    for n, (feed, days) in enumerate([("gate", 8), ("gate", 6), ("bell", 8)]):
+        led.insert("site_events", feed=feed, ext_id=f"e{n}", t=now - days * 86400, camera="drive", what="other",
+                   moment="start", text=f"unmistakable words {n}", data='{"from": "somebody"}', told=1, created=now)
+        f = items / f"{n}-w.json"
+        f.write_text(json.dumps({"feed": feed, "text": "words"}), encoding="utf-8")
+        os.utime(f, (now - days * 86400,) * 2)
+    (items / "9-broken.json").write_text("[1", encoding="utf-8")
+    os.utime(items / "9-broken.json", (1e9, 1e9))
+    assert sitetools.forget(led, now) == 1 and sitetools.forget(led, now) == 0
+    rows = led.q("SELECT ext_id, text, data FROM site_events ORDER BY id")
+    assert [(r["ext_id"], r["text"], r["data"] == "{}") for r in rows] == [
+        ("e0", "", True), ("e1", "unmistakable words 1", False), ("e2", "unmistakable words 2", False)]
+    assert sorted(f.name for f in items.glob("*.json")) == ["1-w.json", "2-w.json", "9-broken.json"]
+    led.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    raw = (config.DATA / "ledger.sqlite3").read_bytes()
+    assert b"unmistakable words 0" not in raw and b"unmistakable words 1" in raw, "gone from the file too"
+    for bad in ("0", "-1", '"week"', "true"):
+        (folder / "site.toml").write_text(f'[feeds.gate]\nrun = "x"\nkeep_days = {bad}\n', encoding="utf-8")
+        with pytest.raises(ValueError, match="keep_days"):
+            sitetools.feeds()
 
 
 def test_diane_site_names_the_feeds_and_a_running_diane_follows_them(tmp_path):

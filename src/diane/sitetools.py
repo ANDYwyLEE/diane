@@ -21,6 +21,7 @@ A site also has other eyes than its cameras (a detector of its own at the gate, 
     run = ["python3", "gate_feed.py"]   # a program that runs for as long as Diane runs
     about = "the gate's own detector: vehicles and people with their direction"
     camera = "gate"                     # the camera its events belong to (default: the feed's name)
+    keep_days = 7                       # what its events say is forgotten after so many days (default: kept)
 
 `diane run` starts the program in the site's folder and reads its output, one JSON object per line:
 
@@ -36,7 +37,10 @@ after a pause that grows from 5 s to 5 min.
 
 Each event is kept in the ledger (`site_events`) and told to the operator's agent at once as an item of kind
 `site_event` (docs/WAKE.md), unless a rule of the agent's own holds it back (`diane quiet`, a pace) or it is older
-than ten minutes; what the agent expects (`diane expect`) comes through. `diane now` shows the last ones.
+than ten minutes; what the agent expects (`diane expect`) comes through. `diane now` shows the last ones. A feed
+that brings people's words or names has a `keep_days`: after it the event's text and data are taken out of the
+ledger (when it was and its id stay, so that it is not told again) and its item's file is deleted. What the agent
+has read stays in the agent's own conversation record, and in the backups the machine makes: those are not Diane's.
 
 What the agent does with an item often depends on something only the site knows at that moment (is it dark, is the
 room's lamp on). A **context** puts it into the item, so that the agent does not have to ask first:
@@ -98,6 +102,11 @@ def _tables(key: str) -> dict[str, dict]:
         out[str(name)] = {"run": list(run), "about": str(t.get("about") or "").strip(),
                           "timeout": float(t.get("timeout") or (CONTEXT_TIMEOUT_S if key == "context" else TIMEOUT_S)),
                           "camera": str(t.get("camera") or name)}
+        if key == "feeds":
+            keep = t.get("keep_days")
+            if keep is not None and (isinstance(keep, bool) or not isinstance(keep, (int, float)) or keep <= 0):
+                raise ValueError(f"{f}: [feeds.{name}] keep_days is a number of days above 0")
+            out[str(name)]["keep_days"] = keep
         if key == "context":
             cams, items = t.get("cameras") or [], t.get("items") or list(CONTEXT_ITEMS)
             if (not isinstance(cams, list) or not cams or not isinstance(items, list)
@@ -157,6 +166,29 @@ def context(camera: str, kind: str) -> dict[str, dict]:
             else f"its answer is longer than {CONTEXT_MAX} characters" if len(text) > CONTEXT_MAX
             else f"it printed no JSON object (exit {code})")}
     return out
+
+
+def forget(ledger, now: float | None = None) -> int:
+    """What the events of a feed with `keep_days` say, once they are older than that: their text and data out of the
+    ledger, their items' files deleted. How many events were emptied. ValueError when the site's file cannot be read."""
+    now, n = time.time() if now is None else now, 0
+    for name, spec in feeds().items():
+        if spec["keep_days"] is None:
+            continue
+        limit = now - spec["keep_days"] * 86400
+        with ledger.lock:
+            ledger.db.execute("PRAGMA secure_delete=ON")        # (the freed bytes are overwritten in the file too)
+            n += ledger.db.execute("UPDATE site_events SET text='', data='{}' WHERE feed=? AND t<? AND "
+                                   "(text<>'' OR data<>'{}')", (name, limit)).rowcount
+        for f in (config.DATA / "items").glob("*.json"):
+            try:
+                if f.stat().st_mtime < limit and json.loads(f.read_text(encoding="utf-8")).get("feed") == name:
+                    f.unlink()
+            except (OSError, ValueError, AttributeError):
+                pass
+    if n:
+        log.info("%d events of the site's feeds forgotten (keep_days)", n)
+    return n
 
 
 def _keep(name: str, args: list[str], code: int, t0: float) -> None:

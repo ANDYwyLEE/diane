@@ -149,6 +149,7 @@ class Diane:
                                         self.s.language, writer=None if dry else self.morning_words)
         self.notifier.fallen = self.fallen
         self.pruned_day = ""
+        self.forgot = 0.0               # when the feeds' old events were last looked through (sitetools.forget)
         self.announced: dict[int, dict] = {}  # episodes told at their second look: severity, message, urgent, t
         self.pending: dict[str, list[dict]] = defaultdict(list)   # camera -> events waiting to be looked at
         self.told: dict[str, list[tuple[float, set, int]]] = defaultdict(list)  # camera -> (when, kinds, severity) sent
@@ -2258,6 +2259,9 @@ class Diane:
                 if today != self.pruned_day:
                     self.pruned_day = today
                     media.prune()
+                if time.time() - self.forgot > 3600:
+                    self.forgot = time.time()
+                    sitetools.forget(self.ledger)
             except Exception as e:
                 log.exception("closer: %s", e)
 

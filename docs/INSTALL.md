@@ -471,6 +471,7 @@ The owner says it in the chat; a model writes it down:
   run = ["python3", "gate_feed.py"]     # runs for as long as Diane runs; started again when it ends
   about = "the gate's own detector: vehicles and people with their direction"
   camera = "gate"                       # the camera its events belong to (default: the feed's name)
+  keep_days = 7                         # what its events say is forgotten after so many days (default: kept)
   ```
 
   The program prints one JSON object per line: `{"text": "a car came in", "what": "vehicle", "t": 1766275200.5,
@@ -478,7 +479,10 @@ The owner says it in the chat; a model writes it down:
   holds from this feed is dropped; `DIANE_FEED_SINCE` and `DIANE_FEED_LAST_ID` in its environment are the moment
   and the id of the newest event Diane holds from it). Each event is kept in the ledger and reaches the operator's agent at once as an item of kind
   `site_event` ([WAKE.md](WAKE.md)), under the agent's own rules of that camera (`diane quiet`, a pace,
-  `diane expect`). `diane site` lists the feeds; `diane now` shows what they told lately.
+  `diane expect`). `diane site` lists the feeds; `diane now` shows what they told lately. Give a feed that brings
+  people's words or names a `keep_days`: after it Diane empties the event's text and data in the ledger and deletes
+  its item's file. Two places are not Diane's and keep what was told longer: the agent's own conversation record
+  (Claude Code's, in `~/.claude/projects`) and the backups of the machine.
 - **What the site knows at the moment of an item** (is it dark, is the room's lamp on): where the operator's next
   step depends on it, a context puts it into the item, and the operator does not have to ask first:
 
