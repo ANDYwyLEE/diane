@@ -42,7 +42,10 @@ Rules:
   what=nothing_visible or the false cause you can see, severity 0).
 - Night pictures are grey (infrared); a thing can be small and blurred: say what it most likely is and lower your
   confidence rather than guessing boldly.
-- Count what you can see (count). Name animals as precisely as the pictures allow.
+- Count the different ones you can see, in all the pictures together (count). Who is far away in one still and close
+  before the camera in another (large, blurred, dark against the light), or goes out and comes back, is one: count a
+  second only when one still shows both, or when their clothes or hair plainly differ. Name animals as precisely as
+  the pictures allow.
 - The local object models' findings (given as text) are hints, not facts: they find many real things, but at night
   they give wrong names (a cat called "rat", a planter called "potted plant", fixed objects called "toilet") and boxes
   over the whole picture. A track that moved, or one that stayed where it was and stirred (the picture changed

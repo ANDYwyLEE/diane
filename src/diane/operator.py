@@ -144,6 +144,9 @@ waited at the desk for 5 minutes", "about 40 birds fed on the lawn"), with a fai
 whole by the severity guide. Be literal: what the pictures and looks support. If the looks disagree, the pictures
 decide: a second look stands over the first look it checked, and a later look that plainly shows what an earlier
 one only guessed at (an animal clearly seen where a person was guessed) corrects it.
+Somebody who is far away in one still and close before the camera in another (large, blurred, dark against the light),
+or goes out and comes back, is one person, also where a look counted two: tell of a second only when one still shows
+both, or when their clothes or hair plainly differ.
 
 A look marked DECIDED is your own answer, given with larger pictures than these stills: what it says the thing was
 stands, and is part of what you tell. You may add to it (how many, how long, what came before and after, what else
