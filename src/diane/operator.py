@@ -18,6 +18,7 @@ from .observer import _image, pictures_dir
 
 OWN_LINES = 12            # what the operator said to the people itself: this many of the newest messages at most
 OWN_CHARS = 400           # and this much of each
+LOOKS_TOLD = 30           # an episode's end is written from this many of its looks at most
 
 
 class Region(BaseModel):
@@ -190,6 +191,24 @@ kept behind, a door). An ignore list that would hide real events is worse than f
 change nothing (give the current values back) and say so in reason.
 Write summary in the language the site's notes name.
 """
+
+
+def looks_told(looks: list, decided=(), most: int = LOOKS_TOLD) -> list:
+    """The looks a long episode's end is written from, in their order: the operator's own decisions, the look with the
+    highest severity and the one with the highest count, the first, the last ten, the second looks, and the rest spread
+    evenly over the time. The newest thirty alone told a breakfast of an hour, four at the table in its first half, as
+    "two or three guests" (12-23)."""
+    if len(looks) <= most:
+        return list(looks)
+    n = range(len(looks))
+    first = [i for i in reversed(n) if looks[i]["id"] in decided]
+    first += [max(n, key=lambda i: (looks[i]["severity"] or 0, looks[i]["count"] or 0)),
+              max(n, key=lambda i: looks[i]["count"] or 0), 0, *reversed(n[-10:])]
+    first += [i for i in reversed(n) if looks[i]["i_severity"] is not None]
+    keep = set(list(dict.fromkeys(first))[:most])
+    rest, room = [i for i in n if i not in keep], most - len(keep)
+    keep.update(rest[(2 * k + 1) * len(rest) // (2 * room)] for k in range(room))
+    return [looks[i] for i in sorted(keep)]
 
 
 def own_words(said: list[tuple[float, str]] | None) -> list[str]:
@@ -372,8 +391,12 @@ class Operator:
             *(["What to know about this camera:", pc["instructions"]] if pc.get("instructions") else []),
             "", "The observer's looks (number, time, label, what, count, severity, confidence, reason):",
         ]
-        shown = looks[-30:]
         mine = self.decided(ep["id"])
+        shown = looks_told(looks, mine)
+        if len(shown) < len(looks):
+            most = max(looks, key=lambda v: v["count"] or 0)
+            lines.append(f"({len(shown)} of the {len(looks)} looks, spread over the whole episode; the highest count "
+                         f"in one look: {most['count']}, at {time.strftime('%H:%M:%S', time.localtime(most['t_from']))})")
         for n, v in enumerate(shown, 1):
             lines.append(f"{n}. {time.strftime('%H:%M:%S', time.localtime(v['t_from']))} {v['label']} {v['what']} "
                          f"n{v['count']} s{v['severity']} c{v['confidence']:.2f} {v['reason']}"
@@ -384,9 +407,11 @@ class Operator:
         content: list = [{"type": "text", "text": "\n".join(lines)}]
         sheet = pictures_dir(cam, ep["t_start"]) / f"ep{ep['id']}-sheet.jpg"
         try:
-            sara.look_sheet(cam, ep["t_start"] - 2, ep["t_last"] + 2, sheet, tiles=9)
-            content += [{"type": "text", "text": "Stills across the whole episode, row by row, each with its time:"},
-                        _image(sheet)]
+            begin = sara.episode_sheet(cam, ep["t_start"] - 2, ep["t_last"] + 2, sheet)
+            what = ("Stills across the whole episode" if begin < ep["t_start"] else
+                    f"Stills from {time.strftime('%H:%M', time.localtime(begin))} to the end (the camera's memory goes "
+                    "back no further: what was before stands in the looks alone)")
+            content += [{"type": "text", "text": f"{what}, row by row, each with its time:"}, _image(sheet)]
         except sara.SaraError:
             sheet = None
         best = max(looks, key=lambda v: (v["severity"], v["count"] or 0), default=None)

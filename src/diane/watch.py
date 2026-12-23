@@ -1820,7 +1820,7 @@ class Diane:
         if not sheet and not kept.get("sheet"):
             out = pictures_dir(ep["camera"], ep["t_start"]) / f"ep{ep['id']}-sheet.jpg"
             try:
-                sara.look_sheet(ep["camera"], ep["t_start"] - 2, ep["t_last"] + 2, out, tiles=9)
+                sara.episode_sheet(ep["camera"], ep["t_start"] - 2, ep["t_last"] + 2, out)
                 sheet = str(out)
             except sara.SaraError as e:
                 log.info("episode %s: no sheet for the agent (%s)", ep["id"], e.code)

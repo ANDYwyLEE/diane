@@ -1120,6 +1120,57 @@ def test_an_episode_of_an_early_look_alone_is_false_when_the_whole_event_is(tmp_
     assert eps.taken_back("gate", whole(t, t + 9), "x") is None
 
 
+def test_the_end_of_a_long_episode_is_written_from_looks_of_all_of_it(tmp_path, monkeypatch):
+    """A breakfast of an hour, 53 looks, four people at the table in its first half: the end was written from the
+    newest thirty looks and said "two or three guests" (12-23)."""
+    from diane import sara
+    from diane.operator import EpisodeSummary, looks_told
+    answer = EpisodeSummary(label="Guests at breakfast", count=4, severity=1, report="Breakfast.", notify_now=False,
+                            adds=False, message="", best_look=2, against="")
+    op, model = _operator(answer, monkeypatch)
+    t = 1797564000.0
+    ids = [_look(op.ledger, 504, t + 60 * i, "person", "guests", 1) for i in range(53)]
+    for i in range(53):
+        op.ledger.db.execute("UPDATE verdicts SET count=? WHERE id=?", (4 if 8 <= i < 14 else 2, ids[i]))
+    ep = {"id": 504, "camera": "restaurant", "t_start": t, "t_last": t + 3200, "events": 170, "looks": 53, "seen": set()}
+    out, _, _ = op.tell(ep, {"name": "Restaurant"})
+    text = model.seen[-1][1]
+    looks = [ln for ln in text.splitlines() if " guests person n" in ln]
+    assert len(looks) == 30 and sum(" n4 " in ln for ln in looks) >= 2
+    assert "30 of the 53 looks" in text and "the highest count in one look: 4, at " in text
+    shown = looks_told(op.ledger.q("SELECT id, count, severity, NULL AS i_severity FROM verdicts ORDER BY id"))
+    assert out.best_look == shown[1]["id"]                      # the number is that of the list the model was given
+
+    # the stills: Sara's memory no longer reaches the beginning
+    asked = []
+
+    def sheet(camera, t_from, t_to, path, tiles=6, width=1280):
+        asked.append((t_from, t_to))
+        if t_from < t + 1400:
+            raise sara.SaraError("not_held", "not in memory", t + 1400)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"jpeg")
+        return {}
+    monkeypatch.setattr(sara, "look_sheet", sheet)
+    _, _, kept = op.tell(ep, {"name": "Restaurant"})
+    text = model.seen[-1][1]
+    assert kept and asked == [(t - 2, t + 3202), (t + 1405, t + 3202)]
+    assert f"Stills from {time.strftime('%H:%M', time.localtime(t + 1405))} to the end" in text
+    assert "Stills across the whole episode" not in text
+    with pytest.raises(sara.SaraError):                         # all of it is out of the memory
+        sara.episode_sheet("restaurant", t, t + 1300, tmp_path / "x.jpg")
+
+    # what must stand in the list whatever its place: a decision, a second look, the most severe, both ends
+    rows = [{"id": i, "count": 1, "severity": 1, "i_severity": None} for i in range(200)]
+    rows[40]["severity"], rows[55]["count"], rows[61]["i_severity"] = 3, 9, 2
+    got = [v["id"] for v in looks_told(rows, {33: "a cat"})]
+    assert len(got) == len(set(got)) == 30 and got == sorted(got)
+    assert {0, 33, 40, 55, 61, *range(190, 200)} <= set(got)
+    assert max(b - a for a, b in zip(got, got[1:])) <= 24       # no long stretch is left out
+    assert len(looks_told(rows, {i: "" for i in range(100)})) == 30
+    assert looks_told(rows[:30]) == rows[:30]
+
+
 def test_what_the_operators_agent_decided_stands_in_what_is_told_of_the_episode(tmp_path, monkeypatch):
     """The agent decided "a fox" from the look's own pictures; the episode's end, from small dark stills and another
     look that guessed a marten, told people "it was not a fox after all" (12-22), as a correction of a word that still

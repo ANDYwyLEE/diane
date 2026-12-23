@@ -11,10 +11,11 @@ from . import config
 
 
 class SaraError(Exception):
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, held_from: float | None = None):
         super().__init__(f"{code}: {message}")
         self.code = code
         self.message = message
+        self.held_from = held_from              # not_held: the moment the camera's memory begins
 
 
 def _lines(out: str) -> list[dict]:
@@ -32,7 +33,8 @@ def run(args: list[str], timeout: float = 60) -> list[dict]:
     rows = _lines(p.stdout)
     for r in rows:
         if r.get("ok") is False:
-            raise SaraError(r.get("error", "failed"), r.get("message", ""))
+            raise SaraError(r.get("error", "failed"), r.get("message", ""),
+                            ((r.get("held") or {}).get("from") or {}).get("t"))
     if p.returncode != 0 and not rows:
         raise SaraError("failed", (p.stderr or p.stdout).strip()[-400:])
     return rows
@@ -120,6 +122,20 @@ def so_far(camera: str, t_from: float) -> dict | None:
 def look_sheet(camera: str, t_from: float, t_to: float, path: Path, tiles: int = 6, width: int = 1280) -> dict:
     return run(["look", camera, "--from", f"{t_from:.3f}", "--to", f"{t_to:.3f}", "--tiles", str(tiles),
                 "--width", str(width), "-o", str(path)])[0]
+
+
+def episode_sheet(camera: str, t_from: float, t_to: float, path: Path, tiles: int = 9) -> float:
+    """The sheet across a whole episode; the moment it begins. An episode that began before the camera's memory has
+    the stills of what the memory still holds (12-23: 12 of 14 episodes longer than it had been told without any)."""
+    try:
+        look_sheet(camera, t_from, t_to, path, tiles=tiles)
+        return t_from
+    except SaraError as e:
+        begin = (e.held_from or 0) + 5          # the memory moves on while the second call is made
+        if e.code != "not_held" or not t_from < begin < t_to - 5:
+            raise
+    look_sheet(camera, begin, t_to, path, tiles=tiles)
+    return begin
 
 
 def look_still(camera: str, at: float | str, path: Path, zoom: str | None = None, width: int = 1280) -> dict:
