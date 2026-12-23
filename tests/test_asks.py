@@ -77,7 +77,7 @@ def test_threads_race_the_fallback_and_two_operator_answers_many_rounds(tmp_path
 
 
 RACER = r"""
-import json, sys, time
+import json, os, sys, time
 from diane import asks, config
 from diane.ledger import Ledger
 who, first, last, out, go = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4], float(sys.argv[5])
@@ -93,7 +93,7 @@ for aid in range(first, last + 1):
         iid = asks.answer_look(led, aid, token, who, dict(camera="gate", verdict_id=r["look"], confirmed=1,
                                severity=2, label=who, created=time.time()), {"what": who})
     elif asks.sending(led, aid, token):                     # a chat answer: the mark, the send, the end
-        with open(out, "a") as f:
+        with open(f"{out}.{os.getpid()}", "a") as f:        # a file of its own: Windows loses lines of a shared one
             f.write(json.dumps({"ask": aid, "who": who}) + "\n")
         asks.finish(led, aid, token, who, {"what": "hello", "to": "owner"})
 """
@@ -120,7 +120,7 @@ def test_processes_race_on_looks_and_chat_messages_many_rounds(tmp_path):
         assert p.wait(60) == 0
     per = led.q("SELECT verdict_id, COUNT(*) FROM incidents GROUP BY verdict_id")
     assert len(per) == 150 and all(n == 1 for _, n in per)
-    sends = [json.loads(ln)["ask"] for ln in sent.read_text().splitlines()]
+    sends = [json.loads(ln)["ask"] for f in tmp_path.glob("sent.jsonl.*") for ln in f.read_text().splitlines()]
     assert len(sends) == 150 and len(set(sends)) == 150
     assert led.q("SELECT COUNT(*) FROM asks WHERE done IS NULL")[0][0] == 0
     print("winners:", {r[0]: r[1] for r in led.q("SELECT answered_by, COUNT(*) FROM asks GROUP BY answered_by")})
