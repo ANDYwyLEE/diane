@@ -2086,6 +2086,18 @@ def test_the_operator_hears_that_the_looks_are_behind(monkeypatch, caplog):
     d.looks_behind(now + 100)
     d.looks_behind(now + 120)
     assert len(said) == 2 and "in time again" in said[1] and d.behind is None
+    # a long event whose early look has spoken may wait; one that joined its group and had no look may not
+    long = d.ledger.add_event("hall", {"kind": "motion", "after_early": a}, "queued")
+    d.ledger.update("events", long, received=now - 400, group_id=long)
+    d.looks_behind(now)
+    assert d.behind is None
+    more = d.ledger.add_event("hall", {"kind": "motion"}, "merged")
+    d.ledger.update("events", more, received=now - 300, group_id=long)
+    d.looks_behind(now)
+    assert d.behind["since"] == now - 300
+    d.ledger.update("events", long, status="triaged")
+    d.looks_behind(now)
+    assert d.behind is None and len(said) == 2
     assert "the looks are in time again" in caplog.text
 
 

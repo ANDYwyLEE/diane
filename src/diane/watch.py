@@ -2271,10 +2271,14 @@ class Diane:
         """Tells the operator's agent when events wait BEHIND_S or longer for their look, and when they no longer do.
         Diane's silence means that nothing happened, and it did not on a morning when another program of the owner's
         took the first site's GPUs: the looks came 20 s late, then 60, then not at all for all cameras but one, and
-        nobody knew for an hour. Told at the second time in a row (the machine may just have slept)."""
+        nobody knew for an hour. Told at the second time in a row (the machine may just have slept). An event that its
+        early look has seen does not count: the look at the whole of a long one may take minutes on a busy computer
+        while every new event is looked at in time (that same morning: one waited 243 s, the others 12 to 31)."""
         now = time.time() if now is None else now
-        n, oldest = self.ledger.q("SELECT COUNT(*), MIN(received) FROM events WHERE status='queued' AND "
-                                  "id > (SELECT MAX(id) FROM events) - ?", (BEHIND_ROWS,))[0]
+        n, oldest = self.ledger.q(
+            "SELECT COUNT(*), MIN(received) FROM events e WHERE id > (SELECT MAX(id) FROM events) - ? AND "
+            "(status='queued' OR (status='merged' AND (SELECT status FROM events WHERE id=e.group_id)='queued')) AND "
+            "COALESCE(raw, '') NOT LIKE '%\"after_early\"%'", (BEHIND_ROWS,))[0]
         waits = now - oldest if n and oldest else 0.0
         hm = lambda t: time.strftime("%H:%M", time.localtime(t))
         if waits >= BEHIND_S:
