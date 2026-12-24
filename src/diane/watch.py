@@ -2298,13 +2298,20 @@ class Diane:
                     self.session.submit(f"[Diane] the looks are in time again: they were behind from {hm(since)} to "
                                         f"{hm(now)}. Nothing is asked.")
 
+    def behind_watch(self) -> None:
+        """A thread of its own: the closer's waits for the operator's model at each episode's end, and "in time again"
+        came minutes late there."""
+        while not self.stop.wait(20):
+            try:
+                self.looks_behind()
+            except Exception as e:
+                log.exception("looks behind: %s", e)
+
     def closer(self) -> None:
         while not self.stop.wait(20):
             self.close_over()
             self.storms()
             try:
-                if not self.dry:
-                    self.looks_behind()
                 self.attention_over()
                 if self.session is not None:
                     self.session.maybe_compact()                # every turn re-reads the whole context
@@ -2620,6 +2627,7 @@ class Diane:
             threads.append(threading.Thread(target=self.outage.run, name="outage", daemon=True))
             threads.append(threading.Thread(target=self.stood.missed, name="standstill", daemon=True))
             threads.append(threading.Thread(target=self.reminder, name="reminders", daemon=True))
+            threads.append(threading.Thread(target=self.behind_watch, name="behind", daemon=True))
         if self.s.ground and not self.dry:
             if self.vision.enabled:
                 threads += [threading.Thread(target=self.ground_watch, args=(c, g), name=f"ground-{c}", daemon=True)
