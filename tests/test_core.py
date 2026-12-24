@@ -1876,6 +1876,31 @@ cameras = ["gate"]
         in vis["text"]
 
 
+def test_a_clip_waits_for_another_one_of_its_camera(monkeypatch):
+    """Sara makes one clip of a camera at a time and says "busy" to the next: a look gave its clip up then, and the
+    trackers had nothing to follow."""
+    from pathlib import Path
+    from diane import sara
+    replies, asked = ["busy", "busy", None], []
+
+    def run(args, timeout=60):
+        asked.append(args)
+        why = replies.pop(0)
+        if why:
+            raise sara.SaraError(why, "one at a time")
+        return [{"pictures": 40}]
+    monkeypatch.setattr(sara, "run", run)
+    monkeypatch.setattr(sara.time, "sleep", lambda s: None)
+    assert sara.clip("yard", 1.0, 2.0, Path("a.mp4")) == {"pictures": 40} and len(asked) == 3
+    replies[:] = ["not_held"]
+    with pytest.raises(sara.SaraError):                       # anything else is said at once
+        sara.clip("yard", 1.0, 2.0, Path("a.mp4"))
+    monkeypatch.setattr(sara, "CLIP_BUSY_S", -1)
+    replies[:] = ["busy", None]
+    with pytest.raises(sara.SaraError):                       # and not for ever
+        sara.clip("yard", 1.0, 2.0, Path("a.mp4"))
+
+
 def test_a_reason_in_another_script_is_asked_for_once_more_in_the_sites_language():
     """What the observer reads is English, and its reason came in English beside a Korean label in 23 of 326 looks
     of the first site's midday (in 3 with the language named as the question's last words). A language with a

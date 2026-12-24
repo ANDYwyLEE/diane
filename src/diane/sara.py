@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import time
 from pathlib import Path
 from typing import Iterator
 
@@ -145,17 +146,29 @@ def look_still(camera: str, at: float | str, path: Path, zoom: str | None = None
     return run(args)[0]
 
 
+CLIP_BUSY_S = 20.0           # how long a clip waits for another one of the same camera
+
+
 def clip(camera: str, t_from: float, t_to: float, path: Path, fps: float = 10, width: int = 1280,
          as_: str = "video", speed: float = 1) -> dict:
     """An MP4 (H.264) of a stretch: every picture at most fps a second (video), or the key pictures alone (keys:
-    one every 1 to 4 s, the cheap way to see minutes), played speed times as fast. Sara makes at most 15 minutes."""
+    one every 1 to 4 s, the cheap way to see minutes), played speed times as fast. Sara makes at most 15 minutes,
+    and one clip of a camera at a time ("busy"): this one then waits for its turn. Until 2026-12-24 it was given up at
+    once, and the look (216 of 11,631 in three days, two looks of one camera at the same time) had no trackers."""
     args = ["clip", camera, "--from", f"{t_from:.3f}", "--to", f"{t_to:.3f}", "--as", as_, "--width", str(width),
             "-o", str(path)]
     if as_ == "video":
         args += ["--fps", str(fps)]
     if speed != 1:
         args += ["--speed", f"{max(1.0, min(1000.0, speed)):.4g}"]
-    return run(args, timeout=180)[0]
+    until = time.monotonic() + CLIP_BUSY_S
+    while True:
+        try:
+            return run(args, timeout=180)[0]
+        except SaraError as e:
+            if e.code != "busy" or time.monotonic() > until:
+                raise
+        time.sleep(0.2)
 
 
 def note(camera: str, kind: str, by: str, t_from: float, t_to: float, text: str, data: dict,
