@@ -405,6 +405,20 @@ def light_words(light: dict | None, clip_from: float | None) -> str | None:
             f"went says whether it came or left.")
 
 
+def behind_words(behind: float | None, clip_from: float | None) -> str | None:
+    """Ground that was lit before any lamp showed (tools/vision_server.py, Light.behind), for the observer. Said as the
+    fact it is: the tail lights of a leaving car are as white as headlights to a black-and-white camera, and the
+    first site's observer said "came in" of such looks in 12 of 27 answers, with this told as a hint in 11 of 27, in
+    these words in none of 34."""
+    if behind is None:
+        return None
+    at = time.strftime("%H:%M:%S", time.localtime(clip_from + behind)) if clip_from is not None else f"{behind:.1f} s"
+    return (f"THE DIRECTION IS MEASURED (on all pictures of the clip; this is no hint): the ground near the camera was lit "
+            f"from {at} on while no lamp was in the picture yet, so the lamps came from behind the camera. A vehicle in "
+            f"these pictures drives AWAY from the camera, and the two lamps it shows are its tail lights, however bright "
+            f"and white they look: not headlights.")
+
+
 def zoom_moment(track: dict | None, clip_from: float | None) -> float | None:
     """The moment the tracker saw the zoom's track best (largest and surest), as a time of day: the clip's real
     start (Sara begins a clip at the key picture before the moment asked for, up to seconds earlier, and says so)

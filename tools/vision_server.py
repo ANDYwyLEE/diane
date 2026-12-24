@@ -66,6 +66,14 @@ LIGHT_DARK = 20.0     # the picture's middle grey (of 255) in its darkest moment
 LIGHT_LEVEL = 235     # a pixel this bright shines
 LIGHT_PART = 0.01     # it is a strong light when this part of the picture shines (a clock in the picture is less),
 LIGHT_FRAMES = 4      # in at least this many pictures
+# Ground lit by lamps that are not in the picture: a car behind the camera. On 51 kept clips of a gate in the dark, the
+# lower half of the picture was lit 1.6 to 2.4 s before any lamp showed at all 7 departures, and at no arrival (10) or
+# light of the road, nor on the 29 dark clips of the other cameras.
+GROUND_LEVEL = 25     # grey levels a pixel of the lower half must gain on the clip's first picture,
+GROUND_PART = 0.08    # over this part of the lower half,
+GROUND_FRAMES = 5     # in at least this many pictures without a lamp,
+GROUND_LAMP = 0.0004  # before a lamp shows: this part of the picture shines (0.0001 to 0.001 told the same),
+GROUND_S = 6.0        # at most this many seconds after the ground lit up
 DRIFT_FRAMES = 5      # a track that travels over this many frames and the picture never changed under it: a box
                       # drifting on a fixed thing
 
@@ -114,6 +122,7 @@ class Light:
 
     def __init__(self):
         self.dark, self.way, self.fixed = 255.0, [], None
+        self.first, self.ground, self.lamp = None, [], None     # the first picture's lower half; when it was lit; a lamp
 
     def step(self, grey, t: float) -> None:
         import numpy as np
@@ -123,6 +132,13 @@ class Light:
             self.fixed = shines if shines.mean() < LIGHT_PART else shines & False
         shines = shines & ~self.fixed
         part = float(shines.mean())
+        low = grey[grey.shape[0] // 2:].astype(np.int16)
+        if self.first is None:
+            self.first = low
+        if self.lamp is None and part >= GROUND_LAMP:
+            self.lamp = t
+        elif self.lamp is None and float((low - self.first >= GROUND_LEVEL).mean()) >= GROUND_PART:
+            self.ground.append(t)
         if part >= LIGHT_PART:
             y, x = np.nonzero(shines)
             self.way.append((t, float(x.mean() + 0.5) / grey.shape[1], float(y.mean() + 0.5) / grey.shape[0], part))
@@ -134,6 +150,14 @@ class Light:
         some = [self.way[round(i * (n - 1) / 5)] for i in range(6)] if n > 6 else self.way
         return {"moved": round(math.dist(a[1:3], z[1:3]) / math.sqrt(2), 3), "part": round(max(w[3] for w in self.way), 3),
                 "path": [[round(t, 1), round(x, 2), round(y, 2)] for t, x, y, _ in some]}
+
+    def behind(self) -> float | None:
+        """When the ground near the camera lit up, before the lamps that lit it came into the dark picture: they were
+        behind the camera. None when it was not so."""
+        if self.dark > LIGHT_DARK or self.lamp is None or len(self.ground) < GROUND_FRAMES \
+                or self.lamp - self.ground[0] > GROUND_S:
+            return None
+        return round(self.ground[0], 1)
 
 
 def inside(box, region) -> float:
@@ -278,7 +302,8 @@ class Eyes:
                         "t0": round(t["t"][0], 2), "t1": round(t["t"][-1], 2),
                         "best": {"t": round(best[1] / fps, 2), "box": best[2], "conf": best[3]} if best else None})
         out.sort(key=lambda t: (-t["frames"], -t["conf"]))
-        res = {"tracks": out, "frames": frames - skipped, "best": None, "cut": cut, "light": light.told()}
+        res = {"tracks": out, "frames": frames - skipped, "best": None, "cut": cut, "light": light.told(),
+               "behind": light.behind()}
         if req.get("best_image"):
             res["best"] = self._best_picture(req["video"], req["best_image"], tracks, out, fps)
         return res

@@ -355,6 +355,45 @@ def test_a_strong_light_that_travels_through_a_dark_picture_is_told():
     assert not detector.travelling_light(None) and detector.light_words(None, 0) is None
 
 
+def test_ground_lit_before_any_lamp_shows_tells_that_the_car_came_from_behind_the_camera():
+    """A guest's car left on an evening; the early look saw its bright tail lights and said "came in" (2026-12-24)."""
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    import importlib.util
+    from diane import detector
+    spec = importlib.util.spec_from_file_location("vision_server", Path(__file__).parent.parent / "tools" /
+                                                  "vision_server.py")
+    vs = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(vs)
+
+    def clip(steps, base=4):
+        """10 pictures a second; steps: (how many pictures, the lower half lit, the upper half lit, lamps shown)."""
+        change, light, i = vs.Change(), vs.Light(), 0
+        for n, low, high, lamps in steps:
+            for _ in range(n):
+                img = np.full((360, 640, 3), base, np.uint8)
+                img[4:14, 560:630] = 255                   # the clock in the picture
+                if high:
+                    img[60:170, 420:600] = 90
+                if low:
+                    img[200:350, 60:500] = 90
+                if lamps:
+                    img[150:190, 250:290] = img[150:190, 380:420] = 255
+                change.step(img)
+                light.step(change.grey, i / 10)
+                i += 1
+        return light.behind()
+    dark, ground, car = (20, 0, 0, 0), (18, 1, 0, 0), (10, 1, 0, 1)
+    assert clip([dark, ground, car]) == 2.0
+    assert clip([dark, (10, 0, 1, 0), (5, 0, 1, 1), car]) is None      # it comes in: its lamps show first
+    assert clip([dark, ground]) is None                                # no lamp after it: a lamp switched on somewhere
+    assert clip([dark, (3, 1, 0, 0), car]) is None and clip([dark, (80, 1, 0, 0), car]) is None
+    assert clip([dark, ground, car], base=70) is None                  # not dark
+    said = detector.behind_words(2.0, 1797877108.0)
+    assert time.strftime("%H:%M:%S", time.localtime(1797877110.0)) in said and "drives AWAY from the camera" in said
+    assert detector.behind_words(None, 0) is None and "2.0 s" in detector.behind_words(2.0, None)
+
+
 def test_the_line_before_the_local_models():
     """One request at a time, in the order they came; those of a camera that goes first before all that wait."""
     import threading

@@ -19,7 +19,7 @@ from . import (asks, attention, chat, config, ground, llm, media, notify, outage
                standstill, translate, wake, words)
 from .episodes import Episodes, plain_label, seen_names
 from .detector import (FIXED_WINDOW_S, Vision, alive, anything_found, default_vocab, fixed_names, mark_fixed,
-                       light_words, nobody_there, split_by_region, summary, sure_of, track_summary, track_zoom,
+                       behind_words, light_words, nobody_there, split_by_region, summary, sure_of, track_summary, track_zoom,
                        travelling_light, zoom_moment, zoom_track)
 from .ledger import Ledger
 from .policy import Policy, overlap, parse_region, region_text
@@ -1788,6 +1788,9 @@ class Diane:
         told = light_words(vis["light"], vis["clip_from"])
         if told:
             lines.append(f"- {told}")
+        behind = next((vis[k]["behind"] for k in ("general", "open", "own") if vis[k] and vis[k].get("behind") is not None), None)
+        if behind is not None:
+            lines.append(f"- {behind_words(behind, vis['clip_from'])}")
         if left_out:
             lines.append(f"- left out, for they stayed outside on the road (not this site's, no part of this event): "
                          f"{', '.join(left_out)}")
