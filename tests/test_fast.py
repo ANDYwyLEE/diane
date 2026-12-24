@@ -1,0 +1,325 @@
+"""The shorter way to a verdict: a glance by the local models half a second after an event's begin ([watch]
+glance_seconds), a look's parts at the same time ([vision] side_by_side), and the observer's judgement acted on while
+its reason is still being written ([watch] verdict_at_once)."""
+import json
+import threading
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from diane import llm, observer
+
+
+def test_no_test_file_has_the_sites_own_data_folder(tmp_path):
+    """This file imports Diane at its top and sets no data folder: conftest.py does, for every file."""
+    from diane import config
+    assert config.DATA == tmp_path / "data"
+    assert config.reload() and config.DATA != config.data_dir()
+
+
+FULL = {"real": True, "what": "person", "label": "a guest", "count": 1, "severity": 1, "confidence": 0.9,
+        "reason": "Someone, with a \"bag\", comes in", "escalate": False}
+
+
+def test_the_fields_of_an_answer_that_is_still_being_written():
+    text = json.dumps(FULL)
+    assert llm.fields_so_far("") == llm.fields_so_far("{") == {} and llm.fields_so_far(text) == FULL
+    known, order = 0, []
+    for n in range(len(text) + 1):
+        got = llm.fields_so_far(text[:n])
+        assert all(FULL[k] == v for k, v in got.items()), "never a value that is not whole"
+        assert len(got) >= known
+        order += list(got)[known:]
+        known = len(got)
+    assert order == list(FULL)
+    assert llm.fields_so_far('{"count": 1') == {} and llm.fields_so_far('{"count": 1,') == {"count": 1}
+    assert llm.fields_so_far("no object at all") == {} and llm.fields_so_far('{"a": 1, broken') == {"a": 1}
+
+
+def lines(parts, start="tool_use"):
+    yield {"type": "system", "subtype": "init"}
+    yield {"type": "stream_event", "event": {"type": "content_block_start", "content_block": {"type": start}}}
+    for p in parts:
+        yield {"type": "stream_event", "event": {"type": "content_block_delta",
+                                                 "delta": {"type": "input_json_delta", "partial_json": p}}}
+
+
+def test_claude_codes_streamed_lines_give_the_fields_as_they_become_whole(caplog):
+    text, got = json.dumps(FULL), []
+    read = llm.Model._fields(lambda fields: got.append(list(fields)))
+    for line in lines([text[i:i + 7] for i in range(0, len(text), 7)]):
+        read(json.dumps(line))
+    assert got[-1] == list(FULL) and [len(g) for g in got] == sorted({len(g) for g in got})
+    n = len(got)
+    for line in lines([text[:30]]):                   # asked again by Claude Code: a second call begins anew
+        read(json.dumps(line))
+    assert len(got) == n + 1 and got[-1] == ["real"]
+    read("no JSON, \"stream_event\"")
+    broken = llm.Model._fields(lambda fields: 1 / 0)
+    for line in lines([text]):
+        broken(json.dumps(line))                      # what goes wrong with a part does not lose the answer
+    assert "a part of the answer failed" in caplog.text
+
+
+def whole(**k):
+    return observer.Verdict(**{**FULL, **k}), llm.Reply(None, llm.Usage(5, 7), 0.0, 900, "m")
+
+
+def test_a_judgement_is_there_before_its_reason():
+    model, go = SimpleNamespace(name="m"), threading.Event()
+
+    def judge(m, content, soon):
+        soon({"real": True, "what": "person"})
+        soon({k: FULL[k] for k in observer.JUDGEMENT} | {"severity": 7})
+        assert go.wait(10)
+        return whole(severity=3)
+    a = observer.Answer(judge, model, ["x"], at_once=True)
+    assert a.early and (a.v.what, a.v.severity, a.v.reason, a.v.escalate) == ("person", 3, "", False)
+    go.set()
+    v, r = a.rest()
+    assert v.reason == FULL["reason"] and r.usage.output_tokens == 7
+
+    # an answer that never streams (another provider) is whole when it comes; so is one that is not asked at once
+    a = observer.Answer(lambda m, content, soon: whole(), model, [], at_once=True)
+    assert not a.early and a.v.reason and a.rest()[0] is a.v
+    a = observer.Answer(lambda m, content: whole(), model, [])
+    assert not a.early and a.v.reason
+
+    def away(m, content, soon):
+        raise llm.AskError("nobody")
+    with pytest.raises(llm.AskError):
+        observer.Answer(away, model, [], at_once=True)
+
+    def breaks(m, content, soon):
+        soon(FULL)
+        raise llm.AskError("cut off")
+    a = observer.Answer(breaks, model, [], at_once=True)
+    assert a.early and a.rest() is None and "cut off" in str(a.error)
+
+
+TOML = "[watch]\nearly_look_seconds = 3\nglance_seconds = 0.5\n"
+
+
+@pytest.fixture
+def door(tmp_path, monkeypatch):
+    """A Diane whose timers are fired by hand and whose local models see what the test says."""
+    from diane import sara, watch
+    from test_core import early_diane
+
+    def make(toml=TOML):
+        d = early_diane(toml)
+        d.timers, d.asked, d.tracks, d.looks, d.real = [], [], [], [], True
+        monkeypatch.setattr(threading, "Timer", lambda wait, fn, args=(): d.timers.append((wait, fn, args)) or
+                            type("T", (), {"start": lambda self: None, "daemon": True})())
+        monkeypatch.setattr(sara, "so_far", lambda cam, t: {"found_by": "both", "region": "0.1,0.1,0.5,0.5"})
+        monkeypatch.setattr(sara, "note", lambda *a, **k: None)
+        d.vision.enabled = True
+        d.first_last, d.info, d.over_budget = {}, lambda cam: {"name": "Door"}, lambda: False
+        d.operator = d.session = None
+        d.observer = SimpleNamespace(name="m")
+        still = tmp_path / "still.jpg"
+        still.write_bytes(b"x")
+
+        def see(cam, g, pc, folder, stem):
+            d.looks.append(round(g["t_to"] - g["t_from"], 1))
+            return {"full": still, "site_in": [], "site_out": [], "general": {"tracks": d.tracks}, "open": None,
+                    "own": None, "tracks_all": d.tracks, "notes": [], "text": "", "clip": None, "best": None,
+                    "clip_from": None}
+        d.see = see
+        d.pictures = lambda *a, **k: (still, None, [])
+        monkeypatch.setattr(watch, "describe", lambda *a, **k: [{"type": "text", "text": "the event"}])
+
+        def judge(model, content, soon=None):
+            d.asked.append(d.real)
+            v, r = whole(real=d.real, severity=int(d.real), what="person" if d.real else "light_change")
+            if soon:
+                soon({k: getattr(v, k) for k in observer.JUDGEMENT})
+            return v, r
+        monkeypatch.setattr(watch, "judge", judge)
+        d.t0 = time.time() - 1
+        d.take("door", {"kind": "motion", "state": "begin", "t": d.t0, "found_by": "pictures",
+                        "from": {"t": round(d.t0, 3), "time": "x"}, "region": "0.1,0.1,0.5,0.5",
+                        "region_at": {"t": round(d.t0, 3), "time": "x"}})
+        d.fire = lambda i=0: (lambda wait, fn, args: fn(*args) or wait)(*d.timers.pop(i))
+        d.status = lambda row: tuple(d.ledger.q("SELECT status, reason FROM events WHERE id=?", (row["id"],))[0])
+
+        def taken():
+            row = d.pending["door"].pop()
+            assert not d.pending["door"] and d.ready.get_nowait() == "door"
+            return row
+        d.taken = taken
+        return d
+    return make
+
+
+PERSON = {"name": "person", "frames": 30, "conf": 0.9, "first": [0.1, 0.2, 0.1, 0.4], "last": [0.5, 0.2, 0.1, 0.4],
+          "moved": 0.4, "alive": True}
+
+
+def test_a_glance_that_finds_something_is_the_early_look(door):
+    d = door()
+    assert sorted(t[0] for t in d.timers) == [0.5, 3]
+    glance = next(i for i, t in enumerate(d.timers) if t[0] == 0.5)
+    d.tracks = [PERSON]
+    assert d.fire(glance) == 0.5
+    row = d.taken()
+    d.look("door", [row])
+    assert d.asked == [True] and d.status(row)[0] == "triaged"
+    raw = json.loads(d.ledger.q("SELECT raw FROM events WHERE id=?", (row["id"],))[0][0])
+    assert raw["early"] and raw["glance"] and "look_again" not in raw
+    assert d.running["door"]["row"] == row["id"] and d.running["door"]["known"], "the event's end goes by it"
+    # the early look's own time: the thing was found, nothing is looked at again
+    d.fire()
+    assert not d.pending["door"] and not d.timers and len(d.looks) == 1
+    # the event goes on after it: the whole event is judged as after an early look
+    t1 = d.t0 + 9
+    d.running["door"]["last"] = t1
+    d.take("door", {"kind": "motion", "state": "end", "t": t1, "from": {"t": round(d.t0, 3), "time": "x"},
+                    "to": {"t": t1, "time": "x"}, "seconds": 9.0, "found_by": "both", "region": "0.1,0.1,0.5,0.5",
+                    "region_at": {"t": d.t0 + 1, "time": "x"}, "peak_ratio": 3.1, "key_pictures": 4})
+    assert d.pending["door"].pop()["after_early"] == row["id"]
+
+
+def test_a_glance_that_finds_nothing_leaves_the_early_look_its_time(door):
+    d = door()
+    d.fire(next(i for i, t in enumerate(d.timers) if t[0] == 0.5))
+    row = d.taken()
+    d.look("door", [row])
+    assert not d.asked and d.status(row) == ("same", "look again: nothing new since the look before")
+    assert d.running["door"]["row"] is None
+    d.real = False
+    assert d.fire() == 3
+    early = d.taken()
+    assert early["early"] and not early["look_again"] and d.running["door"]["row"] == early["id"]
+    d.look("door", [early])
+    assert d.asked == [False], "the early look asks the observer whatever the local models have, as ever"
+
+
+def test_the_early_look_waits_for_a_glance_that_is_under_way(door):
+    """A busy computer: the local models need longer for the glance than the early look waits. No second stretch goes
+    beside it; what the glance found has the event, and one that found nothing hands on at once."""
+    for found in (True, False):
+        d = door()
+        d.fire(next(i for i, t in enumerate(d.timers) if t[0] == 0.5))
+        row = d.taken()
+        d.fire()                                              # 3 s, and the glance is not done
+        assert not d.pending["door"] and not d.timers and d.running["door"]["due"] == 0
+        d.tracks = [PERSON] if found else []
+        d.look("door", [row])
+        assert d.asked == ([True] if found else [])
+        d.looked("door", [row])                               # (the worker, after every look)
+        if found:
+            assert not d.pending["door"]
+        else:
+            assert d.taken()["id"] == d.running["door"]["row"]
+
+
+def test_a_glance_comes_too_late_or_not_at_all(door):
+    # the early look has the event already (its glance waited long for a worker): one verdict, not two
+    d = door()
+    d.fire(next(i for i, t in enumerate(d.timers) if t[0] == 0.5))
+    row = d.taken()
+    d.running["door"]["row"] = 4711
+    d.tracks = [PERSON]
+    d.look("door", [row])
+    assert not d.asked and d.status(row) == ("same", "glance: the early look came first")
+    # not while looks wait, not without local models, not when it is off
+    d = door()
+    d.ready.put("yard")
+    d.fire(next(i for i, t in enumerate(d.timers) if t[0] == 0.5))
+    assert not d.pending["door"]
+    assert [t[0] for t in door("[watch]\nearly_look_seconds = 3\n").timers] == [3]
+    # the vision gate: a thing outside the region is no reason to take the early look's place
+    d = door()
+    d.policy.camera("door")
+    camera = d.policy.camera
+    d.policy.camera = lambda cam: {**camera(cam), "vision_gate": "on"}
+    d.fire(next(i for i, t in enumerate(d.timers) if t[0] == 0.5))
+    row = d.taken()
+    d.tracks = [dict(PERSON, first=[0.8, 0.8, 0.05, 0.1], last=[0.9, 0.8, 0.05, 0.1])]
+    d.look("door", [row])
+    assert d.status(row) == ("same", "glance: nothing in the region yet") and d.running["door"]["row"] is None
+
+
+def test_a_verdict_is_acted_on_at_once_and_gets_its_reason_after(door, monkeypatch):
+    from diane import watch
+    d, seen = door(TOML + "verdict_at_once = true\n"), []
+    told = d.first_follow
+    d.first_follow = lambda *a, **k: seen.append(d.ledger.q("SELECT label, reason, output_tokens FROM verdicts")[0]) \
+        or told(*a, **k)
+
+    def judge(model, content, soon=None):
+        soon({k: FULL[k] for k in observer.JUDGEMENT})
+        for _ in range(500):
+            if seen:
+                break
+            time.sleep(0.01)
+        return whole(escalate=True)
+    monkeypatch.setattr(watch, "judge", judge)
+    d.tracks = [PERSON]
+    d.fire(next(i for i, t in enumerate(d.timers) if t[0] == 0.5))
+    row = d.taken()
+    d.look("door", [row])
+    assert [tuple(r) for r in seen] == [("a guest", "", 0)], "the first word went before the reason was written, once"
+    (row,) = d.ledger.q("SELECT label, reason, output_tokens, escalate FROM verdicts")
+    assert tuple(row) == ("a guest", FULL["reason"], 7, 1)
+
+
+def test_a_looks_parts_at_the_same_time(tmp_path, monkeypatch):
+    """Each part waits until the others have begun: one after the other this would never end."""
+    from diane import sara, watch
+    from test_core import early_diane
+    d = early_diane("[vision]\nside_by_side = true\n")
+    d.info = lambda cam: {}
+    at_once, trackers = threading.Barrier(3, timeout=10), threading.Barrier(2, timeout=10)
+
+    def sheet(cam, a, b, path, tiles):
+        at_once.wait()
+
+    def still(cam, at, path, **k):
+        at_once.wait()
+
+    def clip(cam, a, b, path, **k):
+        at_once.wait()
+        return {"from": {"t": a}}
+    monkeypatch.setattr(sara, "look_sheet", sheet)
+    monkeypatch.setattr(sara, "look_still", still)
+    monkeypatch.setattr(sara, "clip", clip)
+    beside = []
+
+    def track(self, video, model, vocab=None, **k):
+        beside.append((model, k.get("beside", False)))
+        trackers.wait()
+        return {"tracks": [], "model": model, "frames": 50}
+    d.vision = type("V", (), {"enabled": True, "detect": lambda self, *a, **k: [], "track": track})()
+    g = {"t_from": 1000.0, "t_to": 1003.0, "region": "0.1,0.1,0.5,0.5", "region_at": 1001.0}
+    made = watch.Beside(lambda: d.sheet("door", g, "e1"))
+    vis = d.see("door", g, d.policy.camera("door"), tmp_path, "e1")
+    assert vis["notes"] == [] and vis["general"]["model"] == "general" and vis["open"]["model"] == "open"
+    assert sorted(beside) == [("general", False), ("open", True)]
+    assert made.get()[0].name == "e1-sheet.jpg"
+
+    def lost():
+        raise RuntimeError("gone")
+    with pytest.raises(RuntimeError):
+        watch.Beside(lost).get()
+
+
+def test_the_second_tracker_goes_to_the_second_server_when_that_one_is_free(monkeypatch):
+    from diane import detector
+    from test_core import skip_diane
+    skip_diane('[vision]\npython = "/nowhere/python"\nside_by_side = true\n')
+    v, asked = detector.Vision(), []
+    monkeypatch.setattr(v, "ask", lambda req, timeout=0, long=False, first=False, **k:
+                        asked.append((req["op"], req.get("model"), long)) or {"ok": True, "tracks": []})
+    v.track("a.mp4", "general")
+    v.track("a.mp4", "open", ["cat"], beside=True)
+    with v.lock_long.take():                                   # (a long event's clip is there)
+        v.track("b.mp4", "open", ["cat"], beside=True)
+    v.long_off_until = time.time() + 60                        # (it could not start)
+    v.track("c.mp4", "open", ["cat"], beside=True)
+    assert [a[2] for a in asked] == [False, True, False, False]
+    asked.clear()
+    v.warm()
+    assert sorted(asked) == sorted(("load", m, long) for m in ("general", "open") for long in (False, True))

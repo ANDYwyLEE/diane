@@ -24,7 +24,7 @@ from .detector import (FIXED_WINDOW_S, Vision, alive, anything_found, default_vo
 from .ledger import Ledger
 from .policy import Policy, parse_region, region_text
 from .operator import Operator
-from .observer import describe, judge, merge, pictures_dir
+from .observer import Answer, describe, judge, merge, pictures_dir
 
 log = logging.getLogger("diane")
 
@@ -457,6 +457,64 @@ class Diane:
         timer = threading.Timer(wait, self.early, (cam, t))
         timer.daemon = True
         timer.start()
+        if 0 < self.s.glance_seconds < wait and self.vision.enabled:
+            timer = threading.Timer(self.s.glance_seconds, self.glance, (cam, t))
+            timer.daemon = True
+            timer.start()
+
+    def side_by_side(self) -> bool:
+        """Whether a look's pictures, clip and trackers are made at the same time ([vision] side_by_side)."""
+        return bool(self.s.side_by_side and self.vision.enabled)
+
+    def glance(self, cam: str, t: float) -> None:
+        """The local models alone look at the event that began at t, glance_seconds after its begin. When they have
+        something the observer is asked at once, and this was the early look (Diane.glanced); when not, the early
+        look comes at its time as if nothing had been. On the first site's kept early looks (four days, events of up
+        to 5 s) a tracker had the thing the observer then named half a second after the begin: a person in 80 %, a
+        cat or dog in 92 %, a bird in 97 %, a vehicle in 96 %. Not while looks wait (as Diane.look_again)."""
+        with self.running_lock:
+            run = self.running.get(cam)
+            if run is None or run["from"] != t or run["row"] is not None or self.stop.is_set():
+                return
+            begin = run["ev"]
+        if not self.goes_first(cam) and (self.ready.qsize() or self.vision.waiting() > 1):
+            return
+        with self.policy_lock:
+            if not begin.get("region") and self.policy.camera(cam)["sizes_only"] == "drop":
+                return                                # Sara has no picture of it yet: the early look asks for one
+        now = time.time()
+        ev = {**begin, "state": "end", "t": round(now, 3), "seconds": round(now - t, 1), "early": True, "glance": True,
+              "look_again": "glance",
+              "to": {"t": round(now, 3), "time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now))}}
+        with self.running_lock:
+            run = self.running.get(cam)
+            if run is None or run["from"] != t or run["row"] is not None:
+                return
+            row = self.queue(cam, ev, 0, early=True)
+            if row is not None:
+                run["looking"][row] = None
+                run["glance"] = row
+
+    def glanced(self, cam: str, g: dict, rows: list[dict]) -> bool:
+        """The local models had something at a glance: from here on it is the event's early look, whose row and moment
+        Diane.ended goes by. False when the early look's own time came first: that one has the event."""
+        lead = rows[0]["id"]
+        with self.running_lock:
+            run = next((r for r in (self.running.get(cam), self.just_ended.get(cam))
+                        if r is not None and abs(r["from"] - g["t_from"]) <= 0.01), None)
+            if run is None or run["row"] is not None:
+                return False
+            run["row"], run["to"] = lead, g["t_to"]
+        for r in rows:
+            r["look_again"] = None                    # no answer from the observer: it waits, as an early look does
+            raw = json.loads(r["raw"] or "{}")
+            raw.pop("look_again", None)
+            self.ledger.update("events", r["id"], raw=json.dumps(raw, ensure_ascii=False))
+        with self.pending_lock:                       # the event ended meanwhile: its look as a whole knows of this one
+            for r in self.pending[cam]:
+                if not r.get("early") and abs(r["t_from"] - g["t_from"]) <= 0.01:
+                    r["after_early"] = lead
+        return True
 
     def early(self, cam: str, t: float, again: bool = True, look_now: bool = False, nth: int = 0) -> None:
         """The early look at the motion event of camera cam that began at t, if it still goes on: its stretch up
@@ -484,8 +542,13 @@ class Diane:
 
         with self.running_lock:
             run = running()
+            if run is not None and not nth and not look_now and run["row"] is not None and run["row"] == run.get("glance"):
+                nth = 1                               # the glance was the early look: the local models look on from here
             if run is None or (nth and run["known"]):
                 return                                # ended meanwhile: its end record is judged, as ever
+            if not nth and not look_now and run["looking"].get(run.get("glance"), ()) is None:
+                run["due"] = 0                        # the local models are still at the glance (a busy computer): no
+                return                                # second stretch beside it, Diane.looked goes on from here
             if nth and any(have is None or have for have in run["looking"].values()):
                 run["due"] = nth                      # (Diane.looked goes on with it: see Diane.look_again)
                 return
@@ -634,7 +697,7 @@ class Diane:
                 return
             run["due"] = None
         if not self.stop.is_set():
-            self.early(cam, t, False, False, nth)
+            self.early(cam, t, nth == 0, False, nth)
 
     def second(self, cam: str, g: dict, real: bool) -> None:
         """After the verdict of an early look without a region (Diane.early) that found nothing real: when the
@@ -871,6 +934,14 @@ class Diane:
         finally:
             self.looked(cam, rows)
 
+    @staticmethod
+    def gated(pc: dict, g: dict, vis: dict) -> bool:
+        """Whether the camera's vision gate drops this look: its local models found nothing in the region."""
+        cut = any((vis.get(k) or {}).get("cut") for k in ("general", "open", "own"))     # (nothing in a part of it)
+        return (pc.get("vision_gate") == "on" and vis["full"] is not None and not cut
+                and not travelling_light(vis.get("light"))
+                and not anything_found(vis["site_in"], vis["tracks_all"], g["region"], pc.get("vision_min_conf", 0.35)))
+
     def look_at(self, cam: str, rows: list[dict]) -> None:
         if all(r.get("look_again") and not self.goes_on(cam, r["t_from"]) for r in rows):
             for r in rows:                            # before the local models are asked: the end record is judged
@@ -887,6 +958,10 @@ class Diane:
         pc = self.policy.camera(cam)
         d = pictures_dir(cam, g["t_from"])
         stem = f"e{lead}"
+        sheet_made = None
+        if self.side_by_side() and not any(r.get("look_again") for r in rows) \
+                and self.episodes.current(cam, g["t_from"], pc) is None:
+            sheet_made = Beside(lambda: self.sheet(cam, g, stem))     # the observer will be asked: made meanwhile
         vis = self.see(cam, g, pc, d, stem)
         news = self.news(cam, g, vis)
         if all(r.get("look_again") for r in rows):        # a look again (Diane.look_again): the local models' alone
@@ -895,12 +970,17 @@ class Diane:
                 self.ledger.update("events", lead, status="same", reason=f"look again: {why}")
                 self._record(None, lead, vis, f"look again: {why}")
                 return
-            log.info("look again %s: new to the local models %.0f s after the event's begin: %s", cam,
+            if any(r.get("look_again") == "glance" for r in rows):
+                why = "nothing in the region yet" if self.gated(pc, g, vis) else \
+                    "the early look came first" if not self.glanced(cam, g, rows) else None
+                if why:
+                    self.ledger.update("events", lead, status="same", reason=f"glance: {why}")
+                    self._record(None, lead, vis, f"glance: {why}")
+                    return
+                g["until"] = min(time.time(), g["t_to"] + 2)      # the sheet shows what the trackers saw
+            log.info("look again %s: new to the local models %.1f s after the event's begin: %s", cam,
                      time.time() - g["t_from"], ", ".join(sorted(news)))
-        cut = any((vis.get(k) or {}).get("cut") for k in ("general", "open", "own"))     # (nothing in a part of it)
-        if pc.get("vision_gate") == "on" and vis["full"] is not None and not cut and not travelling_light(
-                vis.get("light")) and not anything_found(
-                vis["site_in"], vis["tracks_all"], g["region"], pc.get("vision_min_conf", 0.35)):
+        if self.gated(pc, g, vis):
             self.ledger.update("events", lead, status="dropped", reason="vision: nothing in the region")
             self._record(None, lead, vis, "vision gate")
             return
@@ -920,7 +1000,8 @@ class Diane:
             return
         first = self.first_word(cam, g, vis, lead, ep)
         sheet, zoom, more = self.pictures(cam, g, stem, vis["full"], track_zoom(vis["tracks_all"], g["region"]),
-                                          zoom_moment(zoom_track(vis["tracks_all"], g["region"]), vis.get("clip_from")))
+                                          zoom_moment(zoom_track(vis["tracks_all"], g["region"]), vis.get("clip_from")),
+                                          sheet_made)
         vis["notes"] += more
         if sheet is None and zoom is None:
             self.ledger.update("events", lead, status="expired", reason="; ".join(vis["notes"])[:300])
@@ -939,8 +1020,8 @@ class Diane:
         try:
             if self.outage.on:                  # nobody answers now: asked again when somebody does
                 raise outage.Away("the observer gives no answer now")
-            v, r = judge(self.observer, content)
-            v = self.passed_by(cam, g, v, vis)
+            answer = Answer(judge, self.observer, content, self.s.verdict_at_once)
+            v, r = self.passed_by(cam, g, answer.v, vis), answer.r
         except llm.AskError as e:
             self.ledger.add_spend(e.model or self.observer.name, "triage", e.usage, e.cost)
             if not e.later:
@@ -955,7 +1036,7 @@ class Diane:
                 self.outage.put_by(cam, g, lead, vis, sheet, zoom)
             self.first_follow(first, cam, g, waits=True)
             return
-        vid = self.verdict(cam, g, lead, v, r, sheet, zoom)
+        vid = self.verdict(cam, g, lead, v, r, sheet, zoom, spent=not answer.early)
         self.ledger.update("events", lead, status="triaged")
         self._record(vid, lead, vis, "", keep_clip=v.real)
         ep, new_ep = self.episodes.add_look(cam, g, v, vis, vid, pc)
@@ -972,6 +1053,11 @@ class Diane:
                            "verdict": vid}, region=g["region"])
             except sara.SaraError as e:
                 log.warning("note %s: %s", cam, e)
+        followed = answer.early and v.severity < 3         # a first word goes now; what is urgent goes to the second look
+        if followed:
+            self.first_follow(first, cam, g, v, vid, ep, vis, lead)
+        if answer.early:
+            v = self.completed(cam, answer, v, vid)
         asks = self.operator is not None or self.session_takes("second_looks")
         why = self.wants_verify(v, vis, g["region"]) if asks and (rose or not ep["verified"]) else None
         if why and (v.severity >= 3 or (self.ledger.verifies_last_hour(cam) < self.s.verify_per_camera_per_hour
@@ -985,11 +1071,32 @@ class Diane:
             self.ledger.update("episodes", ep["id"], verified=1)
         elif v.severity >= self.s.verify_min_severity or v.escalate:
             self.ledger.update("verdicts", vid, unverified=why or "no local evidence, unsure")
-        self.first_follow(first, cam, g, v, vid, ep, vis, lead)   # (last: a second look is on its way by now)
+        if not followed:
+            self.first_follow(first, cam, g, v, vid, ep, vis, lead)   # (last: a second look is on its way by now)
 
-    def verdict(self, cam: str, g: dict, event: int, v, r, sheet, zoom, unverified: str | None = None) -> int:
-        """The observer's answer on an event in the ledger (its row's number), its cost and a line in the log."""
+    def completed(self, cam: str, answer, v, vid: int):
+        """The verdict with its reason, once the observer has written it: into the ledger's row, with what the answer
+        cost. The judgement acted on stays; an answer that then judges otherwise (Claude Code asked twice) is a line in
+        the log. An answer that breaks off after its judgement leaves it without a reason."""
+        rest = answer.rest()
+        if rest is None:
+            log.warning("%s: the observer's answer broke off after its judgement (%s)", cam, str(answer.error)[:120])
+            return v
+        w, r = rest
         self.ledger.add_spend(r.model, "triage", r.usage, r.cost)
+        if (w.real, w.what, w.severity) != (answer.v.real, answer.v.what, answer.v.severity):
+            log.warning("%s: look %d: the whole answer judges otherwise than its beginning", cam, vid)
+        v = v.model_copy(update={"reason": w.reason, "escalate": w.escalate and v.real})
+        self.ledger.update("verdicts", vid, reason=v.reason, escalate=int(v.escalate), model=r.model, cost=r.cost, ms=r.ms,
+                           input_tokens=r.usage.input_tokens, output_tokens=r.usage.output_tokens)
+        return v
+
+    def verdict(self, cam: str, g: dict, event: int, v, r, sheet, zoom, unverified: str | None = None,
+                spent: bool = True) -> int:
+        """The observer's answer on an event in the ledger (its row's number), its cost and a line in the log.
+        spent: false for a judgement whose answer is still being written (Diane.completed)."""
+        if spent:
+            self.ledger.add_spend(r.model, "triage", r.usage, r.cost)
         vid = self.ledger.insert(
             "verdicts", event_id=event, camera=cam, model=r.model, t_from=g["t_from"], t_to=g["t_to"],
             region=g["region"], real=int(v.real), what=v.what, label=v.label, count=v.count, severity=v.severity,
@@ -1540,46 +1647,61 @@ class Diane:
                "notes": [], "text": "", "clip": None, "best": None, "clip_from": None}
         at = g["region_at"] or (g["t_from"] + g["t_to"]) / 2
         full, first = d / f"{stem}-full.jpg", self.vision.enabled and self.goes_first(cam)
-        try:
-            sara.look_still(cam, at, full, width=1920)
-            vis["full"] = full
-            if self.vision.enabled:
-                now = time.time()
-                found = mark_fixed(self.vision.detect(full, self.s.still_model(cam)[0], first=first),
-                                   self.ledger.earlier_detections(cam, now - FIXED_WINDOW_S), now)
-                vis["site_in"], vis["site_out"] = split_by_region(found, g["region"])
-        except sara.SaraError as e:
-            vis["notes"].append(f"full still: {e.code}")
-        except Exception as e:
-            vis["notes"].append(f"the still's model: {e}")
-        clip = d / f"{stem}-clip.mp4"
-        try:
-            # (no more of it than the trackers read, and a little: looks that waited grew into one of 19 minutes)
-            made = sara.clip(cam, g["t_from"] - 2, min(g["t_to"] + 2, g["t_from"] + TRACK_FRAMES / 10 + 5), clip,
-                             fps=10, width=1280)
-            vis["clip"] = clip
-            # Sara begins a clip at the key picture before the moment asked for: 0 to 2 s earlier on most cameras,
-            # 8 s on those with a key picture every 10 s; the tracks' times count from there
-            vis["clip_from"] = _moment((made or {}).get("from")) or g["t_from"] - 2
-            if self.vision.enabled:
+        clip, side = d / f"{stem}-clip.mp4", self.side_by_side()
+
+        def still():
+            try:
+                sara.look_still(cam, at, full, width=1920)
+                vis["full"] = full
+                if self.vision.enabled:
+                    now = time.time()
+                    found = mark_fixed(self.vision.detect(full, self.s.still_model(cam)[0], first=first),
+                                       self.ledger.earlier_detections(cam, now - FIXED_WINDOW_S), now)
+                    vis["site_in"], vis["site_out"] = split_by_region(found, g["region"])
+            except sara.SaraError as e:
+                vis["notes"].append(f"full still: {e.code}")
+            except Exception as e:
+                vis["notes"].append(f"the still's model: {e}")
+
+        def film():
+            try:
+                # (no more of it than the trackers read, and a little: looks that waited grew into one of 19 minutes)
+                made = sara.clip(cam, g["t_from"] - 2, min(g["t_to"] + 2, g["t_from"] + TRACK_FRAMES / 10 + 5), clip,
+                                 fps=10, width=1280)
+                vis["clip"] = clip
+                # Sara begins a clip at the key picture before the moment asked for: 0 to 2 s earlier on most cameras,
+                # 8 s on those with a key picture every 10 s; the tracks' times count from there
+                vis["clip_from"] = _moment((made or {}).get("from")) or g["t_from"] - 2
+                if not self.vision.enabled:
+                    return
                 vocab = pc.get("vocab") or default_vocab()
                 quiet = [r for r in map(parse_region, self.info(cam).get("motion_ignore") or []) if r]
                 if g.get("ground"):       # the ground inside lies in what Sara leaves out: who stands there stirs
                     quiet = []
-                long = g["t_to"] - g["t_from"] >= LONG_CLIP_S
-                vis["general"] = self.vision.track(clip, "general", best_image=d / f"{stem}-best-g.jpg",
-                                                   ignore=quiet, max_frames=TRACK_FRAMES, long=long, first=first)
-                vis["open"] = self.vision.track(clip, "open", vocab, best_image=d / f"{stem}-best-o.jpg",
-                                                ignore=quiet, max_frames=TRACK_FRAMES, long=long, first=first)
+                how = {"ignore": quiet, "max_frames": TRACK_FRAMES, "long": g["t_to"] - g["t_from"] >= LONG_CLIP_S,
+                       "first": first}
+
+                def words():
+                    vis["open"] = self.vision.track(clip, "open", vocab, best_image=d / f"{stem}-best-o.jpg", **how,
+                                                    **({"beside": True} if side else {}))
+                other = Beside(words) if side else None
+                vis["general"] = self.vision.track(clip, "general", best_image=d / f"{stem}-best-g.jpg", **how)
+                other.get() if other else words()
                 own = self.s.still_model(cam)[0]
                 if own not in ("site", "general"):      # a model of this camera's own follows the clip too: by
                     # night a gate's model followed the headlights down the drive where the other two had no track
-                    vis["own"] = self.vision.track(clip, own, best_image=d / f"{stem}-best-s.jpg", ignore=quiet,
-                                                   max_frames=TRACK_FRAMES, long=long, first=first)
-        except sara.SaraError as e:
-            vis["notes"].append(f"clip: {e.code}")
-        except Exception as e:
-            vis["notes"].append(f"trackers: {e}")
+                    vis["own"] = self.vision.track(clip, own, best_image=d / f"{stem}-best-s.jpg", **how)
+            except sara.SaraError as e:
+                vis["notes"].append(f"clip: {e.code}")
+            except Exception as e:
+                vis["notes"].append(f"trackers: {e}")
+        if side:
+            other = Beside(still)
+            film()
+            other.get()
+        else:
+            still()
+            film()
         left_out = self.leave_out(cam, vis)
         vis["tracks_all"] = [t for key in ("general", "open", "own") if vis[key] for t in vis[key]["tracks"]]
         vis["best"] = self._best(vis)
@@ -1631,21 +1753,26 @@ class Diane:
                 Path(b["path"]).unlink(missing_ok=True)
         return best
 
-    def pictures(self, cam: str, g: dict, stem: str, full: Path | None, around: tuple | None = None,
-                 when: float | None = None) -> tuple[Path | None, Path | None, list[str]]:
-        """The sheet across the event from Sara, and the zoom: around the thing a tracker followed when there is
-        one, cut out of the camera's picture of the moment the tracker saw it best (when; g["zoom_at"] says so),
-        else Sara's region out of the full still of the moment the motion was found."""
-        d = pictures_dir(cam, g["t_from"])
-        notes = []
-        sheet = d / f"{stem}-sheet.jpg"
+    def sheet(self, cam: str, g: dict, stem: str) -> tuple[Path | None, list[str]]:
+        """The stills across the event on one sheet, from Sara; with a note why there is none."""
+        sheet = pictures_dir(cam, g["t_from"]) / f"{stem}-sheet.jpg"
         span = max(0.0, g["t_to"] - g["t_from"])
         tiles = 4 if span < 4 else 6 if span < 20 else 9
         try:
-            sara.look_sheet(cam, g["t_from"] - 2, g["t_to"] + 1, sheet, tiles=tiles)
+            sara.look_sheet(cam, g["t_from"] - 2, g.get("until") or g["t_to"] + 1, sheet, tiles=tiles)
         except sara.SaraError as e:
-            notes.append(f"sheet: {e.code}")
-            sheet = None
+            return None, [f"sheet: {e.code}"]
+        return sheet, []
+
+    def pictures(self, cam: str, g: dict, stem: str, full: Path | None, around: tuple | None = None,
+                 when: float | None = None, made=None) -> tuple[Path | None, Path | None, list[str]]:
+        """The sheet across the event from Sara (made: one that is being made already, a Beside), and the zoom: around
+        the thing a tracker followed when there is one, cut out of the camera's picture of the moment the tracker saw it
+        best (when; g["zoom_at"] says so), else Sara's region out of the full still of the moment the motion was found."""
+        d = pictures_dir(cam, g["t_from"])
+        if made is None and self.side_by_side():
+            made = Beside(lambda: self.sheet(cam, g, stem))
+        sheet, notes = (None, []) if made is not None else self.sheet(cam, g, stem)
         zoom = None
         where = around or (parse_region(g["region"]) if g["region"] else None)
         g["zoom_from"] = "track" if around else "region"
@@ -1668,6 +1795,9 @@ class Diane:
             except Exception as e:
                 notes.append(f"zoom: {e}")
                 zoom = None
+        if made is not None:
+            sheet, more = made.get()
+            notes += more
         return sheet, zoom, notes
 
     def _record(self, vid: int | None, event_id: int, vis: dict, note: str, keep_clip: bool = False) -> None:
@@ -2649,6 +2779,8 @@ class Diane:
                 threads.append(threading.Thread(target=listener.run, name="chat", daemon=True))
             except RuntimeError as e:
                 log.warning("chat: %s", e)
+        if self.side_by_side():
+            threads.append(threading.Thread(target=self.vision.warm, name="vision-warm", daemon=True))
         for t in threads:
             t.start()
         log.info("Diane runs: %s, watching %s, budget $%.2f a day, spent today $%.4f; vision %s; channels %s",
@@ -2667,6 +2799,27 @@ class Diane:
         sara.end_followers()
         self.vision.close()
         log.info("Diane stopped")
+
+
+class Beside:
+    """fn in a thread of its own; get() waits for it and gives what it gave, or raises what it raised."""
+
+    def __init__(self, fn):
+        self.out, self.error = None, None
+
+        def run():
+            try:
+                self.out = fn()
+            except BaseException as e:
+                self.error = e
+        self.thread = threading.Thread(target=run, name="beside", daemon=True)
+        self.thread.start()
+
+    def get(self):
+        self.thread.join()
+        if self.error is not None:
+            raise self.error
+        return self.out
 
 
 def no_model(cfg: dict | None) -> bool:

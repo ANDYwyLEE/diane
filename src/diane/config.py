@@ -156,6 +156,9 @@ class Settings:
     early_look_seconds: float = 0.0         # look at a motion event this long after it began instead of waiting for
                                             # its end (Sara ends one 5 s after the last motion); 0: at its end only
     early_look_cameras: list[str] = field(default_factory=list)   # the cameras that get it (empty: every watched one)
+    glance_seconds: float = 0.0             # with an early look: the local models alone look this long after the begin,
+                                            # and when they have something the observer is asked at once; 0: off
+    verdict_at_once: bool = False           # act on the observer's judgement while its reason is still being written
     ground: dict = field(default_factory=dict)       # [watch.ground]: camera -> the ground just inside an entrance
                                             # that Diane watches herself (src/diane/ground.py): its corners by kind
     camera_gone_after_s: float = 300.0      # a watched camera without a picture this long is told to the operator (0: off)
@@ -164,6 +167,7 @@ class Settings:
     vision_python: str = ""                 # empty: venv-detect's Python beside this file
     vision_device: str = "auto"             # auto (the first GPU, else the CPU), cpu, 0, 1, ...
     vision_conf: float = 0.20
+    side_by_side: bool = False              # a look's pictures, clip and trackers at the same time, on two servers
     general_model: str = "yolo26x.pt"       # tracks COCO's 80 classes
     open_model: str = "yoloe-26x-seg.pt"    # open vocabulary: tracks the words of each camera
     site_model: str = ""                    # an optional detector trained for this site, run on the full still
@@ -448,8 +452,9 @@ SECTIONS = {
                                   "verify_per_camera_per_hour", "verify_per_hour", "verify_min_confidence",
                                   "sara_changes", "sara_change_min_hours")},
     "watch": {k: k for k in ("cameras", "skip", "workers", "settle_seconds", "early_look_seconds",
-                             "early_look_cameras", "ground", "camera_gone_after_s")},
+                             "early_look_cameras", "glance_seconds", "verdict_at_once", "ground", "camera_gone_after_s")},
     "vision": {"enabled": "vision", "python": "vision_python", "device": "vision_device", "conf": "vision_conf",
+               "side_by_side": "side_by_side",
                "general_model": "general_model", "open_model": "open_model", "site_model": "site_model",
                "site_model_about": "site_model_about", "models": "still_models"},
     "sara": {"command": "sara_command", "ini": "sara_ini", "recent_minutes": "sara_recent_minutes"},

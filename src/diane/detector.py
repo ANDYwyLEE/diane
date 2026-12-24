@@ -129,6 +129,15 @@ class Vision:
         self.long_line = s.workers // 4
         self.long_off_until = 0.0
 
+    def warm(self) -> None:
+        """Both servers with the trackers loaded, before the first look needs them (side_by_side)."""
+        for long in (False, True):
+            for model in ("general", "open"):
+                try:
+                    self.ask({"op": "load", "model": model, "vocab": default_vocab()}, long=long)
+                except Exception as e:
+                    log.warning("vision: %s could not be loaded before its first look: %s", model, str(e)[:160])
+
     def _start(self) -> subprocess.Popen:
         config.DATA.mkdir(parents=True, exist_ok=True)
         log = open(config.DATA / "vision.log", "a", encoding="utf-8")
@@ -194,19 +203,26 @@ class Vision:
 
     def track(self, video: Path, model: str = "general", vocab: list[str] | None = None, fps: float = 10,
               best_image: Path | None = None, ignore: list | None = None, max_frames: int = 0,
-              long: bool = False, first: bool = False) -> dict:
+              long: bool = False, first: bool = False, beside: bool = False) -> dict:
         """Tracks in the clip; with best_image the server also writes the clip's best picture of its main thing
         (the longest track that is alive, where it is largest and surest), every track's box drawn: reply["best"].
         ignore: regions (x, y, w, h) where the camera's owner said that what changes is no motion: a thing that
         stays there is not alive for the picture changing under it (lamps that twinkle). max_frames: only the
         clip's first pictures (reply["cut"] says whether it was longer). long: the clip of a long event, for the
         second server; where its line is full (long_line) the first server takes the clip's first SHORT_CUT_S
-        alone. first: before the requests that wait (Diane.goes_first)."""
+        alone. first: before the requests that wait (Diane.goes_first). beside: to the second server when that one
+        has nothing to do (the other tracker of the same look has the first)."""
+        if beside and not long:
+            long = time.time() >= self.long_off_until and not self.lock_long.busy()
+            return self._track(video, model, vocab, fps, best_image, ignore, max_frames, long, first)
         if long:
             second = time.time() >= self.long_off_until
             if (self.lock_long.busy() if second else self.lock.waiting()) > self.long_line:
                 short = int(SHORT_CUT_S * fps)
                 long, max_frames = False, min(max_frames or short, short)
+        return self._track(video, model, vocab, fps, best_image, ignore, max_frames, long, first)
+
+    def _track(self, video, model, vocab, fps, best_image, ignore, max_frames, long, first) -> dict:
         return self.ask({"op": "track", "model": model, "video": str(video), "vocab": vocab, "fps": fps,
                          **({"best_image": str(best_image)} if best_image else {}),
                          **({"max_frames": max_frames} if max_frames else {}),

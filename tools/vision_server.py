@@ -182,6 +182,14 @@ class Eyes:
                         "id": int(tid) if tid is not None else None})
         return out
 
+    def load(self, req):
+        """The model in memory and used once, on nothing."""
+        import numpy as np
+        m = self.model(req["model"], req.get("vocab"))
+        m.predict(np.zeros((720, 1280, 3), dtype=np.uint8), conf=self.conf, device=self.device, verbose=False,
+                  **({"imgsz": self.imgsz} if self.imgsz else {}))
+        return {}
+
     def detect(self, req):
         m = self.model(req["model"], req.get("vocab"))
         r = m.predict(req["image"], conf=self.conf, device=self.device, verbose=False,
@@ -431,7 +439,7 @@ def main() -> None:
             req = json.loads(line)
             op = req["op"]
             res = eyes.detect(req) if op == "detect" else ears.transcribe(req) if op == "transcribe" \
-                else eyes.track(req)
+                else eyes.load(req) if op == "load" else eyes.track(req)
             res.update(ok=True, ms=int((time.monotonic() - t) * 1000))
         except Exception as e:  # one bad request must not end the server
             res = {"ok": False, "error": f"{type(e).__name__}: {e}"}

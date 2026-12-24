@@ -126,6 +126,29 @@ def without_markup(parsed: BaseModel) -> BaseModel:
     return parsed.model_copy(update=cut) if cut else parsed
 
 
+def fields_so_far(text: str) -> dict:
+    """The fields of a JSON object that is still being written, those whose value is whole: a comma or the closing
+    brace stands behind it (a number, or a word cut in two, could go on)."""
+    out, dec, i = {}, json.JSONDecoder(), text.find("{") + 1
+    if not i:
+        return out
+    try:
+        while True:
+            while text[i] in " \t\r\n,":
+                i += 1
+            key, i = dec.raw_decode(text, i)
+            while text[i] in " \t\r\n:":
+                i += 1
+            value, i = dec.raw_decode(text, i)
+            while text[i] in " \t\r\n":
+                i += 1
+            if text[i] not in ",}" or not isinstance(key, str):
+                return out
+            out[key] = value
+    except (ValueError, IndexError):
+        return out
+
+
 # Claude Code's result when its own tries to fit the answer to the schema ran out. Seen in 6 of 2,777 first looks
 # (2026-12-17 to 12-19), each of them a look lost; the same question asked again is answered.
 GAVE_UP = "error_max_structured_output_retries"
@@ -341,8 +364,10 @@ class Model:
     def __repr__(self) -> str:
         return f"Model({self.provider}:{self.name})"
 
-    def ask(self, system: str, content: list[dict], schema: type[BaseModel]) -> Reply:
-        """One question, one answer that fits schema. AskError (a RuntimeError) when there is none."""
+    def ask(self, system: str, content: list[dict], schema: type[BaseModel], soon=None) -> Reply:
+        """One question, one answer that fits schema. AskError (a RuntimeError) when there is none.
+        soon: called with the answer's whole fields (a dict) each time one more of them is there, while the rest is
+        still being written; claude-code alone streams its answer so, with another provider it is never called."""
         t = time.monotonic()
         if self.provider == "claude-code":
             used = quota_used()
@@ -356,7 +381,7 @@ class Model:
                     raise
             for again in (True, False):
                 try:
-                    parsed, usage, model = self._ask_claude_code(system, content, schema)
+                    parsed, usage, model = self._ask_claude_code(system, content, schema, soon)
                     break
                 except AskError as e:
                     if self.fallback and e.unavailable:
@@ -396,7 +421,7 @@ class Model:
             log.warning("llm: %s", text)
 
     # -- Claude Code (the owner's Claude subscription)
-    def _ask_claude_code(self, system: str, content: list[dict], schema: type[BaseModel]):
+    def _ask_claude_code(self, system: str, content: list[dict], schema: type[BaseModel], soon=None):
         """One fresh `claude -p`: the question as one streamed user message (pictures as base64 blocks), the system
         prompt and the schema given, no tools, no MCP servers, no settings, hooks or CLAUDE.md (an empty working
         folder), nothing kept. Every question starts clean."""
@@ -412,10 +437,12 @@ class Model:
                 "--json-schema", json.dumps(strict_schema(schema))]
         if self.effort:
             args += ["--effort", self.effort]
+        if soon is not None:
+            args += ["--include-partial-messages"]
         env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
         env.update(DISABLE_AUTOUPDATER="1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1")
         try:
-            p, retried = self._run_claude(args, json.dumps(message) + "\n", work, env)
+            p, retried = self._run_claude(args, json.dumps(message) + "\n", work, env, soon)
         except subprocess.TimeoutExpired:
             raise _later(self._fail(f"claude-code: no answer in {self.timeout or 180:.0f} s", Usage(),
                                     self.name)) from None
@@ -472,7 +499,35 @@ class Model:
         except ValidationError as e:
             raise AskError(f"claude-code: the answer does not fit: {_problem(e)}", usage, 0.0, model) from None
 
-    def _run_claude(self, args: list[str], message: str, work, env: dict):
+    @staticmethod
+    def _fields(soon):
+        """What reads Claude Code's streamed lines and calls soon with the answer's fields as they become whole. The
+        answer to a --json-schema is the input of a tool call; a second call (the first did not fit) begins anew."""
+        state = {"text": "", "n": 0}
+
+        def read(line: str) -> None:
+            if '"stream_event"' not in line:
+                return
+            try:
+                ev = json.loads(line).get("event") or {}
+            except (ValueError, AttributeError):
+                return
+            if ev.get("type") == "content_block_start":
+                state.update(text="", n=0)
+            delta = ev.get("delta") or {}
+            if delta.get("type") != "input_json_delta":
+                return
+            state["text"] += delta.get("partial_json") or ""
+            got = fields_so_far(state["text"])
+            if len(got) > state["n"]:
+                state["n"] = len(got)
+                try:
+                    soon(got)
+                except Exception as e:                       # the answer itself is read all the same
+                    log.warning("llm: what was to be done with a part of the answer failed: %s", e)
+        return read
+
+    def _run_claude(self, args: list[str], message: str, work, env: dict, soon=None):
         """One run of Claude Code, its output read as it comes: (the finished process with its stdout and stderr,
         whether it had to try a request again). subprocess.TimeoutExpired when it takes too long, ConnectionError when
         its requests get no answer at all (UNANSWERED_TRIES)."""
@@ -498,8 +553,11 @@ class Model:
         for h in (*helpers, timer):
             h.start()
         lines, retried, unanswered = [], False, 0
+        read = self._fields(soon) if soon is not None else None
         try:
             for line in p.stdout:
+                if read is not None:
+                    read(line)
                 lines.append(line)
                 if '"api_retry"' not in line:
                     continue

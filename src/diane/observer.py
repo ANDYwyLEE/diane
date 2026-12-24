@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import time
 from pathlib import Path
 from typing import Literal
@@ -168,13 +169,71 @@ def in_language(text: str, code: str) -> bool:
     return not chars or not text.strip() or bool(re.search(f"[{chars}]", text))
 
 
-def judge(model: llm.Model, content: list) -> tuple[Verdict, llm.Reply]:
+JUDGEMENT = ("real", "what", "label", "count", "severity", "confidence")      # what is acted on; the reason comes after
+
+
+def bounded(v: Verdict) -> Verdict:
+    v.severity = max(0, min(3, int(v.severity)))
+    v.confidence = max(0.0, min(1.0, float(v.confidence)))
+    if not v.real:
+        v.severity = 0
+    return v
+
+
+class Answer:
+    """The observer's answer. at_once: it can be used from the moment its judgement stands in it, while its reason is
+    still being written (0.8 s sooner on the first site): `v` is then without a reason, and rest() waits for the whole.
+    Else `v` and `r` are whole from the start. Raises what judge() raises when no judgement came."""
+
+    def __init__(self, judge, model: llm.Model, content: list, at_once: bool = False):
+        self.whole, self.error, self.t0 = None, None, time.monotonic()
+        if not at_once:
+            self.whole = self.v, self.r = judge(model, content)
+            return
+        self.v = None
+        self.there, self.done = threading.Event(), threading.Event()
+
+        def soon(fields: dict) -> None:
+            if self.v is None and all(k in fields for k in JUDGEMENT):
+                self.v = bounded(llm.without_markup(Verdict(**{k: fields[k] for k in JUDGEMENT}, reason="",
+                                                            escalate=False)))
+                self.r = llm.Reply(self.v, llm.Usage(), 0.0, int((time.monotonic() - self.t0) * 1000), model.name)
+                self.there.set()
+
+        def run() -> None:
+            try:
+                self.whole = judge(model, content, soon)
+            except Exception as e:
+                self.error = e
+            finally:
+                self.done.set()
+                self.there.set()
+        threading.Thread(target=run, name="observer", daemon=True).start()
+        self.there.wait()
+        if self.v is None:
+            if self.error is not None:
+                raise self.error
+            self.v, self.r = self.whole
+
+    @property
+    def early(self) -> bool:
+        """Whether `v` is the judgement alone."""
+        return self.whole is None or self.v is not self.whole[0]
+
+    def rest(self) -> tuple[Verdict, llm.Reply] | None:
+        """The whole answer; None when it broke off after its judgement."""
+        if self.whole is None:
+            self.done.wait()
+        return self.whole
+
+
+def judge(model: llm.Model, content: list, soon=None) -> tuple[Verdict, llm.Reply]:
     """The observer's verdict on one event (any provider: src/diane/llm.py). What the observer reads is English
     (the rules, the local models' lines, often the camera's notes), and its reason came in English beside a label
     in the site's language: in 23 of 326 looks of the first site's midday, in 3 with the language named as the
     last words of the question (describe). For those the same answer is asked for once more in the language: its
     label and reason are taken, the judgement stays the first one's."""
-    reply = model.ask(SYSTEM + "\n" + site_orders(), content, Verdict)
+    reply = model.ask(SYSTEM + "\n" + site_orders(), content, Verdict, **({"soon": soon} if soon else {}))
     v = reply.parsed
     s = config.current()
     if not in_language(v.reason, s.language):
@@ -189,11 +248,7 @@ def judge(model: llm.Model, content: list) -> tuple[Verdict, llm.Reply]:
             reply.usage = reply.usage + again.usage
         except Exception as e:          # the first answer stands
             log.info("observer: no second answer in %s (%s)", s.language_name, str(e)[:120])
-    v.severity = max(0, min(3, int(v.severity)))
-    v.confidence = max(0.0, min(1.0, float(v.confidence)))
-    if not v.real:
-        v.severity = 0
-    return v, reply
+    return bounded(v), reply
 
 
 def merge(camera: str, rows: list[dict]) -> dict:
