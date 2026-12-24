@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "diane"
 version = "0.1.0"
-description = "Diane: an AI monitoring assistant on Sara, the camera viewer and recorder"
+description = "Diane: AI situational awareness for security cameras, an agentic AI assistant on Sara, the camera viewer and recorder"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
