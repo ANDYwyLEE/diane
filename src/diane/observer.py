@@ -187,7 +187,7 @@ def bounded(v: Verdict) -> Verdict:
 
 class Answer:
     """The observer's answer. at_once: it can be used from the moment its judgement stands in it, while its reason is
-    still being written (0.8 s sooner on the first site): `v` is then without a reason, and rest() waits for the whole.
+    still being written (0.6 s sooner on the first site): `v` is then without a reason, and rest() waits for the whole.
     Else `v` and `r` are whole from the start. Raises what judge() raises when no judgement came."""
 
     def __init__(self, judge, model: llm.Model, content: list, at_once: bool = False):

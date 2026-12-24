@@ -1141,7 +1141,8 @@ class Diane:
         if (w.real, w.what, w.severity) != (answer.v.real, answer.v.what, answer.v.severity):
             log.warning("%s: look %d: the whole answer judges otherwise than its beginning", cam, vid)
         v = v.model_copy(update={"reason": w.reason})
-        self.ledger.update("verdicts", vid, reason=v.reason, model=r.model, cost=r.cost, ms=r.ms, input_tokens=r.usage.input_tokens, output_tokens=r.usage.output_tokens)
+        self.ledger.update("verdicts", vid, reason=v.reason, model=r.model, cost=r.cost, ms=r.ms,
+                           input_tokens=r.usage.input_tokens, output_tokens=r.usage.output_tokens)
         return v
 
     def verdict(self, cam: str, g: dict, event: int, v, r, sheet, zoom, unverified: str | None = None,

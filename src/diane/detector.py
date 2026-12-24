@@ -109,7 +109,8 @@ class Vision:
             log.warning("vision: %s is missing; the models judge from pictures alone (README: venv-detect)", self.python)
         self.has_site = bool(s.site_model)
         self.args = [self.python, str(config.HOME / "tools" / "vision_server.py"), "--device", str(s.vision_device),
-                     "--conf", str(s.vision_conf), "--at-a-time", str(s.at_a_time), "--general-model", s.general_model, "--open-model", s.open_model,
+                     "--conf", str(s.vision_conf), "--at-a-time", str(s.at_a_time),
+                     "--general-model", s.general_model, "--open-model", s.open_model,
                      "--whisper-model", s.voice_model if s.voice == "local" else "large-v3-turbo",
                      *(["--site-model", s.site_model] if s.site_model else []),
                      *(x for name, m in s.still_models.items() for x in ("--model", f"{name}={m['path']}"))]

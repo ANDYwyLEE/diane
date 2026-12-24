@@ -25,8 +25,9 @@ Camera watching has gone through three steps:
 Diane is built for the third step, and uses the first two as cheap filters in front of it.
 
 **In real time.** Diane can look seconds after something begins, not when it is over (`[watch] early_look_seconds`),
-and say a first word about a person or a car before the full judgement is in. From the first movement to the judgement
-takes a little over ten seconds today; the goal is the pace of a conversation, three to four seconds.
+and say a first word about a person or a car before the full judgement is in. With the faster looks on (`[watch]
+glance_seconds` and its companions, [docs/INSTALL.md](docs/INSTALL.md)) the first site has its judgement about six seconds
+after the first movement, by day; the goal is the pace of a conversation, three to four seconds.
 
 **And she can be asked.** A recorder keeps everything and leaves the searching to you. Diane keeps what happened, in
 words, with its picture and clip, so "when did the fox come this week?" is a question, not an evening of rewinding.

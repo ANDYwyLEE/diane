@@ -159,6 +159,25 @@ says what is wrong). `[watch]` says which cameras, `[site]` holds the rest:
   keeps each as an event row with `"look_again": N` in its record; one with nothing new has the status `same` and is
   not counted among a camera's events. It needs the local models, and for the event's place by now the same Sara as
   above.
+- **Faster looks** (all off by default; they need the local models on a GPU, and an early look): four settings that
+  shorten the time from the first movement to the judgement. At the first site (an RTX 4090, the observer through a
+  Claude subscription) an afternoon's 28 real events had their first verdict after 5.7 s instead of 11.4 in the
+  middle, nine of ten within 11.9 s instead of 27.9, with the same verdicts but for one unsure look; measured by day only.
+  - `[watch] glance_seconds = 0.5`: the local models alone look half a second after the begin, and again as soon as
+    they are done, until the early look's time. When they have something the observer is asked at once, and that is the
+    event's early look; a glance that had nothing costs nothing and leaves only its event row (status `same`). An
+    event that began by the pictures' sizes, whose place Sara cannot tell yet, is asked about at once only when a person
+    or a vehicle is followed surely outside the ignored regions. The observer is asked a little more often (60 times
+    instead of 53 in that comparison).
+  - `[watch] verdict_at_once = true`: Diane acts on the judgement while its reason is still being written, and asks the
+    observer to think briefly. The reason follows into the ledger half a second later. What is urgent (severity 3) goes to
+    the second look with its reason, as before. Only the `claude-code` provider hands its answer on in parts; with
+    another one the whole answer is waited for, and the brief thinking alone remains.
+  - `[vision] side_by_side = true`: a look's still, sheet, clip and two trackers are made at the same time, on two vision
+    servers that load every camera's words when Diane starts: about 14.5 GB of the GPU's memory at the first site, where
+    it was 10. Where the second server finds no memory the first does the work alone.
+  - `[vision] at_a_time = 8`: that many pictures of a clip go to the GPU together. The tracks are the same and take about
+    half the time; with too little memory choose fewer.
 - `[watch.ground]`: for a camera that looks out through an entrance onto a road. Where Sara's motion is left out for
   the road's sake (`--motion-ignore`), a car that has come in and waits just inside is left out as well: the two lie
   in the same part of the picture. Name the ground inside by its corners (`gate = "0.66,0.30 0.98,0.30 0.98,0.40

@@ -104,6 +104,10 @@ early_look_seconds = 0          # 3: the first look begins 3 s after a motion ev
                                 # its end: a first word 6 s sooner or more, for one more look of each long event
                                 # (and while it goes on with nothing real found, again by the local models alone)
 early_look_cameras = []         # the cameras that get the early look (empty: every watched one), e.g. ["gate"]
+glance_seconds = 0              # 0.5: with an early look, the local models alone look this long after the begin, again and
+                                # again until the early look; when they have something the observer is asked at once
+verdict_at_once = false         # act on the observer's judgement while its reason is still written, and ask it to be
+                                # brief (claude-code hands its answer on in parts; see docs/INSTALL.md, "Faster looks")
 camera_gone_after_s = 300       # a watched camera without a picture this long: one line to the operator, one when back (0: off)
 
 # The ground just inside an entrance, for a camera that sees a road behind it and whose motion is left out there
@@ -118,6 +122,8 @@ camera_gone_after_s = 300       # a watched camera without a picture this long: 
 enabled = true
 device = "auto"                   # auto, cpu, 0, 1, ...
 conf = 0.20
+side_by_side = false              # a look's pictures, clip and trackers at the same time, on two vision servers (GPU memory!)
+at_a_time = 1                     # pictures of a clip that go to the GPU together (8: about half the time)
 general_model = "yolo26x.pt"
 open_model = "yoloe-26x-seg.pt"
 site_model = ""                   # a detector trained for your site, run on the full still (else the general one)
