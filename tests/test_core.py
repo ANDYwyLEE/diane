@@ -1845,10 +1845,16 @@ cameras = ["gate"]
     d.vision = Vision()
     d.info = lambda cam: {}
     monkeypatch.setattr(sara, "look_still", lambda cam, at, path, zoom=None, width=1280: {})
-    monkeypatch.setattr(sara, "clip", lambda cam, a, b, path, fps=10, width=1280: {})
+    made = []
+    monkeypatch.setattr(sara, "clip", lambda cam, a, b, path, fps=10, width=1280: made.append(b - a) or {})
     t0 = time.time() - 60
+    d.see("gate", {"t_from": t0 - 1200, "t_to": t0, "region": None, "region_at": None}, d.policy.camera("gate"), Path.home(), "s0")
+    assert round(made.pop()) == 307, "of a long one no more is cut than the trackers read"
+    asked.clear()
+    bounds.clear()
     g = {"t_from": t0, "t_to": t0 + 17, "region": "0.6,0.2,0.2,0.3", "region_at": t0 + 1}
     vis = d.see("gate", g, d.policy.camera("gate"), Path.home(), "s1")
+    assert round(made[0]) == 21
     assert asked == [("detect", "gate"), ("track", "general"), ("track", "open"), ("track", "gate")]
     assert vis["tracks_all"] == [coming] and vis["own"]["frames"] == 211
     assert "this camera's own model (vehicles at a gate, day and night), tracking a clip" in vis["text"]

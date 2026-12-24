@@ -1554,7 +1554,9 @@ class Diane:
             vis["notes"].append(f"the still's model: {e}")
         clip = d / f"{stem}-clip.mp4"
         try:
-            made = sara.clip(cam, g["t_from"] - 2, g["t_to"] + 2, clip, fps=10, width=1280)
+            # (no more of it than the trackers read, and a little: looks that waited grew into one of 19 minutes)
+            made = sara.clip(cam, g["t_from"] - 2, min(g["t_to"] + 2, g["t_from"] + TRACK_FRAMES / 10 + 5), clip,
+                             fps=10, width=1280)
             vis["clip"] = clip
             # Sara begins a clip at the key picture before the moment asked for: 0 to 2 s earlier on most cameras,
             # 8 s on those with a key picture every 10 s; the tracks' times count from there
