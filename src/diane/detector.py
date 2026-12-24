@@ -127,6 +127,7 @@ class Vision:
         # had the first site's GPUs all eight looks stood there, the groups that waited behind them grew to long ones
         # themselves, and for 14 minutes no camera but one got a verdict, while the first server had nothing to do.
         self.long_line = s.workers // 4
+        self.long_clips, self.long_count = 0, threading.Lock()   # clips of long events there: no short one goes behind them
         self.long_off_until = 0.0
 
     def warm(self, vocabs: list[list[str]] | None = None) -> None:
@@ -212,17 +213,24 @@ class Vision:
         clip's first pictures (reply["cut"] says whether it was longer). long: the clip of a long event, for the
         second server; where its line is full (long_line) the first server takes the clip's first SHORT_CUT_S
         alone. first: before the requests that wait (Diane.goes_first). beside: a short clip goes to the server with
-        the shorter line, the second when they are the same (the look's still has the first). skip_s: seconds at the
-        clip's begin that are left out."""
+        the shorter line, the second when they are the same (the look's still has the first), but never behind a long
+        event's clip (15 of 170 glances of the first site stood there for up to 14 s). skip_s: seconds at the clip's
+        begin that are left out."""
         if beside and not long:
-            long = time.time() >= self.long_off_until and self.lock_long.busy() <= self.lock.busy()
+            long = time.time() >= self.long_off_until and not self.long_clips and self.lock_long.busy() <= self.lock.busy()
             return self._track(video, model, vocab, fps, best_image, ignore, max_frames, long, first, skip_s)
         if long:
             second = time.time() >= self.long_off_until
             if (self.lock_long.busy() if second else self.lock.waiting()) > self.long_line:
                 short = int(SHORT_CUT_S * fps)
                 long, max_frames = False, min(max_frames or short, short)
-        return self._track(video, model, vocab, fps, best_image, ignore, max_frames, long, first, skip_s)
+        with self.long_count:
+            self.long_clips += long
+        try:
+            return self._track(video, model, vocab, fps, best_image, ignore, max_frames, long, first, skip_s)
+        finally:
+            with self.long_count:
+                self.long_clips -= long
 
     def _track(self, video, model, vocab, fps, best_image, ignore, max_frames, long, first, skip_s) -> dict:
         return self.ask({"op": "track", "model": model, "video": str(video), "vocab": vocab, "fps": fps,

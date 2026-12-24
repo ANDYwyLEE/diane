@@ -297,6 +297,22 @@ def test_a_glance_at_an_event_that_has_no_place_yet(door, monkeypatch):
     assert d.asked == [True] and d.running["door"]["row"] == row["id"] and d.status(row)[0] == "triaged"
 
 
+def test_a_glance_is_not_joined_to_the_event_before_it(door):
+    """The end record of the camera's last event waits some seconds for company; a glance at the next event takes a
+    worker at once, and what waited is looked at when its own time comes."""
+    d = door()
+    d.fire(next(i for i, t in enumerate(d.timers) if t[0] == 0.5))
+    assert d.ready.get_nowait() == "door" and d.ready.empty()
+    glance = d.pending["door"][0]
+    end = {"kind": "motion", "state": "end", "t": d.t0 - 2, "from": {"t": round(d.t0 - 9, 3), "time": "x"},
+           "to": {"t": d.t0 - 2, "time": "x"}, "seconds": 7.0, "found_by": "both", "region": "0.1,0.1,0.5,0.5"}
+    timers = len(d.timers)
+    before = [d.queue("door", dict(end), 8), d.queue("door", dict(end), 8)]
+    assert [t[0] for t in d.timers[timers:]] == [8], "it has a signal of its own, though a glance waited there"
+    assert [r["id"] for r in d.waiting("door")] == [glance["id"]]
+    assert [r["id"] for r in d.waiting("door")] == before and d.waiting("door") == []
+
+
 def test_a_verdict_is_acted_on_at_once_and_gets_its_reason_after(door, monkeypatch):
     from diane import watch
     d, seen = door(TOML + "verdict_at_once = true\n"), []
@@ -384,6 +400,33 @@ def test_a_short_clip_goes_to_the_server_with_the_shorter_line(monkeypatch):
     asked.clear()
     v.warm()
     assert sorted(asked) == sorted(("load", m, long) for m in ("general", "open") for long in (False, True))
+
+
+def test_a_short_clip_does_not_wait_behind_a_long_events(monkeypatch):
+    """Both of a glance's trackers are asked at once: with one of them at the first server the lines were equally long,
+    and the other one went behind the long event's clip at the second."""
+    from diane import detector
+    from test_core import skip_diane
+    skip_diane('[vision]\npython = "/nowhere/python"\nside_by_side = true\n')
+    v, asked, there, go_on = detector.Vision(), [], threading.Event(), threading.Event()
+
+    def ask(req, long=False, first=False):
+        if req["video"] == "long.mp4":
+            with v.lock_long.take():
+                there.set()
+                go_on.wait(10)
+        asked.append((req["video"], long))
+        return {"ok": True, "tracks": []}
+    monkeypatch.setattr(v, "ask", ask)
+    t = threading.Thread(target=v.track, args=("long.mp4", "general"), kwargs={"long": True, "beside": True})
+    t.start()
+    assert there.wait(10)
+    with v.lock.take():                                        # (the glance's other tracker)
+        v.track("glance.mp4", "open", ["cat"], beside=True)
+    go_on.set()
+    t.join(10)
+    v.track("next.mp4", "open", ["cat"], beside=True)
+    assert asked == [("glance.mp4", False), ("long.mp4", True), ("next.mp4", True)] and v.long_clips == 0
 
 
 def test_the_words_of_a_camera_are_read_once(monkeypatch):

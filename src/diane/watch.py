@@ -432,7 +432,7 @@ class Diane:
         row["early"], row["after_early"], row["look_now"] = early, ev.get("after_early"), ev.get("look_now")
         row["look_again"], row["ground"] = ev.get("look_again"), ev.get("ground")
         with self.pending_lock:
-            first = not self.pending[cam]
+            first = all(r.get("look_again") == "glance" for r in self.pending[cam])     # (those are taken alone)
             self.pending[cam].append(row)
         if settle <= 0:
             self.ready.put(cam)                       # at once, with whatever of the camera waits
@@ -931,14 +931,23 @@ class Diane:
                      len(cams), gone)
 
     # -- the first look
+    def waiting(self, cam: str) -> list[dict]:
+        """What of the camera waits, taken to be looked at together. A glance goes alone and first: joined to the event
+        before it, whose end record waits a few seconds for company, it was that event's look, and its own event had no
+        early one (10 in 45 minutes of the first site). The others keep the signal that was theirs (Diane.queue)."""
+        with self.pending_lock:
+            rows = self.pending[cam]
+            one = next((r for r in rows if r.get("look_again") == "glance"), None)
+            self.pending[cam] = [] if one is None else [r for r in rows if r is not one]
+            return rows if one is None else [one]
+
     def worker(self) -> None:
         while not self.stop.is_set():
             try:
                 cam = self.ready.get(timeout=1)
             except queue.Empty:
                 continue
-            with self.pending_lock:
-                rows, self.pending[cam] = self.pending[cam], []
+            rows = self.waiting(cam)
             if rows:
                 try:
                     self.look(cam, rows)
