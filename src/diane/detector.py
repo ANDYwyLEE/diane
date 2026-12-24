@@ -109,7 +109,7 @@ class Vision:
             log.warning("vision: %s is missing; the models judge from pictures alone (README: venv-detect)", self.python)
         self.has_site = bool(s.site_model)
         self.args = [self.python, str(config.HOME / "tools" / "vision_server.py"), "--device", str(s.vision_device),
-                     "--conf", str(s.vision_conf), "--general-model", s.general_model, "--open-model", s.open_model,
+                     "--conf", str(s.vision_conf), "--at-a-time", str(s.at_a_time), "--general-model", s.general_model, "--open-model", s.open_model,
                      "--whisper-model", s.voice_model if s.voice == "local" else "large-v3-turbo",
                      *(["--site-model", s.site_model] if s.site_model else []),
                      *(x for name, m in s.still_models.items() for x in ("--model", f"{name}={m['path']}"))]
@@ -203,29 +203,31 @@ class Vision:
 
     def track(self, video: Path, model: str = "general", vocab: list[str] | None = None, fps: float = 10,
               best_image: Path | None = None, ignore: list | None = None, max_frames: int = 0,
-              long: bool = False, first: bool = False, beside: bool = False) -> dict:
+              long: bool = False, first: bool = False, beside: bool = False, skip_s: float = 0.0) -> dict:
         """Tracks in the clip; with best_image the server also writes the clip's best picture of its main thing
         (the longest track that is alive, where it is largest and surest), every track's box drawn: reply["best"].
         ignore: regions (x, y, w, h) where the camera's owner said that what changes is no motion: a thing that
         stays there is not alive for the picture changing under it (lamps that twinkle). max_frames: only the
         clip's first pictures (reply["cut"] says whether it was longer). long: the clip of a long event, for the
         second server; where its line is full (long_line) the first server takes the clip's first SHORT_CUT_S
-        alone. first: before the requests that wait (Diane.goes_first). beside: to the second server when that one
-        has nothing to do (the other tracker of the same look has the first)."""
+        alone. first: before the requests that wait (Diane.goes_first). beside: a short clip goes to the server with
+        the shorter line, the second when they are the same (the look's still has the first). skip_s: seconds at the
+        clip's begin that are left out."""
         if beside and not long:
-            long = time.time() >= self.long_off_until and not self.lock_long.busy()
-            return self._track(video, model, vocab, fps, best_image, ignore, max_frames, long, first)
+            long = time.time() >= self.long_off_until and self.lock_long.busy() <= self.lock.busy()
+            return self._track(video, model, vocab, fps, best_image, ignore, max_frames, long, first, skip_s)
         if long:
             second = time.time() >= self.long_off_until
             if (self.lock_long.busy() if second else self.lock.waiting()) > self.long_line:
                 short = int(SHORT_CUT_S * fps)
                 long, max_frames = False, min(max_frames or short, short)
-        return self._track(video, model, vocab, fps, best_image, ignore, max_frames, long, first)
+        return self._track(video, model, vocab, fps, best_image, ignore, max_frames, long, first, skip_s)
 
-    def _track(self, video, model, vocab, fps, best_image, ignore, max_frames, long, first) -> dict:
+    def _track(self, video, model, vocab, fps, best_image, ignore, max_frames, long, first, skip_s) -> dict:
         return self.ask({"op": "track", "model": model, "video": str(video), "vocab": vocab, "fps": fps,
                          **({"best_image": str(best_image)} if best_image else {}),
                          **({"max_frames": max_frames} if max_frames else {}),
+                         **({"skip_s": round(skip_s, 2)} if skip_s >= 0.1 else {}),
                          **({"ignore": [list(r) for r in ignore]} if ignore else {})}, long=long, first=first)
 
     def transcribe(self, audio: Path, language: str = "", fallback: str = "") -> dict:

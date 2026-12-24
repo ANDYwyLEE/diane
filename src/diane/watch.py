@@ -1680,10 +1680,12 @@ class Diane:
                     quiet = []
                 how = {"ignore": quiet, "max_frames": TRACK_FRAMES, "long": g["t_to"] - g["t_from"] >= LONG_CLIP_S,
                        "first": first}
+                if side:
+                    vis["skip_s"] = max(0.0, g["t_from"] - 2 - vis["clip_from"])
+                    how.update(beside=True, skip_s=vis["skip_s"])
 
                 def words():
-                    vis["open"] = self.vision.track(clip, "open", vocab, best_image=d / f"{stem}-best-o.jpg", **how,
-                                                    **({"beside": True} if side else {}))
+                    vis["open"] = self.vision.track(clip, "open", vocab, best_image=d / f"{stem}-best-o.jpg", **how)
                 other = Beside(words) if side else None
                 vis["general"] = self.vision.track(clip, "general", best_image=d / f"{stem}-best-g.jpg", **how)
                 other.get() if other else words()
@@ -1721,7 +1723,7 @@ class Diane:
         for key, name in (("general", "YOLO26x (COCO)"), ("open", "YOLOE-26x looking for this camera's words"),
                           ("own", self.s.still_model(cam)[1])):
             if vis[key] is not None:
-                before = g["t_from"] - vis["clip_from"] if vis["clip_from"] else 2
+                before = g["t_from"] - vis["clip_from"] - vis.get("skip_s", 0) if vis["clip_from"] else 2
                 span = (f"the first {vis[key]['frames'] / 10:.0f} s of a clip from {max(0.0, before):.0f} s before "
                         f"the event (the event goes on after them)") if vis[key].get("cut") else \
                     (f"a clip from {max(0.0, before):.0f} s before "

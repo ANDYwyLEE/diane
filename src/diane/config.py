@@ -168,6 +168,7 @@ class Settings:
     vision_device: str = "auto"             # auto (the first GPU, else the CPU), cpu, 0, 1, ...
     vision_conf: float = 0.20
     side_by_side: bool = False              # a look's pictures, clip and trackers at the same time, on two servers
+    at_a_time: int = 1                      # pictures of a clip that go to the GPU together (8: about half the time)
     general_model: str = "yolo26x.pt"       # tracks COCO's 80 classes
     open_model: str = "yoloe-26x-seg.pt"    # open vocabulary: tracks the words of each camera
     site_model: str = ""                    # an optional detector trained for this site, run on the full still
@@ -454,7 +455,7 @@ SECTIONS = {
     "watch": {k: k for k in ("cameras", "skip", "workers", "settle_seconds", "early_look_seconds",
                              "early_look_cameras", "glance_seconds", "verdict_at_once", "ground", "camera_gone_after_s")},
     "vision": {"enabled": "vision", "python": "vision_python", "device": "vision_device", "conf": "vision_conf",
-               "side_by_side": "side_by_side",
+               "side_by_side": "side_by_side", "at_a_time": "at_a_time",
                "general_model": "general_model", "open_model": "open_model", "site_model": "site_model",
                "site_model_about": "site_model_about", "models": "still_models"},
     "sara": {"command": "sara_command", "ini": "sara_ini", "recent_minutes": "sara_recent_minutes"},

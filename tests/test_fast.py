@@ -282,14 +282,14 @@ def test_a_looks_parts_at_the_same_time(tmp_path, monkeypatch):
 
     def clip(cam, a, b, path, **k):
         at_once.wait()
-        return {"from": {"t": a}}
+        return {"from": {"t": a - 6.5}}                        # (the key picture before)
     monkeypatch.setattr(sara, "look_sheet", sheet)
     monkeypatch.setattr(sara, "look_still", still)
     monkeypatch.setattr(sara, "clip", clip)
     beside = []
 
     def track(self, video, model, vocab=None, **k):
-        beside.append((model, k.get("beside", False)))
+        beside.append((model, k["beside"], k["skip_s"]))
         trackers.wait()
         return {"tracks": [], "model": model, "frames": 50}
     d.vision = type("V", (), {"enabled": True, "detect": lambda self, *a, **k: [], "track": track})()
@@ -297,7 +297,8 @@ def test_a_looks_parts_at_the_same_time(tmp_path, monkeypatch):
     made = watch.Beside(lambda: d.sheet("door", g, "e1"))
     vis = d.see("door", g, d.policy.camera("door"), tmp_path, "e1")
     assert vis["notes"] == [] and vis["general"]["model"] == "general" and vis["open"]["model"] == "open"
-    assert sorted(beside) == [("general", False), ("open", True)]
+    assert sorted(beside) == [("general", True, 6.5), ("open", True, 6.5)]
+    assert vis["clip_from"] == 991.5 and "tracking a clip from 2 s before to 2 s after" in vis["text"]
     assert made.get()[0].name == "e1-sheet.jpg"
 
     def lost():
@@ -306,7 +307,7 @@ def test_a_looks_parts_at_the_same_time(tmp_path, monkeypatch):
         watch.Beside(lost).get()
 
 
-def test_the_second_tracker_goes_to_the_second_server_when_that_one_is_free(monkeypatch):
+def test_a_short_clip_goes_to_the_server_with_the_shorter_line(monkeypatch):
     from diane import detector
     from test_core import skip_diane
     skip_diane('[vision]\npython = "/nowhere/python"\nside_by_side = true\n')
@@ -317,9 +318,11 @@ def test_the_second_tracker_goes_to_the_second_server_when_that_one_is_free(monk
     v.track("a.mp4", "open", ["cat"], beside=True)
     with v.lock_long.take():                                   # (a long event's clip is there)
         v.track("b.mp4", "open", ["cat"], beside=True)
+        with v.lock.take():
+            v.track("b.mp4", "open", ["cat"], beside=True)
     v.long_off_until = time.time() + 60                        # (it could not start)
     v.track("c.mp4", "open", ["cat"], beside=True)
-    assert [a[2] for a in asked] == [False, True, False, False]
+    assert [a[2] for a in asked] == [False, True, False, True, False]
     asked.clear()
     v.warm()
     assert sorted(asked) == sorted(("load", m, long) for m in ("general", "open") for long in (False, True))
