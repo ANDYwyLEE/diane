@@ -186,8 +186,16 @@ def test_a_glance_that_finds_nothing_leaves_the_early_look_its_time(door):
     d.fire(next(i for i, t in enumerate(d.timers) if t[0] == 0.5))
     row = d.taken()
     d.look("door", [row])
-    assert not d.asked and d.status(row) == ("same", "look again: nothing new since the look before")
-    assert d.running["door"]["row"] is None
+    assert not d.asked and d.status(row) == ("same", "glance: nothing yet") and d.running["door"]["row"] is None
+    assert not d.ledger.q("SELECT 1 FROM detections"), "nothing of it is kept"
+    # there is time for another one, and then no more: the early look's own time comes
+    second = d.taken()
+    assert second["look_again"] == "glance" and second["t_from"] == row["t_from"] and second["t_to"] >= row["t_to"]
+    begin = d.running["door"]["from"]
+    d.running["door"]["from"] = second["t_from"] = begin - 1.2
+    d.look("door", [second])
+    assert not d.pending["door"]
+    d.running["door"]["from"] = begin
     d.real = False
     assert d.fire() == 3
     early = d.taken()

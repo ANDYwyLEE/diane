@@ -47,6 +47,7 @@ BLIND_SHARE = 0.75        # ... this share of them or more: told after BLIND_AFT
 PLAYED = "cameras-played.json"    # in DATA: the watched cameras that played at the last look, for the next start
 REPEAT_S = 3 * 3600      # a thing told from a camera is not told again from there for this long, unless urgent
 EARLY_TAIL_S = 2.0        # an event that ended within this of its early look was seen whole (Diane.ended)
+GLANCE_BEFORE_S = 1.0     # no glance begins later than this before the early look's time (Diane.looked)
 EARLY_STALE_S = 30.0      # a begin record older than this (Sara's follow started again) gets no early look
 FIRST_AGAIN_S = 600.0     # after a first word that the observer took back or could not check: none from that
                           # camera for this long
@@ -482,7 +483,9 @@ class Diane:
         something the observer is asked at once, and this was the early look (Diane.glanced); when not, the early
         look comes at its time as if nothing had been. On the first site's kept early looks (four days, events of up
         to 5 s) a tracker had the thing the observer then named half a second after the begin: a person in 80 %, a
-        cat or dog in 92 %, a bird in 97 %, a vehicle in 96 %. Not while looks wait (as Diane.look_again)."""
+        cat or dog in 92 %, a bird in 97 %, a vehicle in 96 %. But what has not moved yet is no news: of the first
+        11 real events the first glance had 5. So the next one follows as soon as one is over (Diane.looked), while
+        there is time for it before the early look. Not while looks wait (as Diane.look_again)."""
         with self.running_lock:
             run = self.running.get(cam)
             if run is None or run["from"] != t or run["row"] is not None or self.stop.is_set():
@@ -704,9 +707,14 @@ class Diane:
             for r in rows:
                 run["looking"].pop(r["id"], None)
             nth, t = run["due"], run["from"]
-            if nth is None or run["looking"]:
+            glanced = run.get("glance") in [r["id"] for r in rows] and run["row"] is None
+            if (nth is None and not glanced) or run["looking"]:
                 return
             run["due"] = None
+        if nth is None:                               # a glance that had nothing: the next, while there is time for it
+            if time.time() - t < self.s.early_look_seconds - GLANCE_BEFORE_S:
+                self.glance(cam, t)
+            return
         if not self.stop.is_set():
             self.early(cam, t, nth == 0, False, nth)
 
@@ -978,6 +986,13 @@ class Diane:
         if all(r.get("look_again") for r in rows):        # a look again (Diane.look_again): the local models' alone
             if not news:
                 why = "the event ended meanwhile" if news is None else "nothing new since the look before"
+                if all(r.get("look_again") == "glance" for r in rows):    # nothing of it is kept: several an event
+                    self.ledger.update("events", lead, status="same", reason="glance: nothing yet")
+                    for f in (vis.get("clip"), vis.get("full"), d / f"{stem}-best-g.jpg", d / f"{stem}-best-o.jpg",
+                              d / f"{stem}-best-s.jpg"):
+                        if f:
+                            Path(f).unlink(missing_ok=True)
+                    return
                 self.ledger.update("events", lead, status="same", reason=f"look again: {why}")
                 self._record(None, lead, vis, f"look again: {why}")
                 return
