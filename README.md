@@ -8,6 +8,32 @@ and the clip that show it best, and tells you what matters: at once when it cann
 Diane sees through [Sara](https://github.com/ANDYwyLEE/sara) (the camera viewer and recorder that serves events,
 stills and clips to agents) and uses it like any agent does, through its command line. Sara sees; Diane judges.
 
+## From motion to situations
+
+Camera watching has gone through three steps:
+
+1. **Motion**: "something changed in the picture." Light, rain and spiders included, so people stop reading the alarms.
+2. **Objects**: "a cat", "a person". Better, but a cat at a door is not yet news.
+3. **Situations**: "the back door has stood open since ten and the cats have been going in and out all night; somebody
+   should shut it", or "that was a fox by the hens, the second night in a row". What is seen is put together with the
+   place, the hour, what happened before and what the owner cares about.
+
+Diane is built for the third step, and uses the first two as cheap filters in front of it.
+
+**Why not simply stream the cameras into a model?** Models are learning to take video directly, and that will have its
+uses, but somebody pays for every picture. Twelve cameras at one 1080p picture a second are about a million pictures,
+2.8 billion tokens, a day (at 2,691 tokens a picture, as Claude counts them); fifty cameras are 11.6 billion, and
+nearly all of it shows an empty yard. At the site where Diane grew up, also twelve cameras, three days in
+December 2026 brought 7,000 to 16,000 motion events a day; the observer was shown 1,500 to 1,800 of them, 2 to 2.5
+million picture tokens, and 155 to 175 episodes came out. (The text around the pictures and the operator's own
+conversation come on top.) Cheaper models move the line, more cameras and sharper pictures move it back; looking only
+when something happens stays the better deal.
+
+**And she can be asked.** A recorder keeps everything and leaves the searching to you. Diane keeps what happened, in
+words, with its picture and clip, so "when did the fox come this week?" is a question, not an evening of rewinding.
+She is no replacement for a recorder, though: what neither Sara nor she noticed is gone once it leaves the cameras'
+memory (about 30 minutes). Where you need proof of everything, let a recorder run beside her.
+
 ## How it looks at an event
 
 ```
