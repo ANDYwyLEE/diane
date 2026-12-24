@@ -149,6 +149,7 @@ class Eyes:
         self.skip = 0                         # pictures left out at the beginning of the clip in hand (track)
         self.models = {}
         self.vocab = {}
+        self.texts = {}                       # words -> what the open model makes of them (model)
 
     def model(self, key: str, vocab=None):
         from ultralytics import YOLO, YOLOE
@@ -164,8 +165,12 @@ class Eyes:
             if not words:
                 raise ValueError("the open model needs a vocabulary")
             if self.vocab.get(key) != words:
+                # Ultralytics loads its text model from the disk for every get_text_pe: 3 to 5 s on a busy computer,
+                # and each camera has words of its own. What it makes of the same words is always the same: kept.
                 try:
-                    m.set_classes(list(words), m.get_text_pe(list(words)))
+                    if words not in self.texts:
+                        self.texts[words] = m.get_text_pe(list(words))
+                    m.set_classes(list(words), self.texts[words])
                 except (TypeError, AttributeError):
                     m.set_classes(list(words))
                 self.vocab[key] = words

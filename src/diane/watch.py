@@ -462,6 +462,17 @@ class Diane:
             timer.daemon = True
             timer.start()
 
+    def warm(self) -> None:
+        """The local models loaded with the words of every watched camera (Vision.warm)."""
+        try:
+            cams = [c for c in sara.cameras() if self.watched(c)]
+        except Exception as e:
+            log.info("vision: Sara's cameras not known yet (%s): the usual words alone are loaded", str(e)[:120])
+            cams = []
+        with self.policy_lock:
+            vocabs = [self.policy.camera(c).get("vocab") or default_vocab() for c in cams]
+        self.vision.warm([v for i, v in enumerate(vocabs) if v not in vocabs[:i]] or None)
+
     def side_by_side(self) -> bool:
         """Whether a look's pictures, clip and trackers are made at the same time ([vision] side_by_side)."""
         return bool(self.s.side_by_side and self.vision.enabled)
@@ -2782,7 +2793,7 @@ class Diane:
             except RuntimeError as e:
                 log.warning("chat: %s", e)
         if self.side_by_side():
-            threads.append(threading.Thread(target=self.vision.warm, name="vision-warm", daemon=True))
+            threads.append(threading.Thread(target=self.warm, name="vision-warm", daemon=True))
         for t in threads:
             t.start()
         log.info("Diane runs: %s, watching %s, budget $%.2f a day, spent today $%.4f; vision %s; channels %s",

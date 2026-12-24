@@ -129,12 +129,13 @@ class Vision:
         self.long_line = s.workers // 4
         self.long_off_until = 0.0
 
-    def warm(self) -> None:
-        """Both servers with the trackers loaded, before the first look needs them (side_by_side)."""
-        for long in (False, True):
-            for model in ("general", "open"):
+    def warm(self, vocabs: list[list[str]] | None = None) -> None:
+        """Both servers with the trackers loaded and each camera's words known, before the first look needs them
+        (side_by_side). Each word list is a request of its own: a look goes between them."""
+        for model, words in [("general", None)] + [("open", w) for w in vocabs or [default_vocab()]]:
+            for long in (False, True):
                 try:
-                    self.ask({"op": "load", "model": model, "vocab": default_vocab()}, long=long)
+                    self.ask({"op": "load", "model": model, "vocab": words}, long=long)
                 except Exception as e:
                     log.warning("vision: %s could not be loaded before its first look: %s", model, str(e)[:160])
 

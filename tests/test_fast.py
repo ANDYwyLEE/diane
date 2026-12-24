@@ -324,5 +324,50 @@ def test_a_short_clip_goes_to_the_server_with_the_shorter_line(monkeypatch):
     v.track("c.mp4", "open", ["cat"], beside=True)
     assert [a[2] for a in asked] == [False, True, False, True, False]
     asked.clear()
+    v.warm([["cat"], ["dog"]])
+    assert [a[1] for a in asked] == ["general"] * 2 + ["open"] * 4
+    asked.clear()
     v.warm()
     assert sorted(asked) == sorted(("load", m, long) for m in ("general", "open") for long in (False, True))
+
+
+def test_the_words_of_a_camera_are_read_once(monkeypatch):
+    """The open model's reading of a word list loads a text model from the disk each time: 3 to 5 s at every change
+    from one camera to another."""
+    import importlib.util
+    import sys
+    from pathlib import Path
+    from diane import sara
+    from test_core import early_diane
+    spec = importlib.util.spec_from_file_location("vision_server_words", Path(__file__).parent.parent / "tools" / "vision_server.py")
+    vs = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(vs)
+    read, now = [], []
+
+    class Model:
+        def __init__(self, path):
+            pass
+
+        def add_callback(self, *a):
+            pass
+
+        def get_text_pe(self, words):
+            read.append(tuple(words))
+            return f"numbers of {words}"
+
+        def set_classes(self, words, numbers):
+            now[:] = [words, numbers]
+    monkeypatch.setitem(sys.modules, "ultralytics", type("U", (), {"YOLO": Model, "YOLOE": Model}))
+    eyes = vs.Eyes("0", 0.2, 0, 8)
+    for words in (["cat"], ["duck", "fox"], ["cat"], ["cat"], ["duck", "fox"]):
+        eyes.model("open", words)
+        assert now == [words, f"numbers of {words}"]
+    assert read == [("cat",), ("duck", "fox")]
+    # and before the first look: every watched camera's list, each once
+    d, asked = early_diane('[watch]\nskip = ["street"]\n[vision]\nside_by_side = true\n'), []
+    d.vision.warm = asked.append
+    d.policy.camera = lambda cam: {"vocab": {"pond": ["duck"], "yard": ["duck"], "street": ["car"]}.get(cam)}
+    monkeypatch.setattr(sara, "cameras", lambda: {"pond": {}, "yard": {}, "door": {}, "street": {}})
+    d.warm()
+    from diane.detector import default_vocab
+    assert asked == [[["duck"], default_vocab()]]
