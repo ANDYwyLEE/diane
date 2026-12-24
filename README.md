@@ -1,7 +1,7 @@
 # Diane
 
-**AI situational awareness for security cameras.** Diane is an agentic AI assistant that goes beyond motion detection
-and object detection: it understands what is going on in front of your cameras, and tells you.
+**Real-time AI situational awareness for security cameras.** Diane is an agentic AI assistant that goes beyond motion
+detection and object detection: it understands what is going on in front of your cameras while it happens, and tells you.
 
 Your camera software raises motion all the time, and most of it is false: light, shadows, rain, insects on the lens.
 Diane looks at every event, throws away what is false, groups what goes on for a while into one *episode* ("about 40
@@ -24,10 +24,12 @@ Camera watching has gone through three steps:
 
 Diane is built for the third step, and uses the first two as cheap filters in front of it.
 
+**In real time.** Diane can look seconds after something begins, not when it is over (`[watch] early_look_seconds`),
+and say a first word about a person or a car before the full judgement is in. From the first movement to the judgement
+takes a little over ten seconds today; the goal is the pace of a conversation, three to four seconds.
+
 **And she can be asked.** A recorder keeps everything and leaves the searching to you. Diane keeps what happened, in
 words, with its picture and clip, so "when did the fox come this week?" is a question, not an evening of rewinding.
-She is no replacement for a recorder, though: what neither Sara nor she noticed is gone once it leaves the cameras'
-memory (about 30 minutes). Where you need proof of everything, let a recorder run beside her.
 
 ## How it looks at an event
 
