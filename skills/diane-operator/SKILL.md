@@ -111,7 +111,8 @@ Nothing is asked of you. A rule of the owner's names you for that camera and kin
 says who saw it (`local models`: about 6 s after the event's start, before the observer looked; a second item with
 `update_of` brings the observer's `verdict`, and `real: false` there means it was not so; `observer`: the verdict
 itself is the first word; with `weak: true` the local models saw no person at all, and it is often a chair, a table's
-feet or a changed light: look at the picture first). Act on the owner's standing orders in your notes ("when the guests come down in the
+feet or a changed light: look at the picture first; with `late: true` the looks were behind and it is minutes old: look
+at the scene now before you say it). Act on the owner's standing orders in your notes ("when the guests come down in the
 morning, tell me"): look at `picture_small`, `sara look ID` for the scene now, and say it once with
 `diane send --channel NAME "..."`; where no order applies, take it in and wait again. Undo what you said or did if
 an item with `update_of` says it was not so: the observer's on what the local models said, or, about ten seconds

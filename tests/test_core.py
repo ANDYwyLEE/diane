@@ -1991,6 +1991,104 @@ def test_long_clips_have_a_vision_server_of_their_own(monkeypatch, caplog):
         v.track("e.mp4", long=True)
 
 
+def test_long_clips_do_not_hold_every_look():
+    """2026-12-24: another program had the first site's GPUs, a long clip took minutes, all eight looks stood in the
+    second server's line, and for 14 minutes only one camera got a verdict while the first server had nothing to do.
+    When its line is full a long clip's first 30 s go to the first server."""
+    import threading
+    from diane import detector
+    skip_diane('[vision]\npython = "/nowhere/python"\n[watch]\nworkers = 8\n')
+    v, asked, go = detector.Vision(), [], threading.Event()
+    v.p = v.p_long = type("P", (), {"poll": lambda self: None, "kill": lambda self: None, "wait": lambda self: None})()
+    v.p_long = type("P", (), {"poll": lambda self: None})()
+
+    def answer(p, req):
+        asked.append(("long" if p is v.p_long else "first", req.get("max_frames")))
+        if p is v.p_long:
+            assert go.wait(10)
+        return {"ok": True, "tracks": [], "frames": 1}
+    v._answer = answer
+    assert v.long_line == 2
+    held = [threading.Thread(target=v.track, args=(f"{i}.mp4",), kwargs={"max_frames": 3000, "long": True})
+            for i in range(3)]
+    for n, t in enumerate(held, 1):
+        t.start()
+        end = time.time() + 5
+        while v.lock_long.busy() < n and time.time() < end:
+            time.sleep(0.005)
+    assert v.lock_long.busy() == 3 and v.lock_long.waiting() == 2
+    v.track("d.mp4", max_frames=3000, long=True)              # the fourth does not wait
+    v.track("e.mp4", max_frames=3000)                         # a short event's clip is never cut
+    assert asked == [("long", 3000), ("first", 300), ("first", 3000)]
+    go.set()
+    for t in held:
+        t.join(5)
+    v.track("f.mp4", max_frames=3000, long=True)
+    assert asked[3:] == [("long", 3000)] * 3, "with room in the line: whole again"
+    # one server for all: a line of its own work does not cut the clip, a full one does
+    v.long_off_until, asked[:] = time.time() + 60, []
+    v.track("g.mp4", max_frames=3000, long=True)
+    v.lock.waiting = lambda: 3
+    v.track("h.mp4", max_frames=3000, long=True)
+    assert asked == [("first", 3000), ("first", 300)]
+
+
+def test_a_part_of_a_clip_does_not_close_the_gate(monkeypatch):
+    """The vision gate drops an event in which the local models found nothing: not when they saw a part of it."""
+    for cut, status in ((False, "dropped"), (True, "asked")):
+        d = early_diane()
+        t0 = time.time() - 60
+        d.policy.camera = lambda cam: {"vision_gate": "on"}
+        eid = d.ledger.add_event("hall", {"kind": "motion", "from": {"t": t0}, "to": {"t": t0 + 40}}, "queued")
+        row = dict(d.ledger.q("SELECT * FROM events WHERE id=?", (eid,))[0])
+        found = {"tracks": [], "frames": 300, "cut": cut, "best": None}
+        d.see = lambda *a: {"full": "x.jpg", "site_in": [], "site_out": [], "general": found, "open": found, "own": None,
+                            "tracks_all": [], "notes": [], "text": "", "clip": None, "best": None, "light": None}
+
+        class Asked(Exception):
+            pass
+
+        def came_back(*a):
+            raise Asked
+        d.came_back = came_back
+        try:
+            d.look_at("hall", [row])
+            got = d.ledger.q("SELECT status FROM events WHERE id=?", (eid,))[0][0]
+        except Asked:
+            got = "asked"
+        assert got == status, cut
+
+
+def test_the_operator_hears_that_the_looks_are_behind(monkeypatch, caplog):
+    """2026-12-24: the looks came 20 s late, then 60, then for one camera alone, and nobody knew for an hour."""
+    import logging
+    caplog.set_level(logging.INFO)
+    d = early_diane()
+    said, now = [], time.time()
+    d.behind, d.session = None, type("S", (), {"submit": lambda self, line, item=None: said.append(line) or True})()
+    old = d.ledger.add_event("hall", {"kind": "motion"}, "triaged")
+    d.ledger.update("events", old, received=now - 9000)
+    a, b = (d.ledger.add_event(c, {"kind": "motion"}, "queued") for c in ("hall", "gate"))
+    d.ledger.update("events", a, received=now - 170)
+    d.ledger.update("events", b, received=now - 5)
+    d.looks_behind(now)
+    assert d.behind is None and not said, "not yet"
+    d.looks_behind(now + 20)
+    assert d.behind and not said, "seen once: the machine may just have slept"
+    d.looks_behind(now + 40)
+    d.looks_behind(now + 60)
+    assert len(said) == 1 and "the looks are behind: 2 events wait" in said[0] and "(4 min)" in said[0]
+    assert "silence from the cameras means nothing" in said[0] and caplog.text.count("the looks are behind") == 1
+    d.ledger.update("events", a, status="triaged")
+    d.looks_behind(now + 80)
+    assert len(said) == 1, "the other one waits since 85 s: not in time yet"
+    d.ledger.update("events", b, status="dropped")
+    d.looks_behind(now + 100)
+    d.looks_behind(now + 120)
+    assert len(said) == 2 and "in time again" in said[1] and d.behind is None
+    assert "the looks are in time again" in caplog.text
+
+
 def early_diane(toml: str = '[watch]\nearly_look_seconds = 3\n'):
     import queue
     import threading
@@ -2951,6 +3049,26 @@ def test_a_first_word_reaches_the_operators_agent_and_the_observer_says_it_when_
     vid = look("yard", "person", 10)
     d.first_follow(None, "yard", g, verdict(True, "a walker"), vid, {"id": 10}, vis, 56)
     assert len(sent) == 1 and len(items) == 1
+
+    # (the looks were behind, 2026-12-24: a word 7.6 min after its pictures came like any other. The agent hears it as
+    # late, the people not at all; minutes after the event's begin alone are not late: somebody came in meanwhile)
+    del items[:], sent[:]
+    d.first_last.clear()
+    old = {"t_from": time.time() - 706, "t_to": time.time() - 458}
+    vid = look("door", "person", 18)
+    d.first_follow(None, "door", old, verdict(True, "four at the table"), vid, {"id": 18}, vis, 57)
+    d.first_last.clear()
+    first = d.first_word("door", {**old, "going_on": True}, {"tracks_all": [person], "best": None, "full": full}, 58, None)
+    first["thread"].join(5)
+    assert not sent and [i[1]["late"] for i in items] == [True, True] and all("first word, LATE: door: " in i[0] for i in items)
+    assert "8 min ago, for the looks are behind: no news" in items[0][0] and "just now" not in items[1][0]
+    d.first_last.clear()
+    d.first_open.clear()
+    vid = look("door", "person", 19)
+    d.first_follow(None, "door", {"t_from": time.time() - 706, "t_to": time.time() - 9}, verdict(True, "a guest"), vid,
+                   {"id": 19}, vis, 59)
+    assert len(sent) == 1 and items[2][1]["late"] is False and "LATE" not in items[2][0]
+    d.first_last.clear()
 
     # 3. the observer alone saw a person, the local models nobody at all (a table's feet in the sun, 12-23): the agent
     #    hears it with that said, the people when a later look has the local models' person too

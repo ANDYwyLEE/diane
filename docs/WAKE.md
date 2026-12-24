@@ -130,7 +130,7 @@ get it), `skill` (the path of the skill file, when the checkout has it), `needs_
 | `doubt` | `note` | an episode was told as the agent decided one of its looks, although the stills across it speak against that: `{"decided", "against"}` (the decision's label; what the operator's model sees), with `episode_id`, `look_id` and `if_you_disagree` |
 | `outage` | `note` | the models could not be reached and what waited is judged now: `{"from", "until", "minutes", "why", "looks": {"judged", "counted", "lost", "over_budget"}, "real", "site_events", "passed_over", "episodes": [{"episode_id", "camera", "place", "at", "until", "severity", "events", "looks", "label", "report", "picture", "clip"}]}` (the 30 that weigh most, by time) |
 | `standstill` | `note` | Diane herself stood still (the machine, or the watcher) and is back: `{"from", "until", "minutes", "real", "episodes": [as in `outage`], "site_events", "from_feeds": [{"feed", "camera", "at", "what", "moment", "text"}], "not_looked_at", "without_pictures": [{"camera", "at"}]}`: what happened in that time and was told to nobody, and how many events could not be looked at any more |
-| `by`, `weak`, `seconds_after_start`, `event`, `verdict` | `first_word` | who says it (`local models`, `observer`); a person the observer alone saw, the local models nobody at all; how long after the event's start; Diane's number of the event; the observer's `real`, `what`, `label`, `reason`, `severity` (null until it has looked) |
+| `by`, `weak`, `late`, `seconds_after_start`, `event`, `verdict` | `first_word` | who says it (`local models`, `observer`); a person the observer alone saw, the local models nobody at all; whether the pictures ended two minutes ago or more; how long after the event's start; Diane's number of the event; the observer's `real`, `what`, `label`, `reason`, `severity` (null until it has looked) |
 | `from`, `where`, `mention`, `voice`, `files` | `message` | who wrote (as Diane's people list names them), the channel or `private`, whether Diane was addressed, a transcribed voice message, the pictures' paths |
 
 Paths are absolute, on Diane's computer. A wake holds no camera address, token, chat id, or anything from
@@ -173,15 +173,18 @@ reported it). The first is the rule that made the wake;
   they saw no person at all, neither in the still nor in the clip: such a word is often wrong, so look at the picture
   before acting on it (the people's channels get none until a later look has the local models' person too). Either may have
   come from the early look, while the event went on: when the look at the whole event then says that it was not so,
-  one more wake with `update_of` says that (`by: "observer"`, `real: false` or another `what`). Once per kind in
-  a real episode. Nothing is asked: what to do is the agent's, by the owner's standing orders ("tell me when the
+  one more wake with `update_of` says that (`by: "observer"`, `real: false` or another `what`). With `late: true` the
+  looks were behind and the pictures ended two minutes ago or more: no news, and the people's channels got none.
+  Once per kind in a real episode. Nothing is asked: what to do is the agent's, by the owner's standing orders ("tell me when the
   guests come down in the morning"); `picture` is the moment, `sara look ID` the scene now.
 - **`site_event`**: something another eye of the site saw, told by a feed of the site's own (a detector at the
   gate, a door bell: `[feeds.NAME]` in the site folder's `site.toml`, docs/INSTALL.md 9). It comes as it happens,
   with the feed's line in `text` and its source's fields in `data`; `camera` is the camera the feed belongs to, so
   `diane quiet`, a pace and `diane expect` of that camera hold for it too. Nothing is asked. An event older than
   ten minutes (a feed that tells what it missed) is kept and not told; `diane now` shows the last ones.
-- **`note`**: any other word of Diane's. A camera without a picture (`camera_state`: `gone`) or giving pictures
+- **`note`**: any other word of Diane's. That the looks are behind (events wait three minutes or more for theirs,
+  mostly because another program keeps the computer or its GPU busy), and that they are in time again: until then
+  silence from the cameras means nothing. A camera without a picture (`camera_state`: `gone`) or giving pictures
   again (`back`) is a note with `camera_state`, `since` and `cameras` (`[{"camera", "place", "since", "minutes"}]`;
   several gone within two minutes of each other come in one); `camera` is set when there is one. A note with
   `outage` comes once, after a time without the models: all that happened in it, judged now, with nothing told to

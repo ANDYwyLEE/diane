@@ -62,6 +62,7 @@ def travelled(t: dict) -> bool:
 
 
 LONG_RETRY_S = 3600.0            # a second server that could not start or load is tried again after this
+SHORT_CUT_S = 30.0               # what the trackers follow of a long clip whose line is full (Vision.track)
 
 
 class Turn:
@@ -93,6 +94,11 @@ class Turn:
         with self.cond:
             return len(self.line)
 
+    def busy(self) -> int:
+        """Those who wait and the one whose turn it is."""
+        with self.cond:
+            return len(self.line) + self.held
+
 
 class Vision:
     def __init__(self):
@@ -117,6 +123,10 @@ class Vision:
         # server takes its work, as before.
         self.p_long: subprocess.Popen | None = None
         self.lock_long = Turn()
+        # At the second server, beside the clip it works on, no more than this many. On a morning when another program
+        # had the first site's GPUs all eight looks stood there, the groups that waited behind them grew to long ones
+        # themselves, and for 14 minutes no camera but one got a verdict, while the first server had nothing to do.
+        self.long_line = s.workers // 4
         self.long_off_until = 0.0
 
     def _start(self) -> subprocess.Popen:
@@ -190,7 +200,13 @@ class Vision:
         ignore: regions (x, y, w, h) where the camera's owner said that what changes is no motion: a thing that
         stays there is not alive for the picture changing under it (lamps that twinkle). max_frames: only the
         clip's first pictures (reply["cut"] says whether it was longer). long: the clip of a long event, for the
-        second server. first: before the requests that wait (Diane.goes_first)."""
+        second server; where its line is full (long_line) the first server takes the clip's first SHORT_CUT_S
+        alone. first: before the requests that wait (Diane.goes_first)."""
+        if long:
+            second = time.time() >= self.long_off_until
+            if (self.lock_long.busy() if second else self.lock.waiting()) > self.long_line:
+                short = int(SHORT_CUT_S * fps)
+                long, max_frames = False, min(max_frames or short, short)
         return self.ask({"op": "track", "model": model, "video": str(video), "vocab": vocab, "fps": fps,
                          **({"best_image": str(best_image)} if best_image else {}),
                          **({"max_frames": max_frames} if max_frames else {}),

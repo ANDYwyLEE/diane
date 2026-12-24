@@ -394,7 +394,7 @@ def pass_over(led, a: float, b: float) -> int:
 def first_item(camera: str, info: dict | None, t_from: float, what: str, by: str, after_s: float, picture,
                event: int | None, verdict: dict | None = None, look: int | None = None, episode: int | None = None,
                update_of: str | None = None, att: dict | None = None, usual: dict | None = None,
-               back: dict | None = None, weak: bool = False) -> dict:
+               back: dict | None = None, weak: bool = False, late: bool = False) -> dict:
     """A first word for the agent (a [[notify.first_word]] rule with the channel `operator`): a person or a vehicle
     at a camera, now. by "local models": the object models followed it in the event's clip and the observer has not
     looked yet (`verdict` null); by "observer": the observer's verdict, either as the first word itself (the local
@@ -403,13 +403,14 @@ def first_item(camera: str, info: dict | None, t_from: float, what: str, by: str
     of this time of day (days 0: never). `back`: this one came back while the camera's episode is still open, the
     agent's own rule asked for it (`diane hear --back`): when one was last seen there, how long the looks saw nobody,
     how many pictures of that time were asked and in how many of them one was; null for an episode's first. `weak`:
-    a person the observer alone named, of whom the local models saw nothing at all. Nothing is asked: what to do with it is the agent's, by the owner's standing orders."""
+    a person the observer alone named, of whom the local models saw nothing at all. `late`: the pictures ended minutes
+    ago (the looks were behind), the people's channels got nothing. Nothing is asked: what to do with it is the agent's, by the owner's standing orders."""
     item = _base("first_word", camera, info, t_from)
     item.update({
         "back": back and {"last_seen": moment(back["last"]), "nobody_s": round(back["nobody_s"]),
                           "pictures": back["pictures"], "seen_in": back["seen_in"]},
         "update_of": update_of, "event": event, "look_id": look, "episode_id": episode,
-        "what": what, "by": by, "weak": weak, "seconds_after_start": round(float(after_s), 1), "verdict": verdict,
+        "what": what, "by": by, "weak": weak, "late": late, "seconds_after_start": round(float(after_s), 1), "verdict": verdict,
         "why": why("first_word"), "usual": usual,
         "picture": existing(picture), "picture_small": small(existing(picture)),
         "needs_answer": False, "answer": [],

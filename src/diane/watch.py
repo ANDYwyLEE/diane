@@ -51,6 +51,10 @@ EARLY_STALE_S = 30.0      # a begin record older than this (Sara's follow starte
 FIRST_AGAIN_S = 600.0     # after a first word that the observer took back or could not check: none from that
                           # camera for this long
 FIRST_GONE_S = 30.0       # a thing last seen longer ago than this is not told as "just now" (Diane.first_word)
+FIRST_LATE_S = 120.0      # a first word this long after the pictures it is about: no news to people any more, and the
+                          # operator is told how late it is (8 s in the middle, 108 s at most on an ordinary day)
+BEHIND_S = 180.0          # an event that waits this long for its look: the operator hears that the looks are behind
+BEHIND_ROWS = 5000        # ... looked for among this many of the newest events
 FIRST_GAP_S = 60.0        # and never two from a camera within this (two looks at once; the seconds until the verdict)
 EARLY_AGAIN = ((30.0, 2.0), (120.0, 5.0), (None, 15.0))
                           # an early look that waits for a key picture to show the event asks Sara again while the
@@ -174,6 +178,7 @@ class Diane:
         self.seen_at: dict[tuple[str, str], float] = {}     # (camera, person or vehicle) -> when a look last had one
         self.began = time.time()                  # (before the first look: nobody seen since the start)
         self.running_lock = threading.Lock()
+        self.behind: dict | None = None           # since when the looks are behind, and whether it was told (looks_behind)
         self.verify_q: queue.Queue[int] = queue.Queue()
         self.stop = threading.Event()
         self.cam_info: dict[str, dict] = {}
@@ -892,7 +897,8 @@ class Diane:
                 return
             log.info("look again %s: new to the local models %.0f s after the event's begin: %s", cam,
                      time.time() - g["t_from"], ", ".join(sorted(news)))
-        if pc.get("vision_gate") == "on" and vis["full"] is not None and not travelling_light(
+        cut = any((vis.get(k) or {}).get("cut") for k in ("general", "open", "own"))     # (nothing in a part of it)
+        if pc.get("vision_gate") == "on" and vis["full"] is not None and not cut and not travelling_light(
                 vis.get("light")) and not anything_found(
                 vis["site_in"], vis["tracks_all"], g["region"], pc.get("vision_min_conf", 0.35)):
             self.ledger.update("events", lead, status="dropped", reason="vision: nothing in the region")
@@ -1025,11 +1031,14 @@ class Diane:
                      or self.attention.wants(cam, k, "start", now)), None)
         if kind is None or self.over_budget():
             return None
+        late = self.late(g, now)
         with self.first_lock:
             if (now - self.first_denied.get(cam, 0.0) < FIRST_AGAIN_S
                     or now - self.first_last.get(cam, 0.0) < FIRST_GAP_S):
                 return None
             people, att = self.first_for(cam, kind, now)
+            if late:
+                people = []
             if not people and not att["tell"]:
                 return None
             self.first_last[cam] = now
@@ -1055,11 +1064,12 @@ class Diane:
             if agent:
                 usual = self.usual_here(cam, kind)
                 first["agent"] = self.first_to_agent(
-                    f"first word: {cam}: a {kind}, just now ({after:.0f} s after the event's start), by the local "
-                    f"object models; the observer's word follows." + (f" Picture: {picture}." if picture else "")
+                    f"first word{', LATE' if late else ''}: {cam}: a {kind}, {late or 'just now'} ({after:.0f} s after "
+                    f"the event's start), by the local object models; the observer's word follows."
+                    + (f" Picture: {picture}." if picture else "")
                     + self.usual_words(usual) + self.att_words(att) + " Nothing is asked.",
                     wake.first_item(cam, self.info(cam), g["t_from"], kind, "local models", after, picture, lead,
-                                    att=att, usual=usual))
+                                    att=att, usual=usual, late=bool(late)))
             if told is not None:
                 told.join()
             log.info("first word %s: %s, %.1f s after the start: %s%s", cam, kind, after, first["out"] or "",
@@ -1069,6 +1079,17 @@ class Diane:
         with self.first_lock:
             self.first_open[cam] = first
         return first
+
+    @staticmethod
+    def late(g: dict, now: float) -> str:
+        """Words for a first word that comes FIRST_LATE_S or more after the end of the pictures it is about (the
+        looks were behind), else nothing. Not the time since the event's begin: somebody can come in minutes after it.
+        On the first site a word on four people at breakfast came 7.6 minutes after its pictures, as a first word
+        like any other."""
+        ago = now - g["t_to"]
+        return "" if ago < FIRST_LATE_S else (f"seen until {time.strftime('%H:%M:%S', time.localtime(g['t_to']))}, "
+                                              f"{ago / 60:.0f} min ago, for the looks are behind: no news, the "
+                                              f"scene now may be another")
 
     # -- who comes back, who is still there (diane hear --back, diane remind)
     def there(self, cam: str, at: float | str, path: Path) -> list[dict]:
@@ -1179,15 +1200,15 @@ class Diane:
                 continue
             best = (vis.get("best") or {}).get("path")
             picture = best if best and Path(best).exists() else str(vis["full"]) if vis["full"] else None
-            after = now - g["t_from"]
-            line = (f"first word: {cam}: a {kind} is back, just now ({after:.0f} s after the event's start), by the local "
-                    f"object models; the looks saw none for {nobody:.0f} s"
+            after, late = now - g["t_from"], self.late(g, now)
+            line = (f"first word{', LATE' if late else ''}: {cam}: a {kind} is back, {late or 'just now'} ({after:.0f} s "
+                    f"after the event's start), by the local object models; the looks saw none for {nobody:.0f} s"
                     + (f", nor did {len(before) - len(seen)} of {len(before)} pictures of the last "
                        f"{came[kind] - min(before):.0f} s" if before else "")
                     + f" (who sits hidden is not seen), and episode {ep['id']} is still open."
                     + (f" Picture: {picture}." if picture else "") + self.att_words(att) + " Nothing is asked.")
             item = wake.first_item(cam, self.info(cam), g["t_from"], kind, "local models", after, picture, lead,
-                                   episode=ep["id"], att=att, back={"last": since, "nobody_s": nobody,
+                                   episode=ep["id"], att=att, late=bool(late), back={"last": since, "nobody_s": nobody,
                                                                     "pictures": len(before), "seen_in": len(seen)})
             log.info("back %s: %s, %.1f s after the start, nobody seen for %.0f s (in %d of %d pictures)", cam, kind,
                      after, nobody, len(seen), len(before))
@@ -1447,6 +1468,9 @@ class Diane:
                 people, att = self.first_for(cam, v.what, now)
             if weak:
                 self.first_weak[cam], people = ep["id"], []
+            late = self.late(g, now)
+            if late:
+                people = []
             if not people and not att["tell"]:
                 return
             self.first_last[cam] = now
@@ -1472,15 +1496,16 @@ class Diane:
             if agent:
                 usual = self.usual_here(cam, v.what)
                 first["agent"] = self.first_to_agent(
-                    f"first word: {cam}: {v.what}, by the observer ({after:.0f} s after the event's start): {v.label} "
-                    f"(look {vid}, episode {ep['id']})." + (f" Picture: {picture}." if picture else "")
+                    f"first word{', LATE' if late else ''}: {cam}: {v.what}, by the observer ({after:.0f} s after the "
+                    f"event's start{'; ' + late if late else ''}): {v.label} (look {vid}, episode {ep['id']})."
+                    + (f" Picture: {picture}." if picture else "")
                     + (" The local models saw no person at all, in the still or the clip: such a word is often "
                        "wrong, look at the picture before you act on it; the people were not told." if weak else "")
                     + self.usual_words(usual) + self.att_words(att) + " Nothing is asked.",
                     wake.first_item(cam, self.info(cam), g["t_from"], v.what, "observer", after, picture, lead,
                                     {"real": True, "what": v.what, "label": v.label,
                                      "reason": getattr(v, "reason", ""), "severity": int(v.severity)},
-                                    vid, ep["id"], att=att, usual=usual, weak=weak))
+                                    vid, ep["id"], att=att, usual=usual, weak=weak, late=bool(late)))
             if told is not None:
                 told.join()
             log.info("first word %s: %s by the observer, %.1f s after the start: %s%s", cam, v.what, after,
@@ -2242,11 +2267,44 @@ class Diane:
             if self.stood is not None:
                 self.stood.alive()                        # (each may wait for the operator's model)
 
+    def looks_behind(self, now: float | None = None) -> None:
+        """Tells the operator's agent when events wait BEHIND_S or longer for their look, and when they no longer do.
+        Diane's silence means that nothing happened, and it did not on a morning when another program of the owner's
+        took the first site's GPUs: the looks came 20 s late, then 60, then not at all for all cameras but one, and
+        nobody knew for an hour. Told at the second time in a row (the machine may just have slept)."""
+        now = time.time() if now is None else now
+        n, oldest = self.ledger.q("SELECT COUNT(*), MIN(received) FROM events WHERE status='queued' AND "
+                                  "id > (SELECT MAX(id) FROM events) - ?", (BEHIND_ROWS,))[0]
+        waits = now - oldest if n and oldest else 0.0
+        hm = lambda t: time.strftime("%H:%M", time.localtime(t))
+        if waits >= BEHIND_S:
+            if self.behind is None:
+                self.behind = {"since": oldest, "told": False}
+            elif not self.behind["told"]:
+                self.behind["told"] = True
+                busy = f" (load {os.getloadavg()[0]:.0f} on {os.cpu_count()} processors)" if hasattr(os, "getloadavg") else ""
+                log.warning("the looks are behind: %d events wait, the oldest for %.0f s%s", n, waits, busy)
+                if self.session is not None:
+                    self.session.submit(
+                        f"[Diane] the looks are behind: {n} events wait for theirs, the oldest since {hm(oldest)} "
+                        f"({waits / 60:.0f} min). Most often another program keeps this computer or its GPU busy{busy}. "
+                        f"Until I say that they are in time again, silence from the cameras means nothing, and what "
+                        f"comes is late: `{wake.sara()} look CAMERA` shows one now. Nothing is asked.")
+        elif self.behind is not None and waits < BEHIND_S / 3:
+            since, told, self.behind = self.behind["since"], self.behind["told"], None
+            if told:
+                log.info("the looks are in time again, after %.0f min", (now - since) / 60)
+                if self.session is not None:
+                    self.session.submit(f"[Diane] the looks are in time again: they were behind from {hm(since)} to "
+                                        f"{hm(now)}. Nothing is asked.")
+
     def closer(self) -> None:
         while not self.stop.wait(20):
             self.close_over()
             self.storms()
             try:
+                if not self.dry:
+                    self.looks_behind()
                 self.attention_over()
                 if self.session is not None:
                     self.session.maybe_compact()                # every turn re-reads the whole context
