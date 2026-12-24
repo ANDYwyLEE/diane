@@ -27,8 +27,9 @@ class Verdict(BaseModel):
     count: int          # how many of the thing (0 when nothing real)
     severity: int       # 0 to 3, by the severity guide
     confidence: float   # 0 to 1
-    reason: str         # one short sentence, in the site's language: what in the pictures says so
     escalate: bool      # true when the operator should look (unsure and it could matter, or severity 3)
+    reason: str         # one short sentence, in the site's language: what in the pictures says so (last: what stands
+                        # before it is acted on while it is still being written, Answer)
 
 
 SYSTEM = """\
@@ -169,7 +170,11 @@ def in_language(text: str, code: str) -> bool:
     return not chars or not text.strip() or bool(re.search(f"[{chars}]", text))
 
 
-JUDGEMENT = ("real", "what", "label", "count", "severity", "confidence")      # what is acted on; the reason comes after
+JUDGEMENT = ("real", "what", "label", "count", "severity", "confidence", "escalate")   # acted on; the reason comes after
+# With [watch] verdict_at_once. Asked again with these words, 28 kept looks of the first site gave the same verdicts in
+# 3.55 s instead of 4.19 (middle), the slowest in 4.3 instead of 6.2: the model thought in 517 tokens instead of 696.
+BRIEF = ("\n\nSomebody waits for this answer, and every second counts. Look at the pictures, decide, and answer: think in "
+         "one or two short sentences at most, without going through the rules or weighing the wording of the label.")
 
 
 def bounded(v: Verdict) -> Verdict:
@@ -195,8 +200,7 @@ class Answer:
 
         def soon(fields: dict) -> None:
             if self.v is None and all(k in fields for k in JUDGEMENT):
-                self.v = bounded(llm.without_markup(Verdict(**{k: fields[k] for k in JUDGEMENT}, reason="",
-                                                            escalate=False)))
+                self.v = bounded(llm.without_markup(Verdict(**{k: fields[k] for k in JUDGEMENT}, reason="")))
                 self.r = llm.Reply(self.v, llm.Usage(), 0.0, int((time.monotonic() - self.t0) * 1000), model.name)
                 self.there.set()
 
@@ -233,7 +237,8 @@ def judge(model: llm.Model, content: list, soon=None) -> tuple[Verdict, llm.Repl
     in the site's language: in 23 of 326 looks of the first site's midday, in 3 with the language named as the
     last words of the question (describe). For those the same answer is asked for once more in the language: its
     label and reason are taken, the judgement stays the first one's."""
-    reply = model.ask(SYSTEM + "\n" + site_orders(), content, Verdict, **({"soon": soon} if soon else {}))
+    system = SYSTEM + "\n" + site_orders() + (BRIEF if soon else "")
+    reply = model.ask(system, content, Verdict, **({"soon": soon} if soon else {}))
     v = reply.parsed
     s = config.current()
     if not in_language(v.reason, s.language):

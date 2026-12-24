@@ -127,8 +127,8 @@ def without_markup(parsed: BaseModel) -> BaseModel:
 
 
 def fields_so_far(text: str) -> dict:
-    """The fields of a JSON object that is still being written, those whose value is whole: a comma or the closing
-    brace stands behind it (a number, or a word cut in two, could go on)."""
+    """The fields of a JSON object that is still being written, those whose value is whole. Behind a number a comma or
+    the closing brace must stand: it could go on (Claude Code hands each value on when the next one is written)."""
     out, dec, i = {}, json.JSONDecoder(), text.find("{") + 1
     if not i:
         return out
@@ -140,9 +140,11 @@ def fields_so_far(text: str) -> dict:
             while text[i] in " \t\r\n:":
                 i += 1
             value, i = dec.raw_decode(text, i)
+            if not isinstance(value, (int, float)) or isinstance(value, bool):
+                out[key] = value
             while text[i] in " \t\r\n":
                 i += 1
-            if text[i] not in ",}" or not isinstance(key, str):
+            if text[i] not in ",}":
                 return out
             out[key] = value
     except (ValueError, IndexError):

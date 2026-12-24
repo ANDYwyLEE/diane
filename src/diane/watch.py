@@ -22,7 +22,7 @@ from .detector import (FIXED_WINDOW_S, Vision, alive, anything_found, default_vo
                        light_words, nobody_there, split_by_region, summary, sure_of, track_summary, track_zoom,
                        travelling_light, zoom_moment, zoom_track)
 from .ledger import Ledger
-from .policy import Policy, parse_region, region_text
+from .policy import Policy, overlap, parse_region, region_text
 from .operator import Operator
 from .observer import Answer, describe, judge, merge, pictures_dir
 
@@ -48,6 +48,7 @@ PLAYED = "cameras-played.json"    # in DATA: the watched cameras that played at 
 REPEAT_S = 3 * 3600      # a thing told from a camera is not told again from there for this long, unless urgent
 EARLY_TAIL_S = 2.0        # an event that ended within this of its early look was seen whole (Diane.ended)
 GLANCE_BEFORE_S = 1.0     # no glance begins later than this before the early look's time (Diane.looked)
+GLANCE_SIZES_S = 8.0      # but those of an event that began by the pictures' sizes go on until here
 EARLY_STALE_S = 30.0      # a begin record older than this (Sara's follow started again) gets no early look
 FIRST_AGAIN_S = 600.0     # after a first word that the observer took back or could not check: none from that
                           # camera for this long
@@ -494,11 +495,12 @@ class Diane:
         if not self.goes_first(cam) and (self.ready.qsize() or self.vision.waiting() > 1):
             return
         with self.policy_lock:
-            if not begin.get("region") and self.policy.camera(cam)["sizes_only"] == "drop":
-                return                                # Sara has no picture of it yet: the early look asks for one
+            sizes = not begin.get("region") and self.policy.camera(cam)["sizes_only"] == "drop"
         now = time.time()
         ev = {**begin, "state": "end", "t": round(now, 3), "seconds": round(now - t, 1), "early": True, "glance": True,
               "look_again": "glance",
+              # (it began by the pictures' sizes: only who is surely followed counts, Diane.sure_there)
+              **({"found_by": "both", "glance_sure": True} if sizes else {}),
               "to": {"t": round(now, 3), "time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now))}}
         with self.running_lock:
             run = self.running.get(cam)
@@ -508,6 +510,18 @@ class Diane:
             if row is not None:
                 run["looking"][row] = None
                 run["glance"] = row
+
+    @staticmethod
+    def sure_there(vis: dict, pc: dict) -> list[str]:
+        """Who the trackers follow surely (detector.sure_of) outside what the camera leaves out. Of an event that began by
+        the pictures' sizes Sara cannot say where it is before a key picture shows it: 28 % of the early looks at the
+        first site's reception and restaurant waited for that, more than half of them for a person who was in sight."""
+        out, only = [parse_region(r) for r in pc.get("ignore") or []], [parse_region(r) for r in pc.get("watch") or []]
+        def there(t):
+            boxes = (t["first"], t["last"])
+            return not any(all(overlap(b, r) >= 0.8 for b in boxes) for r in out if r) and \
+                (not only or any(overlap(b, r) >= 0.1 for b in boxes for r in only if r))
+        return sure_of([t for t in vis["tracks_all"] if there(t)])
 
     def glanced(self, cam: str, g: dict, rows: list[dict]) -> bool:
         """The local models had something at a glance: from here on it is the event's early look, whose row and moment
@@ -711,12 +725,14 @@ class Diane:
             if (nth is None and not glanced) or run["looking"]:
                 return
             run["due"] = None
-        if nth is None:                               # a glance that had nothing: the next, while there is time for it
-            if time.time() - t < self.s.early_look_seconds - GLANCE_BEFORE_S:
-                self.glance(cam, t)
-            return
-        if not self.stop.is_set():
+        if nth is not None and not self.stop.is_set():
             self.early(cam, t, nth == 0, False, nth)
+        # a glance that had nothing: the next, while there is time for it. The early look of an event that began by the
+        # pictures' sizes has no time of its own (it waits for a key picture): glances go on until it comes
+        until = GLANCE_SIZES_S if any("glance_sure" in (r["raw"] or "") for r in rows) else \
+            self.s.early_look_seconds - GLANCE_BEFORE_S
+        if glanced and time.time() - t < until:
+            self.glance(cam, t)
 
     def second(self, cam: str, g: dict, real: bool) -> None:
         """After the verdict of an early look without a region (Diane.early) that found nothing real: when the
@@ -983,6 +999,9 @@ class Diane:
             sheet_made = Beside(lambda: self.sheet(cam, g, stem))     # the observer will be asked: made meanwhile
         vis = self.see(cam, g, pc, d, stem)
         news = self.news(cam, g, vis)
+        if news and any(r.get("look_again") == "glance" and "glance_sure" in (r["raw"] or "") for r in rows) \
+                and not self.sure_there(vis, pc):
+            news = set()
         if all(r.get("look_again") for r in rows):        # a look again (Diane.look_again): the local models' alone
             if not news:
                 why = "the event ended meanwhile" if news is None else "nothing new since the look before"
@@ -1112,9 +1131,8 @@ class Diane:
         self.ledger.add_spend(r.model, "triage", r.usage, r.cost)
         if (w.real, w.what, w.severity) != (answer.v.real, answer.v.what, answer.v.severity):
             log.warning("%s: look %d: the whole answer judges otherwise than its beginning", cam, vid)
-        v = v.model_copy(update={"reason": w.reason, "escalate": w.escalate and v.real})
-        self.ledger.update("verdicts", vid, reason=v.reason, escalate=int(v.escalate), model=r.model, cost=r.cost, ms=r.ms,
-                           input_tokens=r.usage.input_tokens, output_tokens=r.usage.output_tokens)
+        v = v.model_copy(update={"reason": w.reason})
+        self.ledger.update("verdicts", vid, reason=v.reason, model=r.model, cost=r.cost, ms=r.ms, input_tokens=r.usage.input_tokens, output_tokens=r.usage.output_tokens)
         return v
 
     def verdict(self, cam: str, g: dict, event: int, v, r, sheet, zoom, unverified: str | None = None,

@@ -19,7 +19,7 @@ def test_no_test_file_has_the_sites_own_data_folder(tmp_path):
 
 
 FULL = {"real": True, "what": "person", "label": "a guest", "count": 1, "severity": 1, "confidence": 0.9,
-        "reason": "Someone, with a \"bag\", comes in", "escalate": False}
+        "escalate": True, "reason": "Someone, with a \"bag\", comes in"}
 
 
 def test_the_fields_of_an_answer_that_is_still_being_written():
@@ -34,6 +34,7 @@ def test_the_fields_of_an_answer_that_is_still_being_written():
         known = len(got)
     assert order == list(FULL)
     assert llm.fields_so_far('{"count": 1') == {} and llm.fields_so_far('{"count": 1,') == {"count": 1}
+    assert llm.fields_so_far('{"escalate": true') == {"escalate": True} and llm.fields_so_far('{"escalate": tr') == {}
     assert llm.fields_so_far("no object at all") == {} and llm.fields_so_far('{"a": 1, broken') == {"a": 1}
 
 
@@ -75,7 +76,7 @@ def test_a_judgement_is_there_before_its_reason():
         assert go.wait(10)
         return whole(severity=3)
     a = observer.Answer(judge, model, ["x"], at_once=True)
-    assert a.early and (a.v.what, a.v.severity, a.v.reason, a.v.escalate) == ("person", 3, "", False)
+    assert a.early and (a.v.what, a.v.severity, a.v.reason, a.v.escalate) == ("person", 3, "", True)
     go.set()
     v, r = a.rest()
     assert v.reason == FULL["reason"] and r.usage.output_tokens == 7
@@ -98,6 +99,21 @@ def test_a_judgement_is_there_before_its_reason():
     assert a.early and a.rest() is None and "cut off" in str(a.error)
 
 
+def test_the_observer_is_asked_to_be_brief_only_when_its_judgement_is_awaited(monkeypatch):
+    systems = []
+
+    def ask(system, content, schema, soon=None):
+        systems.append(system)
+        return llm.Reply(whole()[0], llm.Usage(), 0.0, 900, "m")
+    model = SimpleNamespace(name="m", ask=ask)
+    assert not observer.Answer(observer.judge, model, []).early
+    observer.Answer(observer.judge, model, [], at_once=True)
+    assert [s.endswith(observer.BRIEF) for s in systems] == [False, True]
+    assert systems[1] == systems[0] + observer.BRIEF
+    assert list(observer.Verdict.model_fields)[-1] == "reason" and set(observer.JUDGEMENT) | {"reason"} == \
+        set(observer.Verdict.model_fields)
+
+
 TOML = "[watch]\nearly_look_seconds = 3\nglance_seconds = 0.5\n"
 
 
@@ -107,7 +123,7 @@ def door(tmp_path, monkeypatch):
     from diane import sara, watch
     from test_core import early_diane
 
-    def make(toml=TOML):
+    def make(toml=TOML, region="0.1,0.1,0.5,0.5"):
         d = early_diane(toml)
         d.timers, d.asked, d.tracks, d.looks, d.real = [], [], [], [], True
         monkeypatch.setattr(threading, "Timer", lambda wait, fn, args=(): d.timers.append((wait, fn, args)) or
@@ -139,8 +155,8 @@ def door(tmp_path, monkeypatch):
         monkeypatch.setattr(watch, "judge", judge)
         d.t0 = time.time() - 1
         d.take("door", {"kind": "motion", "state": "begin", "t": d.t0, "found_by": "pictures",
-                        "from": {"t": round(d.t0, 3), "time": "x"}, "region": "0.1,0.1,0.5,0.5",
-                        "region_at": {"t": round(d.t0, 3), "time": "x"}})
+                        "from": {"t": round(d.t0, 3), "time": "x"}, "region": region,
+                        "region_at": region and {"t": round(d.t0, 3), "time": "x"}})
         d.fire = lambda i=0: (lambda wait, fn, args: fn(*args) or wait)(*d.timers.pop(i))
         d.status = lambda row: tuple(d.ledger.q("SELECT status, reason FROM events WHERE id=?", (row["id"],))[0])
 
@@ -250,6 +266,37 @@ def test_a_glance_comes_too_late_or_not_at_all(door):
     assert d.status(row) == ("same", "glance: nothing in the region yet") and d.running["door"]["row"] is None
 
 
+def test_a_glance_at_an_event_that_has_no_place_yet(door, monkeypatch):
+    """An event that began by the pictures' sizes: Sara says where it is at the next key picture that shows it, and the
+    early look waits for that. Who is surely followed meanwhile, outside what the camera leaves out, is seen at once."""
+    from diane import sara
+    d = door(region=None)
+    camera = d.policy.camera
+    d.policy.camera = lambda cam: {**camera(cam), "sizes_only": "drop", "ignore": ["0.0,0.0,0.4,1.0"]}
+    monkeypatch.setattr(sara, "so_far", lambda cam, t: None)              # no key picture has shown it
+    d.fire(next(i for i, t in enumerate(d.timers) if t[0] == 0.5))
+    row = d.taken()
+    assert row["region"] is None and row["found_by"] == "both"
+    d.tracks = [dict(PERSON, conf=0.5)]                                   # somebody, not surely
+    d.look("door", [row])
+    assert not d.asked and d.status(row) == ("same", "glance: nothing yet")
+    row = d.taken()
+    d.tracks = [dict(PERSON, last=[0.15, 0.2, 0.1, 0.4])]                 # surely, where the owner wants nothing seen
+    d.look("door", [row])
+    assert not d.asked
+    # the early look's time: it waits for a key picture, and the glances go on past it
+    row = d.taken()
+    d.fire()
+    assert d.running["door"]["due"] == 0, "it does not go beside a glance"
+    d.running["door"]["seen"].clear()
+    d.tracks = []
+    d.look("door", [row])
+    row = d.taken()
+    d.tracks = [PERSON]
+    d.look("door", [row])
+    assert d.asked == [True] and d.running["door"]["row"] == row["id"] and d.status(row)[0] == "triaged"
+
+
 def test_a_verdict_is_acted_on_at_once_and_gets_its_reason_after(door, monkeypatch):
     from diane import watch
     d, seen = door(TOML + "verdict_at_once = true\n"), []
@@ -263,7 +310,7 @@ def test_a_verdict_is_acted_on_at_once_and_gets_its_reason_after(door, monkeypat
             if seen:
                 break
             time.sleep(0.01)
-        return whole(escalate=True)
+        return whole()
     monkeypatch.setattr(watch, "judge", judge)
     d.tracks = [PERSON]
     d.fire(next(i for i, t in enumerate(d.timers) if t[0] == 0.5))
