@@ -834,6 +834,64 @@ def test_media_keep_and_gallery(tmp_path, monkeypatch):
     assert media.prune() == {"pictures": ["2000-01-01"]} and not old.exists()
 
 
+def test_media_are_kept_by_the_days_of_their_camera(tmp_path, caplog):
+    """A camera where people are seen keeps its episodes' pictures and clips a month, one that watches animals a
+    year: with `keep_media_days_by_camera` a day's folder goes episode by episode, each by its camera's days."""
+    import shutil
+    import time
+    from diane import config, media
+    from diane.ledger import Ledger
+    led = Ledger(tmp_path / "l.sqlite3")
+    now = time.time()
+    day = lambda n: time.strftime("%Y-%m-%d", time.localtime(now - n * 86400))
+    for cam in ("reception", "pond"):                                    # episodes 1 and 2; ep9 is in no ledger
+        led.insert("episodes", camera=cam, family="real", t_start=now, t_last=now, status="closed", created=now)
+    root = config.DATA / "media"
+
+    def left(settings: str) -> tuple[set, dict]:
+        """The media of four days, pruned with these [media] settings: what is left, and what prune says is gone."""
+        shutil.rmtree(root, ignore_errors=True)
+        for n in (400, 100, 40, 10):
+            for ep in ("ep1", "ep2", "ep9"):
+                (root / day(n) / ep).mkdir(parents=True)
+                (root / day(n) / ep / "clip.mp4").write_bytes(b"x")
+        (config.DATA / "diane.toml").write_text("[media]\n" + settings, encoding="utf-8")
+        config.reload()
+        gone = media.prune(now, led)
+        return {f"{n} {ep}" for n in (400, 100, 40, 10) for ep in ("ep1", "ep2", "ep9")
+                if (root / day(n) / ep / "clip.mp4").exists()}, gone
+
+    try:
+        every = {f"{n} {ep}" for n in (100, 40, 10) for ep in ("ep1", "ep2", "ep9")}
+        assert left("") == (every, {"media": [day(400)]})                # one time for all: whole days, as ever
+        kept, gone = left("keep_media_days_by_camera = { reception = 30 }")
+        assert kept == every - {"100 ep1", "40 ep1"}                     # the reception's go after a month
+        assert gone == {"episodes": [f"{day(400)}/ep1", f"{day(400)}/ep2", f"{day(400)}/ep9", f"{day(100)}/ep1",
+                                     f"{day(40)}/ep1"], "media": [day(400)]}
+        assert not (root / day(400)).exists() and (root / day(100)).is_dir()
+        kept, _ = left("keep_media_days = 30\nkeep_media_days_by_camera = { pond = 365 }")
+        assert kept == every - {"100 ep1", "40 ep1"}       # longer than the others, too; ep9, which the ledger does
+        kept, _ = left("keep_media_days = 30\nkeep_media_days_by_camera = { pond = 0 }")       # not know: the longest
+        assert kept == every - {"100 ep1", "40 ep1"} | {"400 ep2", "400 ep9"}                    # 0: never
+        kept, _ = left('keep_media_days_by_camera = { reception = "a month", pond = -1 }')
+        assert kept == every and caplog.text.count("is not a number of days") == 2  # what is no time shortens nothing
+        (root / day(100) / "note.txt").write_text("x")                   # what else lies in a day: by keep_media_days
+        config.current().keep_media_days_by_camera = {"reception": 30}
+        config.current().keep_media_days = 50
+        assert media.prune(now, led)["media"] == [day(100)] and not (root / day(100)).exists()
+
+        class Shut:
+            def q(self, *a):
+                raise OSError("database is locked")
+        kept, gone = left("keep_media_days_by_camera = { reception = 30 }")
+        (root / day(100) / "ep1").mkdir()
+        assert media.prune(now, Shut()) == {} and (root / day(100) / "ep1").is_dir()   # whose it is not known: it stays
+        assert "no media deleted this time" in caplog.text
+    finally:
+        (config.DATA / "diane.toml").unlink()
+        config.reload()
+
+
 def test_cameras_ini_is_found_beside_the_launcher_or_beside_the_venv_of_the_sara_command(tmp_path):
     """./sara keeps cameras.ini beside it; `pip install -e .` makes venv/bin/sara (venv\\Scripts\\sara.exe), and
     the folder that holds the venv is Sara's. A sara_ini set by hand wins."""

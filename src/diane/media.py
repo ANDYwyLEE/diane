@@ -136,21 +136,74 @@ def drop_clip(path: str | Path | None) -> None:
             log.warning("clip %s: %s", path, e)
 
 
-def prune(now: float | None = None) -> dict:
-    """Days of pictures older than keep_pictures_days and of media older than keep_media_days are deleted."""
+def prune(now: float | None = None, ledger=None) -> dict:
+    """Days of pictures older than keep_pictures_days and of media older than keep_media_days are deleted; the
+    media of an episode of a camera in keep_media_days_by_camera, when they are older than that camera's days."""
     s = config.current()
     now = now or time.time()
+    day = lambda days: time.strftime("%Y-%m-%d", time.localtime(now - days * 86400))
     gone = {}
-    for sub, days in (("pictures", s.keep_pictures_days), ("media", s.keep_media_days),
-                      ("chat", s.keep_pictures_days)):
+    subs = [("pictures", s.keep_pictures_days), ("chat", s.keep_pictures_days)]
+    if not s.keep_media_days_by_camera:              # one time for every camera: whole days go
+        subs.append(("media", s.keep_media_days))
+    for sub, days in subs:
         root = config.DATA / sub
         if not root.is_dir() or days <= 0:
             continue
-        limit = time.strftime("%Y-%m-%d", time.localtime(now - days * 86400))
+        limit = day(days)
         for d in sorted(root.iterdir()):
             if d.is_dir() and len(d.name) == 10 and d.name < limit:
                 shutil.rmtree(d, ignore_errors=True)
                 gone.setdefault(sub, []).append(d.name)
+    if s.keep_media_days_by_camera:
+        _prune_by_camera(s, day, ledger, gone)
     if gone:
         log.info("pruned %s", {k: len(v) for k, v in gone.items()})
     return gone
+
+
+def _prune_by_camera(s, day, ledger, gone: dict) -> None:
+    """The media folder where cameras differ: each episode's folder goes by the days of its camera (the ledger
+    says whose it is), what else lies in a day's folder by keep_media_days, and a day's folder when nothing is
+    left in it. An episode the ledger does not know stays as long as the longest of the times, and when the
+    ledger cannot be asked nothing is deleted: a ledger that was lost never shortens what was to be kept."""
+    root = config.DATA / "media"
+    every = (s.keep_media_days, *s.keep_media_days_by_camera.values())
+    times = [d for d in every if d > 0]
+    if not root.is_dir() or not times:
+        return
+    longest = max(times) if len(times) == len(every) else 0          # 0: one of them is never deleted
+    try:
+        if ledger is None:
+            from .ledger import Ledger
+            ledger = Ledger()
+        cams = {r["id"]: r["camera"] for r in ledger.q("SELECT id, camera FROM episodes")}
+    except Exception as e:
+        log.warning("prune: the ledger does not say whose the episodes are (%s): no media deleted this time", e)
+        return
+    first = day(min(times))                          # from this day on every camera's media stay
+    for d in sorted(root.iterdir()):
+        if not (d.is_dir() and len(d.name) == 10 and d.name < first):
+            continue
+        for e in sorted(d.iterdir()):
+            n = e.name[2:] if e.name.startswith("ep") else ""
+            if n.isdigit():
+                days = s.keep_media_days_by_camera.get(cams[int(n)], s.keep_media_days) if int(n) in cams else longest
+            else:
+                days = s.keep_media_days
+            if days <= 0 or d.name >= day(days):
+                continue
+            if e.is_dir():
+                shutil.rmtree(e, ignore_errors=True)
+            else:
+                try:
+                    e.unlink(missing_ok=True)
+                except OSError:
+                    continue
+            if n.isdigit():
+                gone.setdefault("episodes", []).append(f"{d.name}/{e.name}")
+        try:
+            d.rmdir()                                    # nothing left in it
+            gone.setdefault("media", []).append(d.name)
+        except OSError:
+            pass

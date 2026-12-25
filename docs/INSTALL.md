@@ -539,7 +539,7 @@ program and its generic defaults; your site lives in Diane's data folder (`DATA/
 | `DATA/policy.json` | each camera's policy (regions, instructions, severity guide, trackers' words), written by the operator (Diane) | no |
 | `DATA/owner.json` | your notes | no |
 | `DATA/ledger.sqlite3` | events, verdicts, episodes, reviews, changes, labels, spend | no |
-| `DATA/pictures/`, `DATA/media/`, `DATA/reports/` | pictures, each episode's keepsake, the daily pages | no |
+| `DATA/pictures/`, `DATA/media/`, `DATA/reports/` | every look's pictures (30 days), each real episode's keepsake (a year; `[media] keep_media_days_by_camera` gives a camera its own time, a month where people are seen, say), the daily pages | no |
 | `DATA/words/` | Diane's words in your other languages (yours to correct) | no |
 | `DATA/chat*`, `DATA/notify-sent.jsonl`, `DATA/alerts.jsonl`, `DATA/quota.json`, `DATA/cameras-played.json` | the chat's state, sent messages' references, alerts, the subscription's state, the cameras that played at the watcher's last look | no |
 | `~/.config/diane/` (chmod 600) | the bot's token, chat ids, owners, the people list; `backups/`: the copy of Sara's `cameras.ini` Diane keeps before each change it makes (camera passwords: 0600 in a 0700 folder) | no |

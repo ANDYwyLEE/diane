@@ -147,7 +147,9 @@ recent_minutes = 10               # what Sara's memory holds (its --recent): cli
 
 [media]
 keep_pictures_days = 30           # every first look's pictures
-keep_media_days = 365             # each real episode's picture, clip and timelapse (DATA/media)
+keep_media_days = 365             # each real episode's picture, clip and timelapse (DATA/media); 0: never deleted
+# Cameras whose episodes are kept another time: a month where people are seen, say, and the year for the animals.
+# keep_media_days_by_camera = { reception = 30, gate = 30 }
 keep_false_clips = false
 timelapse_from_s = 180            # an episode at least this long gets a timelapse
 timelapse_seconds = 30

@@ -2611,7 +2611,7 @@ class Diane:
                 today = time.strftime("%Y-%m-%d")
                 if today != self.pruned_day:
                     self.pruned_day = today
-                    media.prune()
+                    media.prune(ledger=self.ledger)
                 if time.time() - self.forgot > 3600:
                     self.forgot = time.time()
                     sitetools.forget(self.ledger)

@@ -185,6 +185,7 @@ class Settings:
     # [media]: what is kept to show an event
     keep_pictures_days: int = 30            # every first look's pictures (sheets, stills, tracks)
     keep_media_days: int = 365              # each real episode's picture and clips (DATA/media)
+    keep_media_days_by_camera: dict = field(default_factory=dict)   # {camera: days} where it is another time
     keep_false_clips: bool = False          # keep the tracking clip of a first look that found nothing real
     timelapse_from_s: float = 180.0         # an episode at least this long gets a timelapse
     timelapse_seconds: float = 30.0         # how long the timelapse plays
@@ -302,6 +303,7 @@ class Settings:
                 setattr(s, name, str(Path(v).expanduser()))
         s.still_models = _still_models(s.still_models)
         s.ground = _ground(s.ground)
+        s.keep_media_days_by_camera = _days_by_camera(s.keep_media_days_by_camera)
         return s
 
     def still_model(self, cam: str | None) -> tuple[str, str]:
@@ -432,6 +434,19 @@ def _still_models(raw) -> dict:
     return out
 
 
+def _days_by_camera(raw) -> dict:
+    """[media] keep_media_days_by_camera as {camera: days}; what is no number of days is left out with a line, and
+    that camera's media are kept as long as the others' (0: never deleted, as with keep_media_days)."""
+    out = {}
+    for cam, days in (raw.items() if isinstance(raw, dict) else [(None, raw)] if raw else ()):
+        if cam is None or isinstance(days, bool) or not isinstance(days, (int, float)) or days < 0:
+            log.warning("settings: [media] keep_media_days_by_camera%s is not a number of days (left out: kept as "
+                        "long as keep_media_days says)", f" {cam}" if cam is not None else "")
+            continue
+        out[str(cam)] = days
+    return out
+
+
 def _ground(raw) -> dict:
     """[watch.ground] as {camera: {"person": [(x, y), ...], "vehicle": [...]}} (one stretch for both, or one for
     each); what is no stretch of ground is left out with a line."""
@@ -461,8 +476,8 @@ SECTIONS = {
                "general_model": "general_model", "open_model": "open_model", "site_model": "site_model",
                "site_model_about": "site_model_about", "models": "still_models"},
     "sara": {"command": "sara_command", "ini": "sara_ini", "recent_minutes": "sara_recent_minutes"},
-    "media": {k: k for k in ("keep_pictures_days", "keep_media_days", "keep_false_clips", "timelapse_from_s",
-                             "timelapse_seconds")},
+    "media": {k: k for k in ("keep_pictures_days", "keep_media_days", "keep_media_days_by_camera",
+                             "keep_false_clips", "timelapse_from_s", "timelapse_seconds")},
     "chat": {"enabled": "chat", "channel": "chat_channel", "owners": "chat_owners", "owners_file": "chat_owners_file",
              "names": "chat_names", "people_file": "chat_people_file", "usd_per_day": "chat_usd_per_day", "history": "chat_history", "voice": "voice",
              "group_replies": "chat_group_replies",
