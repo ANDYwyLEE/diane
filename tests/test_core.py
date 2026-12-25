@@ -1187,6 +1187,41 @@ def test_a_look_labelled_wrong_counts_for_its_episode(tmp_path, monkeypatch, cap
     assert seen == ["a guest"] and not n.held().get("owner")
 
 
+def test_an_episode_is_not_over_while_the_event_it_has_seen_goes_on(tmp_path):
+    """The restaurant, 2026-12-25: two people talked for five minutes in one motion event. Its early look had opened
+    the episode, whose quiet was counted from there: it closed as one of a second, and the rest was told as another."""
+    from types import SimpleNamespace
+    from diane.episodes import EVENT_S, Episodes
+    from diane.ledger import Ledger
+    led = Ledger(tmp_path / "l.sqlite3")
+    t, vis = time.time() - 1000, {"tracks_all": [], "site_in": []}
+    v = SimpleNamespace(real=True, label="two people talk", severity=1, count=2, what="person")
+
+    def look(eps, t0, t1):
+        vid = led.insert("verdicts", event_id=1, camera="room", model="m", real=1, what="person", severity=1,
+                         created=time.time())
+        return eps.add_look("room", {"t_from": t0, "t_to": t1, "events": 1}, v, vis, vid, {})
+    eps = Episodes(led)
+    ep, _ = look(eps, t, t + 1)
+    eps.goes_on("room", t, t + 290)
+    eps.goes_on("elsewhere", t, t + 290)
+    assert eps.due(now=t + 303) == [], "the event goes on"
+    eps.goes_on("room", t, t + 300)                                          # its end
+    assert ep["t_last"] == t + 1 and led.q("SELECT t_last FROM episodes")[0][0] == t + 1, "told from the looks alone"
+    assert eps.current("room", t + 302, {}) is ep and look(eps, t + 302, t + 303) == (ep, False)
+    assert look(eps, t, t + 300) == (ep, False) and eps.due(now=t + 600) == []
+    assert eps.due(now=t + 604) == [ep]
+
+    # an event the episode has not seen says nothing about it, and one whose end record never came is over in time
+    eps = Episodes(led, fresh=True)
+    ep, _ = look(eps, t, t + 1)
+    eps.goes_on("room", t + 20, t + 290)
+    assert eps.due(now=t + 302) == [ep]
+    ep, _ = look(eps, t, t + 1)
+    eps.goes_on("room", t, t + 5000)
+    assert eps.due(now=t + EVENT_S + 299) == [] and eps.due(now=t + EVENT_S + 301) == [ep]
+
+
 def test_an_episode_of_an_early_look_alone_is_false_when_the_whole_event_is(tmp_path):
     """The gate, 2026-12-23: a car on the road outside stood in the day's record as one that came in, after the look
     at the whole event had said that it was none; a car that really came within the next five minutes would have had

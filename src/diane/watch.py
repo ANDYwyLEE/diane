@@ -457,7 +457,9 @@ class Diane:
         if settle <= 0:
             self.ready.put(cam)                       # at once, with whatever of the camera waits
         elif first:
-            threading.Timer(settle, self.ready.put, (cam,)).start()
+            timer = threading.Timer(settle, self.ready.put, (cam,))
+            timer.daemon = True                       # (a stop does not wait for it)
+            timer.start()
         return eid
 
     # -- the early look ([watch] early_look_seconds)
@@ -949,6 +951,8 @@ class Diane:
             run = self.running.pop(cam, None)
             if run:
                 self.just_ended[cam] = run
+                if run["from"] == _moment(ev.get("from")):
+                    self.episodes.goes_on(cam, run["from"], _moment(ev.get("to")) or time.time())
         if not run or not run["row"] or run["from"] != _moment(ev.get("from")):
             return False
         status = self.ledger.q("SELECT status FROM events WHERE id=?", (run["row"],))[0][0]
@@ -2530,6 +2534,10 @@ class Diane:
         if stood is not None and not stood.settled():
             return
         gaps = {cam: self.policy.camera(cam).get("episode_gap_s", 300) for cam, _ in list(self.episodes.open)}
+        with self.running_lock:
+            on = [(cam, run["from"]) for cam, run in self.running.items()]
+        for cam, t in on:
+            self.episodes.goes_on(cam, t, time.time())
         over = self.episodes.due(gaps=gaps)
         if stood is not None:
             stood.tell(over)

@@ -192,6 +192,10 @@ def test_a_glance_that_finds_something_is_the_early_look(door):
     raw = json.loads(d.ledger.q("SELECT raw FROM events WHERE id=?", (row["id"],))[0][0])
     assert raw["early"] and raw["glance"] and "look_again" not in raw
     assert d.running["door"]["row"] == row["id"] and d.running["door"]["known"], "the event's end goes by it"
+    ep = d.episodes.open[("door", "real")]
+    seen = ep["t_last"]
+    d.close_over()
+    assert ep["t_last"] == seen < ep["going"] <= time.time(), "its episode is not quiet while the event goes on"
     # the early look's own time: the thing was found, nothing is looked at again
     d.fire()
     assert not d.pending["door"] and not d.timers and len(d.looks) == 1
@@ -202,6 +206,7 @@ def test_a_glance_that_finds_something_is_the_early_look(door):
                     "to": {"t": t1, "time": "x"}, "seconds": 9.0, "found_by": "both", "region": "0.1,0.1,0.5,0.5",
                     "region_at": {"t": d.t0 + 1, "time": "x"}, "peak_ratio": 3.1, "key_pictures": 4})
     assert d.pending["door"].pop()["after_early"] == row["id"]
+    assert ep["going"] == t1 and ("door", "real") in d.episodes.open
 
 
 def test_a_glance_that_finds_nothing_leaves_the_early_look_its_time(door):

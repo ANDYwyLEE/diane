@@ -21,6 +21,13 @@ GAP_S = 300            # quiet that closes an episode (policy: episode_gap_s)
 REAL_SAMPLE_S = 60     # one first look a minute inside a real episode (policy: episode_sample_s)
 FALSE_SAMPLE_S = 300   # one every five minutes inside an episode of false causes
 LONGEST_S = 7200       # an episode is closed after two hours even when it goes on; the next one begins
+EVENT_S = 330          # Sara cuts a motion event at 300 s: one that seems to go on for longer has lost its end record
+
+
+def quiet_since(ep: dict) -> float:
+    """When it went quiet: the end of what was looked at or counted last, or later, while the event that was seen
+    there went on (Episodes.goes_on)."""
+    return max(ep["t_last"], ep.get("going") or 0.0)
 
 
 def seen_names(vis: dict, min_conf: float = 0.35) -> set[str]:
@@ -69,9 +76,22 @@ class Episodes:
         with self.lock:
             for fam in ("real", "false"):
                 ep = self.open.get((cam, fam))
-                if ep and t - ep["t_last"] <= gap and t - ep["t_start"] <= LONGEST_S:
+                if ep and t - quiet_since(ep) <= gap and t - ep["t_start"] <= LONGEST_S:
                     return ep
         return None
+
+    def goes_on(self, cam: str, t_from: float, t: float) -> None:
+        """The motion event that began at t_from went on until t (now, or its end): an episode that has seen it is not
+        quiet yet. Its early look comes 3 s after its begin and the next one when it is over: two people talked in a
+        dining room for five minutes without a pause, and at the first site's gap of five minutes the episode closed
+        as one of a second, two seconds after the event's end, before the look at the whole of it. The rest of the same
+        talk was told as another one (first site: 4 of 1,258 such events in a week). Only the quiet is counted from
+        here: what is told of the episode's length still comes from the looks (t_last)."""
+        with self.lock:
+            for fam in ("real", "false"):
+                ep = self.open.get((cam, fam))
+                if ep and ep["t_last"] >= t_from - 0.01:
+                    ep["going"] = max(ep.get("going") or 0.0, min(t, t_from + EVENT_S))
 
     def skip(self, ep: dict, t: float, vis: dict, pc: dict) -> bool:
         """Whether this event can be counted into the episode without a first look."""
@@ -96,7 +116,7 @@ class Episodes:
         gap = pc.get("episode_gap_s", GAP_S)
         with self.lock:
             ep = self.open.get((cam, fam))
-            if ep and (g["t_from"] - ep["t_last"] > gap or g["t_from"] - ep["t_start"] > LONGEST_S):
+            if ep and (g["t_from"] - quiet_since(ep) > gap or g["t_from"] - ep["t_start"] > LONGEST_S):
                 ep = None                                  # the old one is over; the closer will tell it
             new = ep is None
             if new:
@@ -165,7 +185,7 @@ class Episodes:
             out, self._closing[:] = list(self._closing), []
             for key, ep in list(self.open.items()):
                 gap = (gaps or {}).get(ep["camera"], GAP_S)
-                if now - ep["t_last"] > gap or now - ep["t_start"] > LONGEST_S:
+                if now - quiet_since(ep) > gap or now - ep["t_start"] > LONGEST_S:
                     out.append(self.open.pop(key))
         return out
 
