@@ -81,6 +81,13 @@ def test_a_judgement_is_there_before_its_reason():
     v, r = a.rest()
     assert v.reason == FULL["reason"] and r.usage.output_tokens == 7
 
+    # a word that is not in the list: the first night's four were all "fixed_object" on a look that found nothing. The
+    # judgement counts, without waiting for the answer that Claude Code asks for again
+    for real, what in ((False, "nothing_visible"), (True, "other")):
+        a = observer.Answer(lambda m, content, soon: soon({**FULL, "what": "fixed_object", "real": real}) or whole(),
+                            model, [], at_once=True)
+        assert (a.v.what, a.v.real, a.v.severity) == (what, real, int(real)) and a.rest()[0].reason == FULL["reason"]
+
     # an answer that never streams (another provider) is whole when it comes; so is one that is not asked at once
     a = observer.Answer(lambda m, content, soon: whole(), model, [], at_once=True)
     assert not a.early and a.v.reason and a.rest()[0] is a.v

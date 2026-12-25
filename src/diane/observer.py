@@ -7,7 +7,7 @@ import re
 import threading
 import time
 from pathlib import Path
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import BaseModel
 
@@ -200,7 +200,10 @@ class Answer:
 
         def soon(fields: dict) -> None:
             if self.v is None and all(k in fields for k in JUDGEMENT):
-                self.v = bounded(llm.without_markup(Verdict(**{k: fields[k] for k in JUDGEMENT}, reason="")))
+                judged = {k: fields[k] for k in JUDGEMENT}
+                if judged["what"] not in get_args(WHAT):    # a word of its own ("fixed_object"): Claude Code asks again
+                    judged["what"] = "other" if judged["real"] else "nothing_visible"
+                self.v = bounded(llm.without_markup(Verdict(**judged, reason="")))
                 self.r = llm.Reply(self.v, llm.Usage(), 0.0, int((time.monotonic() - self.t0) * 1000), model.name)
                 self.there.set()
 
