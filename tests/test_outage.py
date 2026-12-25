@@ -16,6 +16,7 @@ from test_core import Heard, data, early_diane      # noqa: F401  (data: the fix
 
 TRACK = {"name": "person", "frames": 30, "conf": 0.9, "first": [0.1, 0.2, 0.1, 0.4], "last": [0.5, 0.2, 0.1, 0.4],
          "moved": 0.4, "alive": True}
+CAR = {**TRACK, "name": "car", "first": [0.0, 0.55, 0.40, 0.44], "last": [0.67, 0.21, 0.15, 0.17]}      # it drives away
 
 
 @pytest.fixture
@@ -36,7 +37,7 @@ def site(tmp_path, monkeypatch):
         full, clip = folder / f"{stem}-full.jpg", folder / f"{stem}-clip.mp4"
         full.write_bytes(b"full")
         clip.write_bytes(b"clip")
-        tracks = [TRACK] if cam == "door" else []
+        tracks = {"door": [TRACK], "gate": [CAR]}.get(cam, [])
         return {"full": full, "site_in": [], "site_out": [], "general": {"tracks": tracks}, "open": None, "own": None,
                 "tracks_all": tracks, "notes": [], "text": "the local models' lines", "clip": clip, "best": None,
                 "clip_from": None}
@@ -49,6 +50,7 @@ def site(tmp_path, monkeypatch):
     def judge(model, content):
         cam = content[0]["text"].split("Camera: ")[1].split(" ")[0]
         s.asked.append(cam)
+        s.shown = content
         if s.away or s.says.get(cam) == "never":
             e = llm.AskError("claude-code: no answer", model="m")
             e.later, e.spared = s.later, s.spared
@@ -88,6 +90,18 @@ def settle(d, most: int = 10) -> None:
             return
         d.outage.catch_up()
     pytest.fail("not worked off")
+
+
+def test_the_measured_direction_of_a_vehicle_stands_after_the_pictures(site):
+    now = time.time()
+    site.look("gate", now - 1200)                         # asked at once (nobody answers), and again when it has waited
+    last = site.shown[-1]["text"]
+    assert "drove AWAY from the camera" in last and sum("AWAY" in p.get("text", "") for p in site.shown) == 1
+    site.shown, site.away, site.d.outage.next_try = None, False, 0.0
+    site.d.outage.catch_up()
+    assert site.shown[-1]["text"] == last
+    site.look("door", now)
+    assert "MEASURED" not in str(site.shown)
 
 
 def test_looks_wait_with_their_pictures_and_are_told_as_one_when_the_observer_is_back(site, tmp_path, caplog):

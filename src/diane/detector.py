@@ -341,6 +341,37 @@ def _grew(t: dict) -> float:
     return a1 / a0 if a0 > 0 and a1 > 0 else 0.0
 
 
+WHEELS = 0.08                    # the lower edge of a box went this far up or down the picture
+
+
+def headed(t: dict) -> str:
+    """"away" from the camera or "nearer", for a vehicle's track that travelled; "" where that is not sure. Measured
+    where it stands: a camera looks down on the ground, so the wheels of what drives away go up in the picture. The box's
+    size must not speak against it; alone it says too little (a car that comes into the picture from below is cut by its
+    edge, and its box hardly shrinks). In nine days at the first site's gate no look that named one direction for all it
+    saw said another than this (80 looks)."""
+    if str(t.get("name") or "").lower() not in FIRST_NAMES["vehicle"] or not travelled(t):
+        return ""
+    up, g = (t["first"][1] + t["first"][3]) - (t["last"][1] + t["last"][3]), _grew(t)
+    return "away" if up >= WHEELS and 0 < g <= 1.1 else "nearer" if up <= -WHEELS and g >= 1 / 1.1 else ""
+
+
+def way_words(tracks: list[dict]) -> list[dict]:
+    """The direction of the vehicles the trackers followed (the tracks of all of them), where it is one for all: what the
+    observer is told last, after the pictures ([] when it is not sure). Two cars left the first site one behind the other,
+    and the round lamps on the second's rear were headlights to the observer, "came in", in 23 of 24 answers; so it was with
+    these words among the trackers' lines before the pictures (47 of 48). After the pictures: 11 of 48, and 60 of 60 other
+    looks were told as rightly as before."""
+    ways = {headed(t) for t in tracks if str(t.get("name") or "").lower() in FIRST_NAMES["vehicle"] and travelled(t)}
+    if len(ways) != 1 or ways == {""}:
+        return []
+    told = "THE DIRECTION IS MEASURED (on all pictures of the clip; this is no hint): every vehicle that the trackers followed "
+    return [{"type": "text", "text": told + ("came TOWARDS the camera." if ways == {"nearer"} else (
+        "drove AWAY from the camera, and none came towards it. The side it shows is the REAR: the lamps on it are tail lights, "
+        "however bright and white they look, not headlights. A vehicle behind it that shows the same side drives the same "
+        "way."))}]
+
+
 def track_summary(tracks: list[dict], region: str | None, frames: int) -> str:
     """The tracks in words for the observer: those that travelled first, then those that stayed and stirred, each
     with where and when; what stood still with nothing changing under it (furniture, a parked car, a false box on

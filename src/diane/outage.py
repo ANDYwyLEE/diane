@@ -27,6 +27,7 @@ import time
 from pathlib import Path
 
 from . import config, llm, media, notify, report, wake, words
+from .detector import way_words
 from .episodes import Episodes, plain_label
 from .observer import describe, judge
 
@@ -201,6 +202,7 @@ class Outage:
         sheet, zoom = (Path(w[k]) if w[k] and Path(w[k]).exists() else None for k in ("sheet", "zoom"))
         content = describe(cam, d.info(cam), {**g, "going_on": False}, pc, sheet, zoom)
         content.insert(1, llm.text(w["text"]))
+        content += way_words(w["tracks_all"])
         asked = time.time()
         try:
             v, reply = judge(d.observer, content)

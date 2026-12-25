@@ -22,7 +22,7 @@ from . import (asks, attention, chat, config, ground, llm, media, notify, outage
 from .episodes import Episodes, plain_label, seen_names
 from .detector import (FIXED_WINDOW_S, Vision, alive, anything_found, default_vocab, fixed_names, mark_fixed,
                        behind_words, light_words, nobody_there, split_by_region, summary, sure_of, track_summary, track_zoom,
-                       lamp_words, no_vehicles_lamp, travelling_light, zoom_moment, zoom_track)
+                       lamp_words, no_vehicles_lamp, travelling_light, way_words, zoom_moment, zoom_track)
 from .ledger import Ledger
 from .policy import Policy, overlap, parse_region, region_text
 from .operator import Operator
@@ -1151,6 +1151,7 @@ class Diane:
             return
         content = describe(cam, self.info(cam), g, pc, sheet, zoom)
         content.insert(1, {"type": "text", "text": vis["text"]})
+        content += way_words(vis["tracks_all"])
         asked = time.time()
         try:
             if self.outage.on:                  # nobody answers now: asked again when somebody does

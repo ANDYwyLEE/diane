@@ -169,6 +169,27 @@ def test_track_summary_and_gate():
     assert track_summary([], None, 50) == "no track in 50 frames"
 
 
+def test_the_direction_of_vehicles_is_measured_by_where_their_wheels_go():
+    """Two cars left the first site one behind the other; the second's round tail lamps were headlights to the observer."""
+    from diane.detector import headed, way_words
+
+    def car(first, last, name="car", **more):
+        return {"id": 1, "name": name, "frames": 20, "conf": 0.9, "first": first, "last": last, "alive": True,
+                "moved": abs(first[0] - last[0]) + abs(first[1] - last[1]), "t0": 0, "t1": 3, **more}
+    ahead = car([0.0, 0.55, 0.40, 0.44], [0.67, 0.21, 0.15, 0.17])
+    behind = car([0.0, 0.58, 0.36, 0.41], [0.36, 0.29, 0.32, 0.34])          # cut by the picture's edge: it hardly shrank
+    comes = car([0.67, 0.21, 0.15, 0.17], [0.0, 0.55, 0.40, 0.44])
+    passes = car([0.1, 0.20, 0.10, 0.10], [0.8, 0.21, 0.10, 0.10])
+    assert [headed(t) for t in (ahead, behind, comes, passes)] == ["away", "away", "nearer", ""]
+    assert headed(car([0.1, 0.5, 0.1, 0.4], [0.5, 0.3, 0.3, 0.4])) == "", "its wheels went up and it grew: not sure"
+    assert headed(dict(ahead, name="person")) == "" and headed(dict(ahead, alive=False)) == ""
+    (left,), (came,) = way_words([ahead, behind, ahead]), way_words([comes])
+    assert "AWAY from the camera" in left["text"] and "tail lights" in left["text"] and "TOWARDS" in came["text"]
+    assert way_words([ahead, dict(comes, alive=False), car([0, 0, 1, 1], [0, 0, 1, 1])]) == [left], "what stands says nothing"
+    for unsure in ([], [passes], [ahead, comes], [ahead, passes], [dict(ahead, name="person")]):
+        assert way_words(unsure) == []
+
+
 def test_track_zoom():
     from diane.detector import track_zoom
     cat = {"id": 3, "name": "cat", "frames": 23, "conf": 0.52, "first": [0.30, 0.60, 0.05, 0.04],
