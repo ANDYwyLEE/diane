@@ -178,6 +178,14 @@ says what is wrong). `[watch]` says which cameras, `[site]` holds the rest:
     it was 10. Where the second server finds no memory the first does the work alone.
   - `[vision] at_a_time = 8`: that many pictures of a clip go to the GPU together. The tracks are the same and take about
     half the time; with too little memory choose fewer.
+- `[watch] night_lamps = ["gate"]` (off by default; with an early look): for a camera that sees next to nothing by
+  night but the lamps of what comes. A car begins there as a far glow, and its lamps show 6 to 10 s later: while a
+  motion event of these cameras goes on in the dark, Diane takes a small still every half second, and the moment a
+  strong light shines in two of them the observer is asked, beside any question that still runs. Off by day by itself.
+  What was measured of the light goes with the question (two lamps side by side, how much of the picture they light,
+  how the glow grew), and a "vehicle" whose light shows nothing of a vehicle's lamps is entered as a light that
+  somebody carries: a person on foot with a torch is no car. Measured at one gate only (18 cars that came or left;
+  torches only painted into its pictures): look at the first nights of yours.
 - `[watch.ground]`: for a camera that looks out through an entrance onto a road. Where Sara's motion is left out for
   the road's sake (`--motion-ignore`), a car that has come in and waits just inside is left out as well: the two lie
   in the same part of the picture. Name the ground inside by its corners (`gate = "0.66,0.30 0.98,0.30 0.98,0.40

@@ -15,12 +15,14 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from PIL import Image
+
 from . import (asks, attention, chat, config, ground, llm, media, notify, outage, report, sara, saracfg, session, sitetools,
                standstill, translate, wake, words)
 from .episodes import Episodes, plain_label, seen_names
 from .detector import (FIXED_WINDOW_S, Vision, alive, anything_found, default_vocab, fixed_names, mark_fixed,
                        behind_words, light_words, nobody_there, split_by_region, summary, sure_of, track_summary, track_zoom,
-                       travelling_light, zoom_moment, zoom_track)
+                       lamp_words, no_vehicles_lamp, travelling_light, zoom_moment, zoom_track)
 from .ledger import Ledger
 from .policy import Policy, overlap, parse_region, region_text
 from .operator import Operator
@@ -67,6 +69,12 @@ STOP_GRACE_S = 0.5        # a look that fails within this of the watcher's stop 
 LOOK_AGAIN_AFTER_S = 5.0  # an event that goes on is looked at again this long after its early look, and then each
                           # time it is twice as old as at the look before (look_again_at): 8, 16, 32 ... s after
                           # its begin with the early look at 3 s
+LAMP_EVERY_S = 0.5        # a camera of [watch] night_lamps: a small still this often while an event goes on in the dark,
+LAMP_FOR_S = 120.0        # for this long at most
+LAMP_DARK = 20            # dark: the still's middle grey (of 255); a pixel shines from LAMP_LEVEL on, and a lamp has come
+LAMP_LEVEL = 235          # when LAMP_PART of the picture shines in two stills in a row (as LIGHT_... of
+LAMP_PART = 0.01          # tools/vision_server.py)
+LAMP_SINCE_S = 3.0        # the look at a lamp begins this long before the moment it was found
 LONG_CLIP_S = 30.0        # the clip of an event this long goes to the second vision server (detector.Vision): on
                           # the first, both trackers on a 3.4-minute clip took 51 s while three other cameras' looks
                           # waited. Cutting the clip instead was measured on 114 kept long clips of the first site:
@@ -101,6 +109,18 @@ def look_again_at(age: float) -> float | None:
     seems to go on for longer has lost its end record)."""
     at = max(age + LOOK_AGAIN_AFTER_S, 2 * age)
     return at if at < EARLY_AGAIN_UNTIL_S else None
+
+
+def shine(path: Path) -> tuple[int, float]:
+    """A still's middle grey (of 255) and the part of it that shines (LAMP_LEVEL and brighter)."""
+    with Image.open(path) as im:
+        h = im.convert("L").histogram()
+    n, half, mid = sum(h), 0, 0
+    for mid, k in enumerate(h):
+        half += k
+        if half * 2 >= n:
+            break
+    return mid, sum(h[LAMP_LEVEL:]) / n
 
 
 def _kind(what) -> set[str]:
@@ -430,7 +450,7 @@ class Diane:
         eid = self.ledger.add_event(cam, ev, "queued")
         row = dict(self.ledger.q("SELECT * FROM events WHERE id=?", (eid,))[0])
         row["early"], row["after_early"], row["look_now"] = early, ev.get("after_early"), ev.get("look_now")
-        row["look_again"], row["ground"] = ev.get("look_again"), ev.get("ground")
+        row["look_again"], row["ground"], row["since"] = ev.get("look_again"), ev.get("ground"), ev.get("since")
         with self.pending_lock:
             first = all(r.get("look_again") == "glance" for r in self.pending[cam])     # (those are taken alone)
             self.pending[cam].append(row)
@@ -463,6 +483,42 @@ class Diane:
             timer = threading.Timer(self.s.glance_seconds, self.glance, (cam, t))
             timer.daemon = True
             timer.start()
+        if cam in self.s.night_lamps:
+            threading.Thread(target=self.lamp_watch, args=(cam, t), name="lamps", daemon=True).start()
+
+    def lamp_watch(self, cam: str, t: float) -> None:
+        """A strong light that comes into the dark picture of an event that goes on is looked at the moment it shows
+        ([watch] night_lamps). A car that comes up to a gate by night begins as a far glow: the event was found by the
+        pictures' sizes 6 to 10 s before the lamps, the early look saw a light change, and the look that saw the car
+        waited for that one's answer, or for a key picture: the 13 cars of four nights had their first word 5 to
+        18 s after their lamps. Asked half a second after the lamps showed, the observer knew all 19 of a week. In 17 dark hours of that camera a light this strong shone three times, a car each time.
+        Only when to look is decided here, never whose light it is: that is the observer's, with what was measured of it
+        (detector.lamp_words). Off by day, by the event's first still."""
+        path, fixed, lit = Path(tempfile.gettempdir()) / f"diane-lamp-{os.getpid()}-{threading.get_ident()}.jpg", None, False
+        try:
+            while self.goes_on(cam, t) and time.time() - t < LAMP_FOR_S and not self.stop.is_set():
+                begun = time.time()
+                try:
+                    sara.look_still(cam, "now", path, width=320)
+                    grey, part = shine(path)
+                except Exception as e:
+                    log.info("lamps %s: no still (%s)", cam, str(e)[:120])
+                    return
+                if fixed is None:
+                    if grey > LAMP_DARK:
+                        return
+                    fixed = part if part < LAMP_PART else 0.0      # (the clock in the picture, a lamp far off)
+                shines = part - fixed >= LAMP_PART
+                if shines and lit:
+                    if not self.ledger.q("SELECT 1 FROM verdicts WHERE camera=? AND real=1 AND what='vehicle' "
+                                         "AND ABS(t_from-?)<0.01", (cam, t)):
+                        log.info("lamps %s: a strong light %.1f s after the event's begin", cam, begun - t)
+                        self.early(cam, t, again=False, look_now=True, lamp=begun)
+                    return
+                lit = shines
+                self.stop.wait(max(0.0, LAMP_EVERY_S - (time.time() - begun)))
+        finally:
+            path.unlink(missing_ok=True)
 
     def warm(self) -> None:
         """The local models loaded with the words of every watched camera (Vision.warm)."""
@@ -544,7 +600,8 @@ class Diane:
                     r["after_early"] = lead
         return True
 
-    def early(self, cam: str, t: float, again: bool = True, look_now: bool = False, nth: int = 0) -> None:
+    def early(self, cam: str, t: float, again: bool = True, look_now: bool = False, nth: int = 0,
+              lamp: float | None = None) -> None:
         """The early look at the motion event of camera cam that began at t, if it still goes on: its stretch up
         to now, as an end record of Diane's own (`"early": true` in the row's record).
         An event that began by the pictures' sizes has no region yet, and where the camera's rule drops what sizes
@@ -561,6 +618,8 @@ class Diane:
         they refuse is asked again likewise (a later key picture can show the thing elsewhere).
         again: False asks once (the second look).
         look_now: the second look without a region of the event (Diane.second), judged whatever episode is open.
+        lamp: the look at a lamp that came into the dark at that moment (Diane.lamp_watch, with look_now): its pictures
+        begin LAMP_SINCE_S before it, and it is the event's early look and its second one.
         nth: the look again of that number (Diane.look_again): the stretch from the begin to now once more, with
         the region Sara has for the event by now (what its end record would say); not when a look found the thing
         meanwhile. Diane.ended goes by the early look alone: a look again leaves its row and moment alone."""
@@ -570,8 +629,9 @@ class Diane:
 
         with self.running_lock:
             run = running()
-            if run is not None and not nth and not look_now and run["row"] is not None and run["row"] == run.get("glance"):
-                nth = 1                               # the glance was the early look: the local models look on from here
+            if run is not None and not nth and not look_now and run["row"] is not None \
+                    and run["row"] in (run.get("glance"), run.get("lamp")):
+                nth = 1                               # that was the early look: the local models look on from here
             if run is None or (nth and run["known"]):
                 return                                # ended meanwhile: its end record is judged, as ever
             if not nth and not look_now and run["looking"].get(run.get("glance"), ()) is None:
@@ -606,7 +666,9 @@ class Diane:
                 log.info("look again %s: Sara was not read (%s)", cam, str(e)[:120])
             if known is None and begin.get("region"):
                 return later()                        # (it ends this moment, or a Sara of before 2026-12-20)
-        if known is None and not begin.get("region") and pc["sizes_only"] == "drop":
+        if lamp is not None:
+            shown = lamp
+        elif known is None and not begin.get("region") and pc["sizes_only"] == "drop":
             try:
                 if pc["ignore"] or pc["watch"]:
                     known = None if nth else sara.so_far(cam, t)
@@ -632,6 +694,8 @@ class Diane:
                     "t": round(at, 3), "time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(at))})
                 if look_now:
                     ev["look_now"] = True
+            if lamp is not None:
+                ev.update(lamp=round(lamp, 3), since=round(max(t, lamp - LAMP_SINCE_S), 3), look_now=True)
             if known is not None:             # (kept in the row's record: what Sara said at that moment)
                 ev.update(found_by=known.get("found_by") or "both", region=known["region"],
                           region_at=known.get("region_at"), so_far=known)
@@ -640,6 +704,8 @@ class Diane:
                 run["looking"][row] = None
             if not nth:
                 run["to"], run["row"] = now, row
+            if lamp is not None and row is not None:
+                run["lamp"], run["second"] = row, True
             refused = known is not None and row is None
         if again and not nth and not begin.get("region") and now - t > 15:
             log.info("early look %s: Sara showed the event %.0f s after its begin", cam, now - t)
@@ -840,6 +906,17 @@ class Diane:
                  time.strftime("%H:%M:%S", time.localtime(g["t_from"])), v.label)
         return v.model_copy(update={"real": False, "severity": 0, "count": 0, "escalate": False,
                                     "label": words.w("passed_by", self.s.language)})
+
+    def whose_light(self, cam: str, g: dict, v, vis: dict):
+        """The observer's verdict; "a vehicle" of a light in the dark that shows nothing of a vehicle's lamps
+        (detector.no_vehicles_lamp) is a light that somebody carries, who is not known yet: somebody on foot with a torch
+        is no car that came in. Only at a camera of [watch] night_lamps, and not when a tracker followed a vehicle."""
+        if (cam not in self.s.night_lamps or not v.real or v.what != "vehicle" or not no_vehicles_lamp(vis.get("light"))
+                or "vehicle" in sure_of(vis["tracks_all"])):
+            return v
+        log.info("%s %s: a light, and nothing of a vehicle's lamps in it", cam,
+                 time.strftime("%H:%M:%S", time.localtime(g["t_from"])))
+        return v.model_copy(update={"what": "other", "label": words.w("whose_light", self.s.language)})
 
     def leave_out(self, cam: str, vis: dict) -> list[str]:
         """On a camera with a ground of its own: what stayed outside for the whole of a look (a cyclist on the road
@@ -1075,7 +1152,7 @@ class Diane:
             if self.outage.on:                  # nobody answers now: asked again when somebody does
                 raise outage.Away("the observer gives no answer now")
             answer = Answer(judge, self.observer, content, self.s.verdict_at_once)
-            v, r = self.passed_by(cam, g, answer.v, vis), answer.r
+            v, r = self.whose_light(cam, g, self.passed_by(cam, g, answer.v, vis), vis), answer.r
         except llm.AskError as e:
             self.ledger.add_spend(e.model or self.observer.name, "triage", e.usage, e.cost)
             if not e.later:
@@ -1098,7 +1175,8 @@ class Diane:
             back = self.episodes.taken_back(cam, g, v.label)
             if back:
                 log.info("episode %s %s: its early look alone made it real, the whole event does not", back, cam)
-        self.second(cam, g, bool(v.real) and (not waits or v.what in waits))
+        # (a lamp without an owner yet is not found: the local models look on, Diane.look_again)
+        self.second(cam, g, bool(v.real) and (not waits or v.what in waits) and not (g.get("since") and v.what == "other"))
         rose = new_ep or v.severity > ep.get("prev_severity", 0)
         if v.real and v.severity >= 1 and rose:
             try:
@@ -1699,7 +1777,8 @@ class Diane:
         to the observer as evidence and to the vision gate; the clip and the best picture are kept to show."""
         vis = {"full": None, "site_in": [], "site_out": [], "general": None, "open": None, "own": None, "tracks_all": [],
                "notes": [], "text": "", "clip": None, "best": None, "clip_from": None}
-        at = g["region_at"] or (g["t_from"] + g["t_to"]) / 2
+        t0 = g.get("since") or g["t_from"]
+        at = g["region_at"] or (t0 + g["t_to"]) / 2
         full, first = d / f"{stem}-full.jpg", self.vision.enabled and self.goes_first(cam)
         clip, side = d / f"{stem}-clip.mp4", self.side_by_side()
 
@@ -1720,22 +1799,22 @@ class Diane:
         def film():
             try:
                 # (no more of it than the trackers read, and a little: looks that waited grew into one of 19 minutes)
-                made = sara.clip(cam, g["t_from"] - 2, min(g["t_to"] + 2, g["t_from"] + TRACK_FRAMES / 10 + 5), clip,
+                made = sara.clip(cam, t0 - 2, min(g["t_to"] + 2, t0 + TRACK_FRAMES / 10 + 5), clip,
                                  fps=10, width=1280)
                 vis["clip"] = clip
                 # Sara begins a clip at the key picture before the moment asked for: 0 to 2 s earlier on most cameras,
                 # 8 s on those with a key picture every 10 s; the tracks' times count from there
-                vis["clip_from"] = _moment((made or {}).get("from")) or g["t_from"] - 2
+                vis["clip_from"] = _moment((made or {}).get("from")) or t0 - 2
                 if not self.vision.enabled:
                     return
                 vocab = pc.get("vocab") or default_vocab()
                 quiet = [r for r in map(parse_region, self.info(cam).get("motion_ignore") or []) if r]
                 if g.get("ground"):       # the ground inside lies in what Sara leaves out: who stands there stirs
                     quiet = []
-                how = {"ignore": quiet, "max_frames": TRACK_FRAMES, "long": g["t_to"] - g["t_from"] >= LONG_CLIP_S,
+                how = {"ignore": quiet, "max_frames": TRACK_FRAMES, "long": g["t_to"] - t0 >= LONG_CLIP_S,
                        "first": first}
                 if side:
-                    vis["skip_s"] = max(0.0, g["t_from"] - 2 - vis["clip_from"])
+                    vis["skip_s"] = max(0.0, t0 - 2 - vis["clip_from"])
                     how.update(beside=True, skip_s=vis["skip_s"])
 
                 def words():
@@ -1777,9 +1856,10 @@ class Diane:
         for key, name in (("general", "YOLO26x (COCO)"), ("open", "YOLOE-26x looking for this camera's words"),
                           ("own", self.s.still_model(cam)[1])):
             if vis[key] is not None:
-                before = g["t_from"] - vis["clip_from"] - vis.get("skip_s", 0) if vis["clip_from"] else 2
+                before = t0 - vis["clip_from"] - vis.get("skip_s", 0) if vis["clip_from"] else 2
                 span = (f"the first {vis[key]['frames'] / 10:.0f} s of a clip from {max(0.0, before):.0f} s before "
                         f"the event (the event goes on after them)") if vis[key].get("cut") else \
+                    f"a clip of the last {g['t_to'] - t0 + before:.0f} s" if g.get("since") else \
                     (f"a clip from {max(0.0, before):.0f} s before "
                      f"{'the event to now' if g.get('going_on') else 'to 2 s after the event'}")
                 lines.append(f"- {name}, tracking {span}: "
@@ -1788,6 +1868,9 @@ class Diane:
         told = light_words(vis["light"], vis["clip_from"])
         if told:
             lines.append(f"- {told}")
+        whose = lamp_words(vis["light"]) if cam in self.s.night_lamps else None
+        if whose:
+            lines.append(f"- {whose}")
         behind = next((vis[k]["behind"] for k in ("general", "open", "own") if vis[k] and vis[k].get("behind") is not None), None)
         if behind is not None:
             lines.append(f"- {behind_words(behind, vis['clip_from'])}")
@@ -1815,10 +1898,11 @@ class Diane:
     def sheet(self, cam: str, g: dict, stem: str) -> tuple[Path | None, list[str]]:
         """The stills across the event on one sheet, from Sara; with a note why there is none."""
         sheet = pictures_dir(cam, g["t_from"]) / f"{stem}-sheet.jpg"
-        span = max(0.0, g["t_to"] - g["t_from"])
+        t0 = g.get("since") or g["t_from"]
+        span = max(0.0, g["t_to"] - t0)
         tiles = 4 if span < 4 else 6 if span < 20 else 9
         try:
-            sara.look_sheet(cam, g["t_from"] - 2, g.get("until") or g["t_to"] + 1, sheet, tiles=tiles)
+            sara.look_sheet(cam, t0 - 2, g.get("until") or g["t_to"] + 1, sheet, tiles=tiles)
         except sara.SaraError as e:
             return None, [f"sheet: {e.code}"]
         return sheet, []

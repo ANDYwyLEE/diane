@@ -269,6 +269,9 @@ def merge(camera: str, rows: list[dict]) -> dict:
          "key_pictures": sum(r.get("key_pictures") or 0 for r in rows), "region": None, "region_at": None,
          # an early look (watch.Diane.early), unless the whole event waits in the same group
          "going_on": any(r.get("early") for r in rows) and not any(r.get("after_early") for r in rows),
+         # a look at a lamp that came into the dark (watch.Diane.lamp_watch): its pictures begin here, not at the
+         # event's begin
+         "since": max(r.get("since") or r["t_from"] for r in rows) if all(r.get("since") for r in rows) else None,
          # what stands on the ground that Diane watches herself (watch.Diane.ground_watch): "a person, a vehicle"
          "ground": next((r["ground"] for r in rows if r.get("ground")), None)}
     with_region = [r for r in rows if r.get("region") and r.get("region_at")]

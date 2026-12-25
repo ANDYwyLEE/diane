@@ -158,6 +158,8 @@ class Settings:
     early_look_cameras: list[str] = field(default_factory=list)   # the cameras that get it (empty: every watched one)
     glance_seconds: float = 0.0             # with an early look: the local models alone look this long after the begin,
                                             # and when they have something the observer is asked at once; 0: off
+    night_lamps: list[str] = field(default_factory=list)    # cameras where a strong light that comes into a dark
+                                            # picture is looked at the moment it shows (Diane.lamp_watch)
     verdict_at_once: bool = False           # act on the observer's judgement while its reason is still being written
     ground: dict = field(default_factory=dict)       # [watch.ground]: camera -> the ground just inside an entrance
                                             # that Diane watches herself (src/diane/ground.py): its corners by kind
@@ -453,7 +455,7 @@ SECTIONS = {
                                   "verify_per_camera_per_hour", "verify_per_hour", "verify_min_confidence",
                                   "sara_changes", "sara_change_min_hours")},
     "watch": {k: k for k in ("cameras", "skip", "workers", "settle_seconds", "early_look_seconds",
-                             "early_look_cameras", "glance_seconds", "verdict_at_once", "ground", "camera_gone_after_s")},
+                             "early_look_cameras", "glance_seconds", "night_lamps", "verdict_at_once", "ground", "camera_gone_after_s")},
     "vision": {"enabled": "vision", "python": "vision_python", "device": "vision_device", "conf": "vision_conf",
                "side_by_side": "side_by_side", "at_a_time": "at_a_time",
                "general_model": "general_model", "open_model": "open_model", "site_model": "site_model",

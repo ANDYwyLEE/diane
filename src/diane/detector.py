@@ -405,6 +405,42 @@ def light_words(light: dict | None, clip_from: float | None) -> str | None:
             f"went says whether it came or left.")
 
 
+LAMP_LIT = 0.25       # a vehicle's lamps lit at least this part of the dark picture (tools/vision_server.py, Light: "lit"),
+LAMP_ROSE_S = 0.4     # and their glow grew for this long before they shone in it ("rise"): a lamp switched on is there
+LAMP_STAYS = 0.02     # at once, and moves less than this
+
+
+def no_vehicles_lamp(light: dict | None) -> bool:
+    """A strong light in a dark picture that shows nothing a vehicle's lamps show: neither two of them side by side nor
+    much of the picture lit (somebody on foot with a torch, for one). False where nothing was measured."""
+    return bool(light) and "lit" in light and light["pairs"] < 2 and light["lit"] < LAMP_LIT
+
+
+def lamp_words(light: dict | None) -> str | None:
+    """What was measured of a strong light in a dark picture, for the observer: whose light it can be. Shown a torch
+    carried in on foot, a torch held to the ground and a floodlight that went on (painted into a gate's own night), the
+    first site's observer said "a vehicle came in" 30 times of 30: the site's notes call a light that stays at the gate
+    and grows a car. With these words the floodlight was a lamp 10 times of 12, the torches still a vehicle in two
+    answers of three: Diane.whose_light sees to those. None for a light of an older vision server."""
+    if not light or "lit" not in light:
+        return None
+    says = "whose light it is, MEASURED on all pictures of the clip (it goes before what the notes say about lights): "
+    lit = f"{light['lit']:.0%} of the picture"
+    if light["pairs"] >= 2:
+        return (f"{says}two lamps of one size side by side at one height in {light['pairs']} pictures, lighting {lit}: the two "
+                f"lamps of a vehicle.")
+    if no_vehicles_lamp(light):
+        return (f"{says}it lit only {lit} (a vehicle's lamps: a quarter and more), and no two lamps stood side by side: not "
+                f"known to be a vehicle, it can be somebody on foot with a torch. Unless a vehicle's body is seen: what=other, "
+                f"real, or person when one is seen.")
+    if light["rise"] < LAMP_ROSE_S and light["moved"] < LAMP_STAYS:
+        return (f"{says}it was there at once, {light['rise']:.1f} s after the first glow, and has not moved since; no two lamps "
+                f"side by side: a lamp that was switched on, NOT a vehicle, whose glow grows before its lamps show, and "
+                f"moves. light_change, not real, unless a body is seen.")
+    return (f"{says}it lit {lit}, its glow growing for {light['rise']:.1f} s before the lamp itself showed: a vehicle's lamps "
+            f"light a dark place so widely, a torch in a hand does not.")
+
+
 def behind_words(behind: float | None, clip_from: float | None) -> str | None:
     """Ground that was lit before any lamp showed (tools/vision_server.py, Light.behind), for the observer. Said as the
     fact it is: the tail lights of a leaving car are as white as headlights to a black-and-white camera, and the

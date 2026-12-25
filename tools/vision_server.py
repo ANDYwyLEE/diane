@@ -74,6 +74,15 @@ GROUND_PART = 0.08    # over this part of the lower half,
 GROUND_FRAMES = 5     # in at least this many pictures without a lamp,
 GROUND_LAMP = 0.0004  # before a lamp shows: this part of the picture shines (0.0001 to 0.001 told the same),
 GROUND_S = 6.0        # at most this many seconds after the ground lit up
+# What tells a vehicle's lamps from another light (detector.lamp_words). On the 18 kept clips of a gate in the dark in
+# which a vehicle came or left, a second after its lamps shone: it had lit 0.36 to 1.0 of the picture, or 0.26 with two
+# lamps seen side by side (as in 14 of the 18), its glow growing for 0.4 s and more; painted torches lit 0.2 at most.
+PAIR_WIDTH = 640      # looked for on a picture this wide
+PAIR_SIZE = 6         # each lamp has at least this many of its pixels
+PAIR_AWAY = 6         # and this many away from what shone before
+LAMP_PAIR = 0.35      # two lamps: the smaller has at least this part of the larger one's size,
+LAMP_LEAN = 1.5       # they stand this many times farther apart sideways than in height,
+LAMP_APART = 0.35     # and no farther apart than this part of the picture's width
 DRIFT_FRAMES = 5      # a track that travels over this many frames and the picture never changed under it: a box
                       # drifting on a fixed thing
 
@@ -123,8 +132,13 @@ class Light:
     def __init__(self):
         self.dark, self.way, self.fixed = 255.0, [], None
         self.first, self.ground, self.lamp = None, [], None     # the first picture's lower half; when it was lit; a lamp
+        self.start, self.lit, self.glow, self.pairs = None, 0.0, None, 0    # the first picture; the most of it that was
+        # lit since; when that began; the pictures with two lamps side by side
+        self.there = None                                       # what shone in the first picture (pair)
 
-    def step(self, grey, t: float) -> None:
+    def step(self, grey, t: float, img=None) -> None:
+        """The clip's next picture, small and grey (Change.grey), t seconds into it; img: the picture itself, for the two
+        lamps of a vehicle, which run into one light on the small one."""
         import numpy as np
         self.dark = min(self.dark, float(np.median(grey)))
         shines = grey >= LIGHT_LEVEL
@@ -132,6 +146,14 @@ class Light:
             self.fixed = shines if shines.mean() < LIGHT_PART else shines & False
         shines = shines & ~self.fixed
         part = float(shines.mean())
+        if self.start is None:
+            self.start = grey.astype(np.int16)
+        if self.dark <= LIGHT_DARK:
+            lit = float((grey - self.start >= GROUND_LEVEL).mean())
+            self.lit = max(self.lit, lit)
+            if self.glow is None and lit >= 2 * LIGHT_PART:
+                self.glow = t
+            self.pairs += self.pair(grey if img is None else img, lit >= LIGHT_PART)
         low = grey[grey.shape[0] // 2:].astype(np.int16)
         if self.first is None:
             self.first = low
@@ -143,13 +165,39 @@ class Light:
             y, x = np.nonzero(shines)
             self.way.append((t, float(x.mean() + 0.5) / grey.shape[1], float(y.mean() + 0.5) / grey.shape[0], part))
 
+    def pair(self, img, lit: bool) -> bool:
+        """Whether the two largest lights stand side by side, as large as each other: a vehicle's two lamps. What shone
+        in the first picture (the clock in the picture: two of its figures stand like that) and close to it is left out;
+        lit: nothing is looked for before the picture is lit at all."""
+        import cv2
+        import numpy as np
+        h, w = img.shape[:2]
+        if w > PAIR_WIDTH:
+            img = cv2.resize(img, (PAIR_WIDTH, max(1, round(PAIR_WIDTH * h / w))), interpolation=cv2.INTER_AREA)
+        grey = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img
+        shines = (grey >= LIGHT_LEVEL).astype(np.uint8)
+        if self.there is None:
+            self.there = cv2.dilate(shines, np.ones((2 * PAIR_AWAY + 1,) * 2, np.uint8))
+        if not lit:
+            return False
+        n, _, stats, at = cv2.connectedComponentsWithStats(shines & (1 - self.there))
+        if n < 3:
+            return False
+        size = stats[1:, cv2.CC_STAT_AREA]
+        a, b = np.argsort(size)[::-1][:2]
+        dx, dy = np.abs(at[a + 1] - at[b + 1])
+        return bool(size[b] >= max(PAIR_SIZE, LAMP_PAIR * size[a]) and dx > LAMP_LEAN * dy
+                    and dx < LAMP_APART * grey.shape[1])
+
     def told(self) -> dict | None:
         if self.dark > LIGHT_DARK or len(self.way) < LIGHT_FRAMES:
             return None
         a, z, n = self.way[0], self.way[-1], len(self.way)
         some = [self.way[round(i * (n - 1) / 5)] for i in range(6)] if n > 6 else self.way
         return {"moved": round(math.dist(a[1:3], z[1:3]) / math.sqrt(2), 3), "part": round(max(w[3] for w in self.way), 3),
-                "path": [[round(t, 1), round(x, 2), round(y, 2)] for t, x, y, _ in some]}
+                "path": [[round(t, 1), round(x, 2), round(y, 2)] for t, x, y, _ in some],
+                "lit": round(self.lit, 2), "pairs": self.pairs,
+                "rise": round(a[0] - (self.glow if self.glow is not None else a[0]), 1)}
 
     def behind(self) -> float | None:
         """When the ground near the camera lit up, before the lamps that lit it came into the dark picture: they were
@@ -256,7 +304,7 @@ class Eyes:
                          **({"batch": self.at_a_time} if self.at_a_time > 1 else {}),
                          **({"imgsz": self.imgsz} if self.imgsz else {})):
             mask, wide = change.step(r.orig_img)
-            light.step(change.grey, frames / fps)
+            light.step(change.grey, frames / fps, r.orig_img)
             for d in self._boxes(r):
                 if d["id"] is None:
                     continue
