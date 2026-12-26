@@ -173,6 +173,13 @@ as part of a happening, and turn your own attention as it unfolds:
     picture`: only turning the camera back helps; tell the owner.
   - The item is a `site_event` of the feed `states`, with a still of the thing. What to do is the owner's order.
   - Not for a thing outside without light by night, and not for a lamp on or off (nothing changes in its edges).
+- **A voice** (`diane speak` lists the loudspeakers and what was said lately; `diane speak hall "Could you please close
+  the door?" --language en`), where the site has one. Only on the owner's order, standing or of the moment, and in its
+  terms: for whom, when, what about. Then: one or two short friendly sentences, in the language the person most likely
+  speaks; say it once, look whether it helped, and once more at most, then it is the owner's. **Never a name, a room
+  number or anything else about a person:** a picture does not prove who somebody is, and others hear it too. A
+  voice out of the dark startles: begin with "Good evening". Tell the owner that you spoke and what came of it. It is
+  no help in danger: call him.
 - An item may carry `site`: what the place knew at that moment (whether it is dark, a room's lamps), read by the
   site's own program when the item was made. Decide from it without asking again; where it says `error`, ask
   yourself. A tool's answer says in `said`, where it has one, what was done: read that first.

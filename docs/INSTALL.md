@@ -516,6 +516,37 @@ The owner says it in the chat; a model writes it down:
   when the camera was turned a little, and tells the operator when it has stood open for so long. How:
   [the operator's guide](../skills/diane-operator/SKILL.md). The references are pictures of your place and lie in
   `DATA/states`.
+- **A voice** (`diane speak hall "Could you please close the door?"`): words said aloud, on the owner's orders alone.
+  The speech program is [Piper](https://github.com/OHF-Voice/piper1-gpl) (GPL-3.0, a program of its own beside Diane), in a
+  venv beside Diane's; it runs on the processor, a sentence takes it under a second:
+
+  ```bash
+  python3 -m venv venv-speech && venv-speech/bin/pip install piper-tts        # Windows: venv-speech\Scripts\pip
+  venv-speech/bin/python -m piper.download_voices --download-dir DATA/voices en_GB-cori-high fr_FR-siwis-medium
+  ```
+
+  (`DATA` is Diane's data folder; `python -m piper.download_voices` alone lists the voices. Each has a licence of
+  its own, in its `MODEL_CARD`: some are not for a business.) Then the settings:
+
+  ```toml
+  [speech]
+  voices = {en = "en_GB-cori-high", fr = "fr_FR-siwis-medium"}
+  per_hour = 20                         # sentences through one loudspeaker within an hour, at most (the default)
+  # command = ["say", "-o", "{file}", "--data-format=LEI16@22050"]    # another speech program: words on its standard input
+
+  [speech.speakers.hall]
+  about = "the entrance hall, by the door"
+  camera = "hall"                       # a camera of Sara's that has ONVIF's way to its loudspeaker: `sara speak hall` says so
+
+  [speech.speakers.desk]
+  about = "the reception desk"
+  language = "fr"                       # its language when none is named (default: the site's)
+  command = ["pw-play", "{file}"]       # any program that plays a sound file: aplay, afplay (macOS), ...
+  ```
+
+  `diane speak` alone lists them; `diane speak --file x.wav "..."` writes the sound and says nothing, to hear the voice first.
+  Few cameras have ONVIF's way, also among those with a loudspeaker; a small loudspeaker at the machine, or one on the
+  network that a program can play to, does as well. What was said is kept in `DATA/spoken.jsonl`.
 - **What the site knows at the moment of an item** (is it dark, is the room's lamp on): where the operator's next
   step depends on it, a context puts it into the item, and the operator does not have to ask first:
 

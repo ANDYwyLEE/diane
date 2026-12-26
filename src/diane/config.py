@@ -212,6 +212,14 @@ class Settings:
     voice_language: str = ""                # empty: detected (the site's language when unsure)
     voice_base_url: str = "https://api.openai.com/v1"
     voice_api_key_env: str = "OPENAI_API_KEY"
+    # [speech]: words said aloud (src/diane/speak.py, `diane speak`), on the owner's orders alone
+    speech_voices: dict = field(default_factory=dict)     # {language: a Piper voice}, {"en": "en_GB-cori-high"}; none: silent
+    speech_python: str = ""                 # empty: venv-speech's Python beside the checkout's venv
+    speech_command: list[str] = field(default_factory=list)     # another speech program instead of Piper: it reads the
+                                            # words on standard input and writes {file}; {voice} {language} are filled in
+    speech_per_hour: int = 20               # sentences through one loudspeaker within an hour, at most
+    speakers: dict = field(default_factory=dict)          # [speech.speakers.NAME]: {"camera": ID} (`sara speak`) or
+                                            # {"command": [..., "{file}"]}, "about" (where it is heard), "language"
     # Diane's session (src/diane/session.py): one lasting Claude Code session that takes the second looks and the chat
     session: bool = False                   # off: the one-shot questions only
     session_folder: str = field(default_factory=lambda: str(session_default()))   # its CLAUDE.md, journal, Claude Code settings and the
@@ -297,13 +305,15 @@ class Settings:
         if chat_raw is not None:                    # over the operator's, whichever came first in the file
             s.chat_model = _over(s.operator, chat_raw)
         for name in ("sara_command", "sara_ini", "vision_python", "site_model", "chat_owners_file",
-                     "chat_people_file", "site_tools"):
+                     "chat_people_file", "site_tools", "speech_python"):
             v = getattr(s, name)
             if v:
                 setattr(s, name, str(Path(v).expanduser()))
         s.still_models = _still_models(s.still_models)
         s.ground = _ground(s.ground)
         s.keep_media_days_by_camera = _days_by_camera(s.keep_media_days_by_camera)
+        s.speakers = _speakers(s.speakers)
+        s.speech_voices = {str(k): str(v) for k, v in s.speech_voices.items()} if isinstance(s.speech_voices, dict) else {}
         return s
 
     def still_model(self, cam: str | None) -> tuple[str, str]:
@@ -434,6 +444,23 @@ def _still_models(raw) -> dict:
     return out
 
 
+def _speakers(raw) -> dict:
+    """[speech.speakers.NAME] as {NAME: {"camera" or "command", "about", "language"}}; what has no way for a sound, or
+    two, is left out with a line."""
+    out = {}
+    for name, m in (raw.items() if isinstance(raw, dict) else ()):
+        m = m if isinstance(m, dict) else {}
+        camera, command = m.get("camera"), m.get("command")
+        plays = isinstance(command, list) and command and any("{file}" in str(part) for part in command)
+        if bool(camera) == bool(command) or (command and not plays):
+            log.warning("settings: [speech.speakers.%s] needs either camera = ID or command = [\"program\", \"{file}\"] "
+                        "(left out)", name)
+            continue
+        out[str(name)] = {"about": str(m.get("about") or ""), "language": str(m.get("language") or ""),
+                          **({"camera": str(camera)} if camera else {"command": [str(part) for part in command]})}
+    return out
+
+
 def _days_by_camera(raw) -> dict:
     """[media] keep_media_days_by_camera as {camera: days}; what is no number of days is left out with a line, and
     that camera's media are kept as long as the others' (0: never deleted, as with keep_media_days)."""
@@ -483,6 +510,8 @@ SECTIONS = {
              "group_replies": "chat_group_replies",
              "voice_model": "voice_model", "voice_language": "voice_language", "voice_base_url": "voice_base_url",
              "voice_api_key_env": "voice_api_key_env"},
+    "speech": {"voices": "speech_voices", "python": "speech_python", "command": "speech_command",
+               "per_hour": "speech_per_hour", "speakers": "speakers"},
     "session": {"enabled": "session", "folder": "session_folder", "command": "session_command",
                 "model": "session_model", "effort": "session_effort", "routes": "session_routes",
                 "answer_seconds": "session_answer_s", "urgent_answer_seconds": "session_urgent_answer_s",

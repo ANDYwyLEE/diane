@@ -97,6 +97,8 @@ so is the inset, enlarged because they are small in the picture.*
 - **Doors and gates, open or shut** (`diane states`): read once a minute in the camera's picture by its edges, without
   a model or a cost, from one or two reference pictures of each state; found again when the camera was turned a
   little; told when one has stood open for longer than you like.
+- **A voice** (`diane speak SPEAKER "the words"`), where the owner orders one: a sentence said aloud through a camera
+  with a loudspeaker or any loudspeaker a program on this machine can play to, made here by Piper, without a cloud.
 - **Sara's notes** on the camera's timeline (`diane-first-look`, `diane-second-look`, `diane-episode`, with the
   keepsake's paths), so any other agent asking Sara sees what Diane found.
 - `diane morning`: the night in numbers, episodes, what was false, what changed, what it cost.

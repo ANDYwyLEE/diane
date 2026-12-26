@@ -31,6 +31,8 @@
                                   [--what person] [--always] tells then whether somebody is there
   diane states [add|is|now|place|tell|forget|remove ...]   things that are in one of a few states, read in a camera's
                                   picture once a minute: a door open or shut (alone: each with its state now)
+  diane speak [SPEAKER TEXT] [--language L] [--file F]   words said aloud through a loudspeaker of [speech.speakers]
+                                  (alone: which there are, and what was said lately; --file: only the sound file)
   diane site [NAME ARGS...]       this site's own tools and feeds (a folder outside the repository: [site]
                                   tools): the list, or one of the tools run
   diane telegram-setup [--wait S] after writing to your bot once (or while waiting S s for it): saves the chat
@@ -998,6 +1000,42 @@ def cmd_states(a) -> None:
         sys.exit(why)
 
 
+def cmd_speak(a) -> None:
+    """Words said aloud (src/diane/speak.py): alone the loudspeakers and what was said lately."""
+    from diane import speak
+    s = config.current()
+    try:
+        if a.speaker and a.text is None and not a.file:
+            sys.exit('diane speak SPEAKER "the words" [--language fr], or diane speak --file OUT.wav "the words"')
+        if a.file:
+            text = " ".join(x for x in (a.speaker, a.text) if x)
+            lang, v = speak.make(text, Path(a.file), a.language)
+            out = {"file": a.file, "language": lang, "voice": v}
+            words = f"written, not said: {a.file} ({v})"
+        elif a.speaker:
+            out = speak.say(a.speaker, a.text, a.language)
+            words = f"said through {a.speaker} in {out['language']}, {out['ended'] - out['began']:.0f} s"
+        else:
+            last = speak.spoken(time.time() - 7 * 86400)[-10:]
+            if a.json:
+                return _print_json({"ok": True, "speakers": s.speakers, "voices": s.speech_voices, "spoken": last})
+            for name, m in s.speakers.items():
+                print(f"{name}: {m['about'] or 'no word on where it is heard'} ({'camera ' + m['camera'] if m.get('camera') else m['command'][0]})")
+            if not s.speakers:
+                print("no loudspeaker is set ([speech.speakers.NAME] in the settings: docs/INSTALL.md, A voice)")
+            print("voices: " + (", ".join(f"{k} {v}" for k, v in s.speech_voices.items()) or "none"))
+            for r in last:
+                print(f"{time.strftime('%a %H:%M:%S', time.localtime(r['t']))} {r['speaker']}: {r['text']}"
+                      + ("" if r.get("ok") else f" (NOT said: {r.get('why')})"))
+            return
+        _print_json({"ok": True, **out}) if a.json else print(words)
+    except speak.SpeakError as e:
+        if a.json:
+            _print_json({"ok": False, "error": "not_said", "message": str(e)})
+            sys.exit(1)
+        sys.exit(f"not said: {e}")
+
+
 def cmd_wait(a) -> None:
     """Block until an item for the operator is there; print it and end. The operator's agent runs it as a
     background command: its end wakes the agent, which handles the item and runs diane wait again. While it runs,
@@ -1345,6 +1383,12 @@ def main() -> None:
     p = sub.add_parser("site", help="this site's own tools ([site] tools): alone the list; NAME ARGS... runs one")
     p.add_argument("tool", nargs="?"); p.add_argument("args", nargs=argparse.REMAINDER)
     p.add_argument("--json", action="store_true"); p.set_defaults(f=cmd_site)
+    p = sub.add_parser("speak", help="words said aloud through a loudspeaker of the settings; alone: which there are, and "
+                                     "what was said lately")
+    p.add_argument("speaker", nargs="?"); p.add_argument("text", nargs="?")
+    p.add_argument("--language", help="the voice's language (en, fr ...; default: the loudspeaker's, else the site's)")
+    p.add_argument("--file", metavar="OUT.wav", help="only write the sound, say nothing")
+    p.add_argument("--json", action="store_true"); p.set_defaults(f=cmd_speak)
     p = sub.add_parser("states", help="things that are in one of a few states, read in a camera's picture: a door open or "
                                       "shut; alone: each with its state now")
     p.add_argument("action", nargs="?", choices=["add", "is", "now", "place", "tell", "forget", "remove"],
