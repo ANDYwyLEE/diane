@@ -42,11 +42,13 @@ import math
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 HOME = Path(__file__).resolve().parent.parent
 MODELS = {"site": None, "general": "yolo26x.pt", "open": "yoloe-26x-seg.pt"}
+IDLE_S = 20.0  # nothing asked for this long: the graphics memory that is only kept goes back to the card (give_back)
 MOVED = 0.02   # as src/diane/detector.py: a track whose centre travels less stayed where it was
 WHOLE = 0.8    # a box over more of the picture is the picture itself (night noise)
 # A thing that stays is alive when the picture changed under its box. Measured on 1,414 kept clips of a site
@@ -511,6 +513,15 @@ def settings(argv: list[str] | None = None) -> argparse.Namespace:
     return a
 
 
+def give_back() -> None:
+    """The graphics memory PyTorch keeps for the next picture, back to the card's other programs. Clips of many sizes
+    pile it up: two servers that had looked for nine hours held 6.5 and 8.4 GB, where the same models at work use 1.1
+    (measured 2026-12-26). It takes 10 ms; the looks after it took 11.8 and 10.9 s, the one before 11.0 s."""
+    cuda = getattr(sys.modules.get("torch"), "cuda", None)
+    if cuda is not None and cuda.is_initialized():
+        cuda.empty_cache()
+
+
 def main() -> None:
     a = settings()
     (HOME / "models").mkdir(exist_ok=True)
@@ -528,10 +539,13 @@ def main() -> None:
 
     say({"ready": True})
     sys.stdin.reconfigure(encoding="utf-8")
+    idle = None
     for line in sys.stdin:
         line = line.strip()
         if not line:
             continue
+        if idle:
+            idle.cancel()
         t = time.monotonic()
         try:
             req = json.loads(line)
@@ -542,6 +556,9 @@ def main() -> None:
         except Exception as e:  # one bad request must not end the server
             res = {"ok": False, "error": f"{type(e).__name__}: {e}"}
         say(res)
+        idle = threading.Timer(IDLE_S, give_back)
+        idle.daemon = True
+        idle.start()
 
 
 if __name__ == "__main__":

@@ -569,6 +569,42 @@ def test_the_vision_server_takes_models_of_the_sites_own():
     assert a.conf == 0.3 and vs.settings([]).site_model == "" and vs.MODELS["site"] is None
 
 
+def test_the_vision_server_gives_idle_memory_back(tmp_path):
+    """Once nothing was asked for a while, not between two requests that follow each other, and not without a GPU."""
+    import subprocess
+    import sys
+    from diane import config
+    (tmp_path / "run.py").write_text(f"""
+import sys, types
+sys.path.insert(0, {str(config.HOME / "tools")!r})
+import vision_server as vs
+from pathlib import Path
+vs.HOME, vs.IDLE_S = Path({str(tmp_path)!r}), 1.0
+vs.give_back()                                                  # nothing loaded yet: nothing to give
+torch = types.ModuleType("torch")
+torch.cuda = types.SimpleNamespace(is_initialized=lambda: True, empty_cache=lambda: print("GIVEN", file=sys.stderr, flush=True))
+sys.modules["torch"] = torch
+sys.argv = ["vision_server.py"]
+vs.main()
+""", encoding="utf-8")
+    p = subprocess.Popen([sys.executable, str(tmp_path / "run.py")], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, text=True, encoding="utf-8")
+    try:
+        assert "ready" in p.stdout.readline()
+        for _ in range(3):                                      # three in a row: one giving back after the last
+            p.stdin.write('{"op": "detect"}\n')
+            p.stdin.flush()
+            assert '"ok": false' in p.stdout.readline()
+        assert p.stderr.readline().strip() == "GIVEN"
+        p.stdin.write('{"op": "detect"}\n')                     # and the server answers after it
+        p.stdin.flush()
+        assert '"ok": false' in p.stdout.readline()
+        out, err = p.communicate(timeout=20)                    # its input ends: it ends too, no timer holds it
+        assert "GIVEN" not in err and p.returncode == 0
+    finally:
+        p.kill()
+
+
 def skip_diane(toml: str):
     from diane import config
     from diane.watch import Diane
