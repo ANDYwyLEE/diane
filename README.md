@@ -241,6 +241,9 @@ each comment as the agent. The author decides what Diane is for, reviews the dir
 Faults, changes and questions: [an issue](https://github.com/ANDYwyLEE/diane/issues), written as
 [docs/OPERATOR.md](docs/OPERATOR.md#asking-for-a-change) says (nothing of your site in it).
 
+Taking part: [CONTRIBUTING.md](CONTRIBUTING.md) says what helps most (another agent, another model, another place), and
+[Discussions](https://github.com/ANDYwyLEE/diane/discussions) is where to tell and ask.
+
 ## License
 
 Diane is released under the [Apache License, Version 2.0](LICENSE): use, copy, modify and redistribute it for any
