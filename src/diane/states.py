@@ -27,8 +27,8 @@ of each state: of the 65 others where the eye could tell, 58 right, 7 without a 
 do: a thing outside without light by night, and a state that changes nothing in the edges (a lamp on or off).
 
 All of it lies in DATA/states/NAME: thing.json, view.jpg, the references (STATE-YYYYMMDD-HHMMSS.jpg: pictures of the
-site), state.json (what holds now, written by `diane run` alone) and last-STATE.jpg (the thing when it last came into
-that state)."""
+site), state.json (what holds now, written by `diane run` alone), last-STATE.jpg (the thing when it last came into
+that state) and where.jpg (the picture with a frame around it, made by `add`, `place` and `now`)."""
 from __future__ import annotations
 
 import json
@@ -473,6 +473,7 @@ def add(name: str, camera: str, where: str, are: str, tell: str | None) -> Thing
     t.dir.mkdir(parents=True, exist_ok=True)
     _view(t, im)
     t.write()
+    drawn(t, im)
     return t
 
 
@@ -485,6 +486,21 @@ def _view(thing: Thing, im) -> None:
     np = _numpy()
     from PIL import Image
     save(np.asarray(Image.fromarray(im).resize((640, 360), Image.Resampling.BOX)), thing.dir / "view.jpg")
+
+
+def drawn(thing: Thing, im, dx: float = 0.0, dy: float = 0.0) -> Path:
+    """where.jpg: the camera's picture with a frame around the part that is read, to be looked at."""
+    from PIL import Image, ImageDraw
+    pic = Image.fromarray(im).convert("RGB")
+    pic.thumbnail((1280, 1280))
+    (w, h), (x, y, rw, rh) = pic.size, thing.region
+    box = [(x + dx) * w, (y + dy) * h, (x + dx + rw) * w - 1, (y + dy + rh) * h - 1]
+    ImageDraw.Draw(pic).rectangle(box, outline=(255, 210, 0), width=3)
+    f = thing.dir / "where.jpg"
+    tmp = f.with_name(".where.jpg.tmp")
+    pic.save(tmp, "JPEG", quality=88)
+    os.replace(tmp, f)
+    return f
 
 
 def place(name: str, where: str) -> Path | None:
@@ -501,6 +517,7 @@ def place(name: str, where: str) -> Path | None:
     thing.region = region
     _view(thing, im)
     thing.write()
+    drawn(thing, im)
     return aside
 
 
@@ -525,11 +542,15 @@ def now(name: str) -> dict:
     """A look at it at once, and what holds."""
     eye = Eye(name)
     thing = eye.read()
+    where = None
     try:
-        seen = eye.look(_whole(thing.camera, "now"))[0]
+        im = _whole(thing.camera, "now")
+        seen = eye.look(im)[0]
+        if seen["now"] not in ("dark", "another view", "no view is kept"):
+            where = str(drawn(thing, im, *eye.shift))
     except StatesError as e:
         seen = {"now": "no picture", "like": {}, "ref": None, "why": str(e)}
-    return told(thing, {**thing.holds(), "why": None, **seen, "at": time.time()})
+    return {**told(thing, {**thing.holds(), "why": None, **seen, "at": time.time()}), "where": where}
 
 
 def told(thing: Thing, s: dict) -> dict:
@@ -539,7 +560,8 @@ def told(thing: Thing, s: dict) -> dict:
     why = None if now_ is None or now_ in thing.states else s.get("why") or WHY.get(now_, now_).replace("NAME",
                                                                                                       thing.name)
     if state is None:
-        line = f"{now_} (the first look; diane run makes it a state)" if now_ in thing.states else "not known yet"
+        line = (f"{now_} at one look; the second that says so, a minute later, makes it the state"
+                if now_ in thing.states else "not known yet")
     else:
         line = f"{state} since " + ("" if s.get("since_known") else "at least ") + hm(s["since"])
     if sure:

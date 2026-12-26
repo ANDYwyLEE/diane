@@ -83,7 +83,9 @@ def says(name="front-door"):
 
 
 def test_one_reference_of_each_and_the_light_does_not_matter(camera):
-    states.add("front-door", "hall", DOOR, "shut,open", None)
+    t = states.add("front-door", "hall", DOOR, "shut,open", None)
+    with Image.open(t.dir / "where.jpg") as im:                                     # the frame is where it was asked for
+        assert im.size == (1280, 720) and im.getpixel((65, 400))[2] < 90 < im.getpixel((65, 400))[0]
     assert says() == "no references"
     states.is_("front-door", "shut")
     r = states.now("front-door")
@@ -106,6 +108,9 @@ def test_a_turn_of_the_camera_is_found_and_a_large_one_said(camera):
             camera["hall"] = room(door=opened, inner=not opened, dx=dx, dy=dy)
             assert says() == ("open" if opened else "shut"), (dx, dy)
             assert says("inner-door") == ("shut" if opened else "open"), (dx, dy)
+    camera["hall"] = room(door=True, dx=-300)                                       # and the frame goes with it
+    with Image.open(states.now("front-door")["where"]) as im:
+        assert im.getpixel((265, 400))[2] < 90 < im.getpixel((265, 400))[0]
     camera["hall"] = room(door=True, dx=300)                         # half of it is out of the picture
     assert says() == "out of the picture" and says("inner-door") == "shut"
     camera["hall"] = room(other=True)
@@ -263,7 +268,7 @@ def test_the_command_line_and_the_situation(camera, monkeypatch, capsys):
     camera["hall"] = room(door=True)
     assert run(monkeypatch, capsys, "is", "front-door", "open")[0] == 0
     code, out = run(monkeypatch, capsys, "now", "front-door")
-    assert code == 0 and "open (the first look" in out and "most like open-" in out
+    assert code == 0 and "open at one look" in out and "most like open-" in out
     w = states.Watch(lambda ev: None)
     w.round(config.DATA), w.round(config.DATA)
     code, out = run(monkeypatch, capsys)

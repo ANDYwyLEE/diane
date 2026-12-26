@@ -956,20 +956,24 @@ def cmd_states(a) -> None:
                 return _print_json({"ok": True, **r})
             like = ", ".join(f"{s} {n:.2f}" for s, n in r["like"].items())
             return print(f"{r['name']} ({r['camera']}): {r['line']}"
-                         + (f" (like {like}; most like {r['most_like']})" if like and r["most_like"] else ""))
+                         + (f" (like {like}; most like {r['most_like']})" if like and r["most_like"] else "")
+                         + (f". Where it was read: {r['where']}" if r["where"] else ""))
         if do == "add":
             t = states.add(args[0], args[1], args[2], a.are, a.tell)
-            out = {"name": t.name, "folder": str(t.dir), "next": f"when it is {t.states[0]}: diane states is {t.name} "
+            out = {"name": t.name, "folder": str(t.dir), "where": str(t.dir / "where.jpg"), "next": f"when it is {t.states[0]}: diane states is {t.name} "
                    f"{t.states[0]}; the same for {', '.join(t.states[1:])}; and again by night"}
-            words = f"{t.name} is watched; no state before it has a reference of each. Next: {out['next']}"
+            words = (f"{t.name} is watched, in the view the camera shows now. Look at {out['where']}: the frame must hold "
+                     f"it in each of its states, with a little around. It has no state before it has a reference of "
+                     f"each. Next: {out['next']}")
         elif do == "is":
             f = states.is_(args[0], args[1], a.at or "now")
             out = {"name": args[0], "reference": str(f)}
             words = f"kept: {f}. Look at it: it must show {args[0]} {args[1]}, with nobody before it"
         elif do == "place":
             aside = states.place(args[0], args[1])
-            out = {"name": args[0], "region": args[1], "put_aside": aside and str(aside)}
-            words = (f"{args[0]} is at {args[1]} in the view of now. It has no references yet: diane states is "
+            out = {"name": args[0], "region": args[1], "where": str(states.folder() / args[0] / "where.jpg"),
+                   "put_aside": aside and str(aside)}
+            words = (f"{args[0]} is at {args[1]} in the view of now: look at {out['where']}. It has no references yet: diane states is "
                      f"{args[0]} STATE, for each when it is so" + (f". What was kept before: {aside}" if aside else ""))
         elif do == "tell":
             t = states.tell(args[0], args[1])

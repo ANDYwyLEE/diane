@@ -159,6 +159,8 @@ as part of a happening, and turn your own attention as it unfolds:
   1. `sara look CAMERA -o F`: where is it in the picture? Its frame with a little around, the leaf in both states
      inside: left, top, width, height as parts of the picture. `diane states add front-door hall 0,0.05,0.21,0.9
      --are shut,open --tell open=10m` (`--tell` is what you hear: open for ten minutes, and when it is shut again).
+     The numbers are of the view the camera shows now. Look at the still it names (`where.jpg`): the frame must hold
+     the whole thing, both leaves of a double door; if not, `diane states place` with better numbers.
   2. A reference of each state, when it is really so and nobody stands before it: `diane states is front-door shut`,
      later `... is front-door open`; `--at 14:03` takes a moment Sara still holds. Look at the picture it kept.
      One of each will do; add one of each by night (infrared), and one whenever `diane states now NAME` says
