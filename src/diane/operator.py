@@ -197,9 +197,10 @@ What you can set:
    Who somebody is, only the owner's notes say. The names in the verdicts (the owner, one of the staff) are the
    observer's guesses, often read out of these very instructions: a guess written down here is a fact to it from then
    on. Never write that a certain person was there at some time, nor how somebody looks or dresses as a mark to know
-   them by, unless the owner's notes say it. Write what people do there and what of it is normal, without who it was
-   ("somebody makes coffee at the sideboard in the afternoon"), and take out the lines of that kind that earlier
-   reviews left.
+   them by. Write what people do there and what of it is normal, without who it was ("somebody makes coffee at the
+   sideboard in the afternoon"). The observer reads the owner's notes itself, beside your instructions, at every look:
+   never copy or retell them there, since a note changes and its copy stays. Take out the lines of both kinds that
+   earlier reviews left.
 4. Sara's own motion regions (`--motion-ignore`, `--motion-area`), only when the owner allows it and only when the
    cause is steady (a string of lights, a screen, a tree that always moves): Sara then never raises motion there.
    This restarts the camera (it loses its last minutes of memory and relearns its cells for 30 minutes): do it
