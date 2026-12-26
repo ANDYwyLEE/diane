@@ -154,6 +154,23 @@ as part of a happening, and turn your own attention as it unfolds:
   as `site_event` items, as it happens, with the source's own line. Take it as a colleague's word about that
   camera: it starts or confirms a happening, and your rules of that camera (`diane quiet`, `--every`, `diane
   expect`) hold for it too. `diane now` shows the last ones.
+- **A door, a gate, a shutter: open or shut?** No look can say it (a look sees its own seconds, the leaf does not
+  move in them). Set it yourself, once, and Diane reads it every minute without a model:
+  1. `sara look CAMERA -o F`: where is it in the picture? Its frame with a little around, the leaf in both states
+     inside: left, top, width, height as parts of the picture. `diane states add front-door hall 0,0.05,0.21,0.9
+     --are shut,open --tell open=10m` (`--tell` is what you hear: open for ten minutes, and when it is shut again).
+  2. A reference of each state, when it is really so and nobody stands before it: `diane states is front-door shut`,
+     later `... is front-door open`; `--at 14:03` takes a moment Sara still holds. Look at the picture it kept.
+     One of each will do; add one of each by night (infrared), and one whenever `diane states now NAME` says
+     `unclear`. None is ever deleted by itself: `diane states forget NAME FILE`.
+  3. `diane states`: each thing in one line: `open since 20:45, sure`, or the state that holds and why it cannot be
+     read now (`hidden`: somebody before it; `dark`). `diane now` has the same lines. When it matters, `sure` is
+     from the newest look; without it the state is the last one that could be read.
+  - **The camera was turned:** a small turn it finds by itself. After a large one it says `another view`, and after
+    half an hour you hear of it once: look, `diane states place NAME X,Y,W,H`, and the references anew. `out of the
+    picture`: only turning the camera back helps; tell the owner.
+  - The item is a `site_event` of the feed `states`, with a still of the thing. What to do is the owner's order.
+  - Not for a thing outside without light by night, and not for a lamp on or off (nothing changes in its edges).
 - An item may carry `site`: what the place knew at that moment (whether it is dark, a room's lamps), read by the
   site's own program when the item was made. Decide from it without asking again; where it says `error`, ask
   yourself. A tool's answer says in `said`, where it has one, what was done: read that first.

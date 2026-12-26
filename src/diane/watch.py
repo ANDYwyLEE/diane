@@ -18,7 +18,7 @@ from pathlib import Path
 from PIL import Image
 
 from . import (asks, attention, chat, config, ground, llm, media, notify, outage, report, sara, saracfg, session, sitetools,
-               standstill, translate, wake, words)
+               standstill, states, translate, wake, words)
 from .episodes import Episodes, plain_label, seen_names
 from .detector import (FIXED_WINDOW_S, Vision, alive, anything_found, default_vocab, fixed_names, mark_fixed,
                        behind_words, light_words, nobody_there, split_by_region, summary, sure_of, track_summary, track_zoom,
@@ -2913,6 +2913,8 @@ class Diane:
                     threading.Thread(target=self.reviews, name="review", daemon=True),
                     threading.Thread(target=self.closer, name="episodes", daemon=True)]
         threads += self.feed_threads()
+        threads.append(threading.Thread(target=states.Watch(lambda ev: self.site_event("states", ev)).run,
+                                        args=(self.stop,), name="states", daemon=True))
         if not self.dry:
             threads.append(threading.Thread(target=self.outage.run, name="outage", daemon=True))
             threads.append(threading.Thread(target=self.stood.missed, name="standstill", daemon=True))

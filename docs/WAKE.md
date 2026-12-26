@@ -110,7 +110,7 @@ get it), `skill` (the path of the skill file, when the checkout has it), `needs_
 | `label`, `report`, `message`, `urgent` | episodes | what Diane recorded; `message` is the words Diane would say (may be empty) |
 | `seconds`, `events`, `looks` | episodes | how long it went on; Sara's events in it; first looks taken |
 | `why` | all but `note` | `{"rule", "text", "also": [{"rule", "text"}]}`: why Diane woke the agent (below) |
-| `picture` | looks, episodes | the original: for a look the full still of the moment, for an episode its keepsake picture |
+| `picture` | looks, episodes, `site_event` | the original: for a look the full still of the moment, for an episode its keepsake picture |
 | `picture_small` | looks, episodes | the same at most 960 px on its long side (JPEG), made beside the original and pruned with it |
 | `sheet` | looks, episodes | stills across the event or the episode, each with its time (when there is one) |
 | `zoom`, `clip` | looks; looks, episodes | the changed region; the event's clip, an episode's clip or timelapse |
@@ -120,7 +120,7 @@ get it), `skill` (the path of the skill file, when the checkout has it), `needs_
 | `answer_within_s`, `if_no_answer` | `second_look`, `episode_end`, `morning` | how long Diane waits for this look (`answer_seconds`, 240 s; `urgent_answer_seconds`, 90 s, for severity 3); what happens then, in a sentence |
 | `outcome`, `waited_s`, `if_you_disagree` | `decided_without_you` | what stands (`by`: the operator's model or the first look; `confirmed`, `severity`, `label`, `notify_now`); how long Diane waited; the commands to say otherwise |
 | `teach`, `more` | episodes; all | commands to teach Diane (`diane label`, `diane note`) and to look further (`diane case N`, `diane episode N --json`, `sara look ID`) |
-| `feed`, `what`, `moment`, `text`, `data`, `seconds_ago` | `site_event` | which feed of the site's own told it (`diane site` lists them); the kind of thing (person, vehicle, animal, bird, cat_or_dog, other); `start` or `end`; the feed's own line; what its source gave beside it (an object, the feed's own fields); how old it was when handed on |
+| `feed`, `what`, `moment`, `text`, `data`, `seconds_ago` | `site_event` | which feed of the site's own told it (`diane site` lists them; `states`: a door or another thing whose state Diane reads, `diane states`); the kind of thing (person, vehicle, animal, bird, cat_or_dog, other); `start` or `end`; the feed's own line; what its source gave beside it (an object, the feed's own fields); how old it was when handed on |
 | `site` | `first_word`, `site_event` | what the site knows at that moment, by the contexts of the site's own that are set for the camera (`[context.NAME]` in the site folder's `site.toml`, docs/INSTALL.md 9): `{"NAME": {...}}`, each the program's own object (at a house: whether it is dark, the room's lamps), or `{"error": "..."}` when it could not say; absent where no context is set, and in an item with `update_of` |
 | `asked`, `expected`, `held` | `first_word`, `episode`, `site_event` | the agent's own rules that asked for this item (`[{"id", "mode", "why"}]`: `diane hear`, `diane expect`); whether it had said this would happen; how many like it its pace held back before this one |
 | `usual` | `first_word` | `{"days", "of_days", "usually_at", "usually_seconds"}`: on how many of the days the ledger knows (at most 14) such a thing began at this camera within half an hour of this time of day; `days` 0: never; null: no earlier day is known |
@@ -180,7 +180,11 @@ reported it). The first is the rule that made the wake;
 - **`site_event`**: something another eye of the site saw, told by a feed of the site's own (a detector at the
   gate, a door bell: `[feeds.NAME]` in the site folder's `site.toml`, docs/INSTALL.md 9). It comes as it happens,
   with the feed's line in `text` and its source's fields in `data`; `camera` is the camera the feed belongs to, so
-  `diane quiet`, a pace and `diane expect` of that camera hold for it too. Nothing is asked. An event older than
+  `diane quiet`, a pace and `diane expect` of that camera hold for it too. The feed `states` is Diane's own: a thing
+  whose state she reads (a door: `diane states`) has been in a state for as long as you asked (`moment` `start`), is
+  not any more (`end`), or cannot be read since half an hour (`data.state` `unknown`); `data` has `thing`, `state`
+  and `since`, `picture` the thing at that look. A feed's event whose `data.picture` is a file of this machine has it
+  as `picture` too. Nothing is asked. An event older than
   ten minutes (a feed that tells what it missed) is kept and not told; `diane now` shows the last ones.
 - **`note`**: any other word of Diane's. That the looks are behind (events wait three minutes or more for theirs,
   mostly because another program keeps the computer or its GPU busy), and that they are in time again: until then

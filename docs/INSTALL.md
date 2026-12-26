@@ -510,6 +510,12 @@ The owner says it in the chat; a model writes it down:
   people's words or names a `keep_days`: after it Diane empties the event's text and data in the ledger and deletes
   its item's file. Two places are not Diane's and keep what was told longer: the agent's own conversation record
   (Claude Code's, in `~/.claude/projects`) and the backups of the machine.
+- **A door, a gate, a shutter that one of the cameras sees** needs no program of the site's: the operator sets it with
+  `diane states add NAME CAMERA X,Y,W,H --are shut,open --tell open=10m` and one reference picture of each state
+  (`diane states is NAME shut`). Diane compares the edges there once a minute, without a model, finds the thing again
+  when the camera was turned a little, and tells the operator when it has stood open for so long. How:
+  [the operator's guide](../skills/diane-operator/SKILL.md). The references are pictures of your place and lie in
+  `DATA/states`.
 - **What the site knows at the moment of an item** (is it dark, is the room's lamp on): where the operator's next
   step depends on it, a context puts it into the item, and the operator does not have to ask first:
 

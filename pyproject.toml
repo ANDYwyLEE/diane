@@ -13,6 +13,7 @@ requires-python = ">=3.11"
 dependencies = [
     "pydantic>=2",
     "pillow",
+    "numpy",                # diane states: a door open or shut, read by its edges
     "anthropic>=2.22",      # Claude, the default provider (an OpenAI-compatible server needs nothing more)
 ]
 # the local object models and voice run apart, in venv-detect (requirements-detect.txt)

@@ -589,7 +589,8 @@ def now(minutes=None) -> dict:
     ledger's last 14 days), what the operator's agent hears (`hearing`: the site's first-word rules that name
     it, and the rules it set itself with diane hear, quiet and expect), what the site's feeds told in the last
     `minutes` (`site_events`: other eyes than Diane's cameras, at most the newest 30), and the site's own tools
-    (`site_tools`: what this place can do beyond watching, run with diane site NAME)."""
+    (`site_tools`: what this place can do beyond watching, run with diane site NAME), and the doors and other things
+    whose state she reads (`states`: diane states)."""
     from . import attention
     try:
         n = bounded(minutes, "minutes", *NOW_MINUTES)
@@ -597,7 +598,13 @@ def now(minutes=None) -> dict:
         return f.reply
     t = time.time()
     out = {"ok": True, "now": moment(t), "going_on": [], "ended": [], "usual": [], "hearing": {"site": [], "own": []},
-           "site_events": [], "site_tools": []}
+           "site_events": [], "site_tools": [], "states": []}
+    try:
+        from . import states
+        out["states"] = [{**{k: x.get(k) for k in ("name", "camera", "state", "sure", "now", "line")},
+                          "since": moment(x.get("since"))} for x in states.all_told()]
+    except Exception:
+        pass
     try:
         from . import sitetools
         out["site_tools"] = [{"name": k, "about": v["about"]} for k, v in sorted(sitetools.tools().items())]

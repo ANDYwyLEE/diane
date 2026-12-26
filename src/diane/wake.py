@@ -439,7 +439,11 @@ def site_event_item(feed: str, ev: dict, info: dict | None, att: dict | None = N
     item = _base("site_event", ev["camera"], info, ev["t"])
     item.update({"feed": feed, "what": ev["what"], "moment": ev["moment"], "text": ev["text"], "data": ev["data"],
                  "seconds_ago": round(max(0.0, now - ev["t"]), 1), "needs_answer": False, "answer": [],
-                 "why": why("site_feed"), "more": [f"{diane()} now", f"{diane()} site"]})
+                 "why": why("site_feed"), "more": [f"{diane()} now",
+                                                   f"{diane()} {'states' if feed == 'states' else 'site'}"]})
+    pic = existing(ev["data"].get("picture"))
+    if pic:                                         # one on this machine: a feed may name its own
+        item.update({"picture": pic, "picture_small": small(pic)})
     return asked(item, att)
 
 

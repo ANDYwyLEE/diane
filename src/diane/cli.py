@@ -29,6 +29,8 @@
                                   [--for SPAN] holds back and counts; diane expect CAMERA --within SPAN tells when
                                   it happened and when it did not; diane remind CAMERA --in SPAN|--at HH:MM
                                   [--what person] [--always] tells then whether somebody is there
+  diane states [add|is|now|place|tell|forget|remove ...]   things that are in one of a few states, read in a camera's
+                                  picture once a minute: a door open or shut (alone: each with its state now)
   diane site [NAME ARGS...]       this site's own tools and feeds (a folder outside the repository: [site]
                                   tools): the list, or one of the tools run
   diane telegram-setup [--wait S] after writing to your bot once (or while waiting S s for it): saves the chat
@@ -867,6 +869,10 @@ def cmd_now(a, only_hearing: bool = False) -> None:
         for e in reply.get("site_events") or []:
             print(f"  {hm(e['at'])} ({e['ago_minutes']:.0f} min ago) {e['feed']}: {e['camera']}: {e['text']}"
                   + ("" if e["told"] else " (not told)"))
+        if reply.get("states"):
+            print("doors and other things (diane states):")
+        for x in reply.get("states") or []:
+            print(f"  {x['name']} ({x['camera']}): {x['line']}")
         if reply["usual"]:
             print("usual within the next hour at this time of day:")
         for u in reply["usual"]:
@@ -918,6 +924,74 @@ def cmd_site(a) -> None:
         sys.exit(sitetools.run(a.tool, a.args))
     except ValueError as e:
         sys.exit(str(e))
+
+
+def cmd_states(a) -> None:
+    """The things whose state is read in a camera's picture (src/diane/states.py): alone the list."""
+    from diane import states
+    do, args = a.action, a.args
+    need = {"add": 3, "is": 2, "now": 1, "place": 2, "tell": 2, "forget": 2, "remove": 1}
+    if do and len(args) != need[do]:
+        sys.exit("diane states " + {"add": "add NAME CAMERA X,Y,W,H --are shut,open [--tell open=10m]",
+                                    "is": "is NAME STATE [--at WHEN]", "now": "now NAME", "place": "place NAME X,Y,W,H",
+                                    "tell": "tell NAME STATE=TIME[,STATE=TIME] (or none)",
+                                    "forget": "forget NAME REFERENCE", "remove": "remove NAME"}[do])
+    try:
+        if not do:
+            rows = states.all_told()
+            if a.json:
+                return _print_json({"ok": True, "folder": str(states.folder()), "things": rows})
+            if not rows:
+                return print("no thing is watched for its state (diane states add NAME CAMERA X,Y,W,H --are shut,open)")
+            for r in rows:
+                print(f"{r['name']} ({r['camera']}): {r['line']}")
+                if r.get("references"):
+                    print("  references: " + "; ".join(f"{s} {len(v)}" for s, v in r["references"].items()) + ". Told: "
+                          + (", ".join(f"{s} after {t / 60:g} min" for s, t in r["tell"].items()) or "nothing")
+                          + f". {r['folder']}")
+            return
+        if do == "now":
+            r = states.now(args[0])
+            if a.json:
+                return _print_json({"ok": True, **r})
+            like = ", ".join(f"{s} {n:.2f}" for s, n in r["like"].items())
+            return print(f"{r['name']} ({r['camera']}): {r['line']}"
+                         + (f" (like {like}; most like {r['most_like']})" if like and r["most_like"] else ""))
+        if do == "add":
+            t = states.add(args[0], args[1], args[2], a.are, a.tell)
+            out = {"name": t.name, "folder": str(t.dir), "next": f"when it is {t.states[0]}: diane states is {t.name} "
+                   f"{t.states[0]}; the same for {', '.join(t.states[1:])}; and again by night"}
+            words = f"{t.name} is watched; no state before it has a reference of each. Next: {out['next']}"
+        elif do == "is":
+            f = states.is_(args[0], args[1], a.at or "now")
+            out = {"name": args[0], "reference": str(f)}
+            words = f"kept: {f}. Look at it: it must show {args[0]} {args[1]}, with nobody before it"
+        elif do == "place":
+            aside = states.place(args[0], args[1])
+            out = {"name": args[0], "region": args[1], "put_aside": aside and str(aside)}
+            words = (f"{args[0]} is at {args[1]} in the view of now. It has no references yet: diane states is "
+                     f"{args[0]} STATE, for each when it is so" + (f". What was kept before: {aside}" if aside else ""))
+        elif do == "tell":
+            t = states.tell(args[0], args[1])
+            out = {"name": t.name, "tell": t.tell}
+            words = f"{t.name}: " + (", ".join(f"told after {v / 60:g} min {s}" for s, v in t.tell.items())
+                                     or "nothing is told")
+        elif do == "forget":
+            states.forget(args[0], args[1])
+            out = {"name": args[0], "forgotten": args[1]}
+            words = f"{args[1]} is no reference of {args[0]} any more"
+        else:
+            aside = states.remove(args[0])
+            out = {"name": args[0], "put_aside": str(aside)}
+            words = f"{args[0]} is watched no longer; its folder is now {aside}"
+        _print_json({"ok": True, **out}) if a.json else print(words)
+    except (states.StatesError, ModuleNotFoundError) as e:
+        why = str(e) if isinstance(e, states.StatesError) else (f"{e}: Diane's own Python needs it (pip install -e . in "
+                                                                "her folder, as at the installation)")
+        if a.json:
+            _print_json({"ok": False, "error": "refused", "message": why})
+            sys.exit(1)
+        sys.exit(why)
 
 
 def cmd_wait(a) -> None:
@@ -1118,8 +1192,8 @@ def time_values(argv: list[str]) -> list[str]:
         return list(argv)
     out, i = [], 0
     while i < len(argv):
-        if argv[i] == "--since" and i + 1 < len(argv) and AGO.fullmatch(argv[i + 1]):
-            out.append(f"--since={argv[i + 1]}")
+        if argv[i] in ("--since", "--at") and i + 1 < len(argv) and AGO.fullmatch(argv[i + 1]):
+            out.append(f"{argv[i]}={argv[i + 1]}")
             i += 2
         else:
             out.append(argv[i])
@@ -1267,6 +1341,19 @@ def main() -> None:
     p = sub.add_parser("site", help="this site's own tools ([site] tools): alone the list; NAME ARGS... runs one")
     p.add_argument("tool", nargs="?"); p.add_argument("args", nargs=argparse.REMAINDER)
     p.add_argument("--json", action="store_true"); p.set_defaults(f=cmd_site)
+    p = sub.add_parser("states", help="things that are in one of a few states, read in a camera's picture: a door open or "
+                                      "shut; alone: each with its state now")
+    p.add_argument("action", nargs="?", choices=["add", "is", "now", "place", "tell", "forget", "remove"],
+                   help="add NAME CAMERA X,Y,W,H --are shut,open: watch it (where it is in the picture: left, top, width, "
+                        "height, from 0 to 1); is NAME STATE: as it is now is a reference of that state; now NAME: look "
+                        "at once; place NAME X,Y,W,H: the camera shows another view, it is there now; tell NAME "
+                        "STATE=TIME: hear of it; forget NAME REFERENCE; remove NAME")
+    p.add_argument("args", nargs="*")
+    p.add_argument("--are", default="shut,open", help="add: its states, two to four words (default shut,open)")
+    p.add_argument("--tell", metavar="STATE=TIME", help="add: told when it has been so for this long (open=10m; 0s: at "
+                                                        "once), and when that ends")
+    p.add_argument("--at", metavar="WHEN", help="is: as it was at a moment Sara still holds (HH:MM:SS, -5m)")
+    p.add_argument("--json", action="store_true"); p.set_defaults(f=cmd_states)
     p = sub.add_parser("wait", help="block until an item for the operator is there, print it, end")
     p.add_argument("--timeout", type=float, default=6600); p.add_argument("--json", action="store_true")
     p.add_argument("--check", action="store_true", help="only say, by the exit code, whether a diane wait listens (0), "

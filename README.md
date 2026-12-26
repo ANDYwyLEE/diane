@@ -94,6 +94,9 @@ so is the inset, enlarged because they are small in the picture.*
   server). `/today`, `/look CAMERA` and `/cameras` cost no model call. Nothing else changes from a chat. The
   people Diane may meet (`[chat] people_file`: name, role, Telegram id) are named to the model when they write
   and may ask in a private chat; only the owners correct.
+- **Doors and gates, open or shut** (`diane states`): read once a minute in the camera's picture by its edges, without
+  a model or a cost, from one or two reference pictures of each state; found again when the camera was turned a
+  little; told when one has stood open for longer than you like.
 - **Sara's notes** on the camera's timeline (`diane-first-look`, `diane-second-look`, `diane-episode`, with the
   keepsake's paths), so any other agent asking Sara sees what Diane found.
 - `diane morning`: the night in numbers, episodes, what was false, what changed, what it cost.
