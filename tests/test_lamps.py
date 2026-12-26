@@ -153,7 +153,8 @@ def test_by_day_one_still_and_a_light_from_the_begin_counts(night, lights, still
     assert d.stills == stills and bool(d.pending["door"]) == (lights[0] is not None)
 
 
-def test_no_lamp_look_where_none_is_wanted_or_the_vehicle_is_known(night):
+def test_no_lamp_look_where_none_is_wanted_or_the_vehicle_is_known(night, caplog):
+    caplog.set_level("INFO")
     assert not night([0.05], toml=TOML.replace('"door"', '"gate"')).lamps
     d = night([0, 0.05, 0.05])
     d.ledger.insert("verdicts", event_id=1, camera="door", model="m", t_from=round(d.t0, 3), t_to=d.t0 + 2, real=1,
@@ -161,6 +162,7 @@ def test_no_lamp_look_where_none_is_wanted_or_the_vehicle_is_known(night):
     (target, args), = d.lamps
     target(*args)
     assert d.stills == 3 and not d.pending["door"]
+    assert "its vehicle is known already" in caplog.text        # (a watch that ran and had nothing to add says so)
     d = night([0, 0.05, 0.05])
     d.running.clear()                                          # the event is over: its end record is judged
     (target, args), = d.lamps[-1:]

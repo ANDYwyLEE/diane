@@ -512,9 +512,11 @@ class Diane:
                     fixed = part if part < LAMP_PART else 0.0      # (the clock in the picture, a lamp far off)
                 shines = part - fixed >= LAMP_PART
                 if shines and lit:
-                    if not self.ledger.q("SELECT 1 FROM verdicts WHERE camera=? AND real=1 AND what='vehicle' "
-                                         "AND ABS(t_from-?)<0.01", (cam, t)):
-                        log.info("lamps %s: a strong light %.1f s after the event's begin", cam, begun - t)
+                    told = self.ledger.q("SELECT 1 FROM verdicts WHERE camera=? AND real=1 AND what='vehicle' "
+                                         "AND ABS(t_from-?)<0.01", (cam, t))
+                    log.info("lamps %s: a strong light %.1f s after the event's begin%s", cam, begun - t,
+                             ", its vehicle is known already" if told else "")
+                    if not told:
                         self.early(cam, t, again=False, look_now=True, lamp=begun)
                     return
                 lit = shines
