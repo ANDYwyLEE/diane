@@ -8,6 +8,10 @@ Diane looks at every event, throws away what is false, groups what goes on for a
 mallards ate wheat by the pond for 34 minutes"), keeps the picture and the clip that show it best, and tells you what
 matters: at once when it cannot wait, in a digest otherwise.
 
+![Ducks on the grass by a pond on a December morning: the picture Diane kept of the episode](docs/images/ducks-at-the-pond.jpg)
+*One morning at the first site's pond: 95 motion events in 46 minutes. Diane looked 27 times and told it as one
+episode; this is the picture she kept of it, the moment most ducks were in sight.*
+
 Diane sees through [Sara](https://github.com/ANDYwyLEE/sara) (the camera viewer and recorder that serves events,
 stills and clips to agents) and uses it like any agent does, through its command line. Sara sees; Diane judges.
 
@@ -62,6 +66,10 @@ times, not as a row of alarms, and messages that found no connection come togeth
 ([INSTALL.md](docs/INSTALL.md#when-the-internet-is-away)).
 
 ## What you get
+
+![Three roe deer far out on the grass, seen from a stable: Diane's box around one and an enlarged inset](docs/images/roe-deer-keepsake.jpg)
+*What Diane keeps of an episode, here its `picture.jpg`: three roe deer far out on the grass. The box is hers, and
+so is the inset, enlarged because they are small in the picture.*
 
 - **Each real episode's keepsake** in `DATA/media/DAY/epN/` (`DATA/`: Diane's data folder, [Settings](#settings)): `picture.jpg` (the best moment of the look that shows
   it best: the thing's box drawn, an enlarged inset when it is small, a flock at the moment most are in sight),
