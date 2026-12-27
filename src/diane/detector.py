@@ -356,15 +356,21 @@ def headed(t: dict) -> str:
     return "away" if up >= WHEELS and 0 < g <= 1.1 else "nearer" if up <= -WHEELS and g >= 1 / 1.1 else ""
 
 
-def way_words(tracks: list[dict]) -> list[dict]:
+def way_words(tracks: list[dict], lit: str | None = None) -> list[dict]:
     """The direction of the vehicles the trackers followed (the tracks of all of them), where it is one for all: what the
     observer is told last, after the pictures ([] when it is not sure). Two cars left the first site one behind the other,
     and the round lamps on the second's rear were headlights to the observer, "came in", in 23 of 24 answers; so it was with
     these words among the trackers' lines before the pictures (47 of 48). After the pictures: 11 of 48, and 60 of 60 other
-    looks were told as rightly as before."""
-    ways = {headed(t) for t in tracks if str(t.get("name") or "").lower() in FIRST_NAMES["vehicle"] and travelled(t)}
-    if len(ways) != 1 or ways == {""}:
-        return []
+    looks were told as rightly as before.
+    Two tracks that say the same are enough when others are not sure and none says the opposite: three models follow one
+    car, and the one that found it late has hardly seen it move (16 days of the first site's gate: 23 more looks with these
+    words, none of them wrong). Two leaving cars that had gone without them were told as "came in" in 18 of 18 and 13 of 16
+    answers, with them in none of 12 and 1 of 24.
+    lit: what the light told (behind_words), said in this place when the tracks are not sure and none says the opposite."""
+    each = [headed(t) for t in tracks if str(t.get("name") or "").lower() in FIRST_NAMES["vehicle"] and travelled(t)]
+    ways = set(each) - {""}
+    if len(ways) != 1 or ("" in each and len(each) - each.count("") < 2):
+        return [{"type": "text", "text": lit}] if lit and ways <= {"away"} else []
     told = "THE DIRECTION IS MEASURED (on all pictures of the clip; this is no hint): every vehicle that the trackers followed "
     return [{"type": "text", "text": told + ("came TOWARDS the camera." if ways == {"nearer"} else (
         "drove AWAY from the camera, and none came towards it. The side it shows is the REAR: the lamps on it are tail lights, "

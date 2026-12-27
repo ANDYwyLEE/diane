@@ -1153,7 +1153,7 @@ class Diane:
             return
         content = describe(cam, self.info(cam), g, pc, sheet, zoom)
         content.insert(1, {"type": "text", "text": vis["text"]})
-        content += way_words(vis["tracks_all"])
+        content += way_words(vis["tracks_all"], vis.get("lit"))
         asked = time.time()
         try:
             if self.outage.on:                  # nobody answers now: asked again when somebody does
@@ -1879,8 +1879,7 @@ class Diane:
         if whose:
             lines.append(f"- {whose}")
         behind = next((vis[k]["behind"] for k in ("general", "open", "own") if vis[k] and vis[k].get("behind") is not None), None)
-        if behind is not None:
-            lines.append(f"- {behind_words(behind, vis['clip_from'])}")
+        vis["lit"] = behind_words(behind, vis["clip_from"])       # told last (way_words)
         if left_out:
             lines.append(f"- left out, for they stayed outside on the road (not this site's, no part of this event): "
                          f"{', '.join(left_out)}")

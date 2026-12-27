@@ -188,6 +188,25 @@ def test_the_direction_of_vehicles_is_measured_by_where_their_wheels_go():
     assert way_words([ahead, dict(comes, alive=False), car([0, 0, 1, 1], [0, 0, 1, 1])]) == [left], "what stands says nothing"
     for unsure in ([], [passes], [ahead, comes], [ahead, passes], [dict(ahead, name="person")]):
         assert way_words(unsure) == []
+    late = car([0.03, 0.27, 0.50, 0.48], [0.19, 0.24, 0.51, 0.51])           # the third model found the same car late
+    assert headed(late) == "" and way_words([ahead, behind, late]) == [left], "two are sure, and none says the opposite"
+    assert way_words([ahead, behind, late, comes]) == []
+
+
+def test_what_the_light_told_is_said_last_when_the_tracks_are_not_sure():
+    from diane.detector import way_words
+
+    def car(first, last):
+        return {"id": 1, "name": "car", "frames": 20, "conf": 0.9, "first": first, "last": last, "alive": True,
+                "moved": abs(first[0] - last[0]) + abs(first[1] - last[1]), "t0": 0, "t1": 3}
+    ahead, comes = (car(*w) for w in (([0.0, 0.55, 0.40, 0.44], [0.67, 0.21, 0.15, 0.17]), ([0.67, 0.21, 0.15, 0.17], [0.0, 0.55, 0.40, 0.44])))
+    late, lit = car([0.03, 0.27, 0.50, 0.48], [0.19, 0.24, 0.51, 0.51]), "lit from behind"
+    for tracks in ([], [late], [ahead, late]):
+        assert way_words(tracks, lit) == [{"type": "text", "text": lit}] and way_words(tracks) == []
+    assert way_words([ahead], lit) == way_words([ahead]) != [], "once is enough"
+    for tracks in ([comes, late], [ahead, comes]):
+        assert way_words(tracks, lit) == [], "the tracks say the opposite: nothing is sure"
+    assert way_words([comes], lit) == way_words([comes])
 
 
 def test_track_zoom():

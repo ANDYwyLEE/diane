@@ -126,7 +126,7 @@ class Outage:
         tmp = p.with_suffix(".tmp")
         tmp.write_text(json.dumps({
             "camera": cam, "g": {**g, "found_by": sorted(g["found_by"])}, "text": vis["text"],
-            "tracks_all": vis["tracks_all"], "site_in": vis["site_in"], "sheet": str(sheet or ""),
+            "tracks_all": vis["tracks_all"], "lit": vis.get("lit"), "site_in": vis["site_in"], "sheet": str(sheet or ""),
             "zoom": str(zoom or "")}, ensure_ascii=False), encoding="utf-8")
         tmp.replace(p)
         self.d._record(None, lead, vis, "waiting", keep_clip=True)
@@ -202,7 +202,7 @@ class Outage:
         sheet, zoom = (Path(w[k]) if w[k] and Path(w[k]).exists() else None for k in ("sheet", "zoom"))
         content = describe(cam, d.info(cam), {**g, "going_on": False}, pc, sheet, zoom)
         content.insert(1, llm.text(w["text"]))
-        content += way_words(w["tracks_all"])
+        content += way_words(w["tracks_all"], w.get("lit"))
         asked = time.time()
         try:
             v, reply = judge(d.observer, content)
