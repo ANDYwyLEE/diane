@@ -1,7 +1,7 @@
 # Diane
 
-> **A dozen cameras. One assistant who knows what's going on.**
-> Diane notices what happens in every zone within seconds, and tells you what matters.
+> **A dozen cameras. One assistant who knows what's going on.**\
+> Diane notices what happens in every zone within seconds, and tells you what matters.\
 > You've seen it in the movies. Now it runs on your own cameras.
 
 **Real-time AI situational awareness for security cameras.** Diane is an agentic AI assistant that goes beyond motion
