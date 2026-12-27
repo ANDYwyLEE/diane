@@ -1,7 +1,11 @@
 # Diane
 
+> **A dozen cameras. One assistant who knows what's going on.**
+> Diane notices what happens in every zone within seconds, and tells you what matters.
+> You've seen it in the movies. Now it runs on your own cameras.
+
 **Real-time AI situational awareness for security cameras.** Diane is an agentic AI assistant that goes beyond motion
-detection and object detection: it understands what is going on in front of your cameras while it happens, and tells you.
+detection and object detection, to what is actually going on in front of your cameras while it happens.
 
 Your camera software raises motion all the time, and most of it is false: light, shadows, rain, insects on the lens.
 Diane looks at every event, throws away what is false, groups what goes on for a while into one *episode* ("about 40
