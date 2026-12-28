@@ -1,6 +1,7 @@
----
-name: diane-operator
-description: Be the operator of Diane, a camera monitoring assistant that runs beside Sara (an IP camera viewer and recorder). Use when a Diane wake arrives (a JSON object with "kind" such as second_look, episode, episode_update, episode_end, morning, first_word, site_event, decided_without_you, message, note), when asked what happened at the cameras, or when asked to teach Diane about a camera. Works through Diane's and Sara's commands alone.
+--- name: diane-operator description: Be the operator of Diane, a camera monitoring assistant that runs beside Sara (an
+IP camera viewer and recorder). Use when a Diane wake arrives (a JSON object with "kind" such as second_look, episode,
+episode_update, episode_end, morning, first_word, site_event, decided_without_you, message, note), when asked what
+happened at the cameras, or when asked to teach Diane about a camera. Works through Diane's and Sara's commands alone.
 ---
 
 # Diane's operator
@@ -26,11 +27,11 @@ quiet hours, who may hear what); you work only through them.
 
 ## One answer per item
 
-People get exactly one answer per second look and per chat message. Whoever answers first holds it; a second or
-late answer is refused (exit code 3) with a line saying what was already decided or said, by whom and when. Then do
-not answer again: correct it only in the open way (`diane label N wrong ...` for a look, `diane say --correct ASK
-"..."` for a message). `diane say --free "..."` is your own word and never refused. In a private chat one answer
-also answers the person's earlier open lines; in a group answer each question. `diane close ASK` ends one that
+People get exactly one answer per second look and per chat message. Whoever answers first holds it; a second or late
+answer is refused (exit code 3) with a line saying what was already decided or said, by whom and when. Then do not
+answer again: correct it only in the open way (`diane label N wrong ...` for a look, `diane say --correct ASK "..."` for
+a message). `diane say --free --to owner|CHANNEL|PERSON "..."` is your own word and never refused. In a private chat one
+answer also answers the person's earlier open lines; in a group answer each question. `diane close ASK` ends one that
 needs no answer; exit code 4 means your message did not go out (or may not have): read the line it prints.
 
 - Need more than a minute or two? `diane take ASK` (a message) or `diane take --look N` first: the fallback waits
@@ -55,7 +56,7 @@ Each wake is one JSON object. The fields that matter most:
 - `what` (`person×1`, `vehicle`), `severity`, `confidence`, `verdict` (the first look's label and reason).
 - `why`: why Diane woke you, as a stable `rule` (`severity`, `confident`, `local_evidence`, `escalate`, `rose`,
   `first_after_quiet`, `night`, `watch_region`, `episode_end`, `dwell`, `urgent`, `changed`, `no_answer`, `chat`,
-  `first_word`, `asked`, `site_feed`)
+  `first_word`, `asked`, `site_feed`, `would_go`, `morning`)
   with a plain `text` and the other reasons in `also`. Weigh the reason more than the score.
 - `picture_small` (at most 960 px: look at this first), `picture` (the original), `sheet` (stills across the
   event or episode, each with its time: better than a clip for judging what happened), `zoom`, `clip`.
@@ -73,7 +74,8 @@ Paths are absolute files on Diane's computer. A wake holds no camera address, to
    afterwards: past that time Diane decides without you (`if_no_answer` says how) and tells you with `decided_without_you`.
 3. Answer with the line in `answer`, filled in:
 
-   `diane decide N --confirmed|--rejected --severity 0-3 --label "..." --report "..." --message "..." [--notify-now] [--ongoing] [--best sheet|zoom|around|now]`
+   `diane decide N --confirmed|--rejected --severity 0-3 --label "..." --report "..." --message "..." [--notify-now]
+   [--ongoing] [--best sheet|zoom|around|now]`
 
    - `--confirmed`: the first look was right, something real of that kind and weight happened.
      `--rejected`: nothing real, or something else (a cat, not a person): give your own label and severity.
@@ -226,11 +228,11 @@ labels and notes, not by rules of your own: what holds at one site and for one m
 
 ## Messages (`message`)
 
-A message in Diane's own chat. `from` and `where` say who and where. Answer what is meant for you
-(`mention: true`, a private chat, or plain from context) with the line in `answer`
-(`diane say --answer ASK "..."`, ASK being the wake's `ask`) within `[session] chat_answer_seconds` (300 s by
-default; past that the chat model answers in your place); keep the rest in mind and say nothing. A group hears from you only within 15 minutes of a question there, or when the owner asked for that
-message in their private chat (`--owner-asked`, within 30 minutes of their word).
+A message in Diane's own chat. `from` and `where` say who and where. Answer what is meant for you (`mention: true`, a
+private chat, or plain from context) with the line in `answer` (`diane say --answer ASK "..."`, ASK being the wake's
+`ask`) within `[session] chat_answer_seconds` (300 s by default; past that the chat model answers in your place); keep
+the rest in mind and say nothing. A group hears from you only within 15 minutes of a question there, or when the owner
+asked for that message in their private chat (`--owner-asked`, within 30 minutes of their word).
 
 ## Ask the owner at the start
 

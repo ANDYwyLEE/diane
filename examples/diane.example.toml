@@ -51,7 +51,8 @@ fallbacks = true                  # anthropic only: a refusal is answered by ano
 # model = "qwen2.5vl:7b"
 # json_mode = "schema"            # schema (structured outputs) | object | prompt, for servers without them
 # price = [0, 0]                  # USD per million tokens (input, output); a paid OpenAI-compatible service:
-# api_key_env = "OPENAI_API_KEY"  #   its price and the variable holding its key
+# api_key_env = "OPENAI_API_KEY"  #   its price and the variable holding its key, or for a service, which sees no
+# api_key_file = "~/.config/diane/openai.key"  # variable of your shell, a file (chmod 600) with the key alone
 
 # OpenAI (ChatGPT's models through the API):
 # [models.observer]
@@ -166,13 +167,16 @@ digest_at = "07:30"               # what was held in the quiet hours goes as one
 #                                 # what it leaves goes as it would without this
 
 # Telegram: make a bot with @BotFather, put its token in a file only you can read
-# (chmod 600 ~/.config/diane/telegram.token), write to the bot once, then run `diane telegram-setup`
-# (a group: add the bot to it, then `diane telegram-setup --group --wait 600`).
+# (chmod 600 ~/.config/diane/telegram.token), take the comment marks off the owner's block here and off [chat] below,
+# write to the bot once, then run `diane telegram-setup`: it saves the chat's id and who the owner is.
+# The owner's private chat:
 # [[notify.channels]]
 # type = "telegram"
-# name = "events"
+# name = "owner"                  # the operator answers the owner by this name: keep it
 # token_file = "~/.config/diane/telegram.token"
-# chat_id_file = "~/.config/diane/telegram.chat"
+# chat_id_file = "~/.config/diane/telegram.owner"
+# auto = true                     # false: hears only what is sent to it by name (`diane send --channel owner TEXT`),
+#                                 # e.g. beside a group that gets the events
 # min_severity = 2                # sent at once by day, held for the digest in the quiet hours
 # digest_min_severity = 2         # with min_severity = 3: severity 2 is not sent at once but held, at any hour,
 #                                 # for the next digest (the morning report); unset: below min_severity is not sent
@@ -183,14 +187,14 @@ digest_at = "07:30"               # what was held in the quiet hours goes as one
 # skip = [{camera = "gate", what = ["vehicle", "person"]}]   # what another system already tells: an item of that
 #                                 # camera that saw only these is not sent (urgent ones are, unless urgent = true)
 #
-# A channel with auto = false hears only what is sent to it by name (`diane send --channel owner TEXT`):
-# e.g. the owner's private chat beside a group that gets the events.
+# A group that gets the events, with the same settings: add the bot to it, then `diane telegram-setup --group --wait 600`
+# and write in the group.
 # [[notify.channels]]
 # type = "telegram"
-# name = "owner"
+# name = "events"
 # token_file = "~/.config/diane/telegram.token"
-# chat_id_file = "~/.config/diane/telegram.owner"
-# auto = false
+# chat_id_file = "~/.config/diane/telegram.chat"
+# min_severity = 2
 
 # A first word: where the owner wants to hear at once that someone is there (a front door, a gate at night), a
 # short line with the picture goes out as soon as the local object models followed a living person or vehicle in the
@@ -232,7 +236,7 @@ digest_at = "07:30"               # what was held in the quiet hours goes as one
 # from a chat. /help, /today, /cameras and /look cost no model call.
 # [chat]
 # enabled = true
-# channel = "events"              # the channel whose bot listens (default: the first telegram channel)
+# channel = "owner"               # the channel whose bot listens (default: the first telegram channel)
 # owners = []                     # Telegram user ids (a person's id is their private chat's id with the bot)
 # owners_file = "~/.config/diane/telegram.owner"
 # people_file = "~/.config/diane/people.json"   # who Diane may meet, kept private (chmod 600):

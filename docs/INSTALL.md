@@ -41,8 +41,9 @@ Install Sara first ([its guide](https://github.com/ANDYwyLEE/sara/blob/main/docs
 Each camera Diane watches must run in Sara with `--events` (event files) and `--recent` (memory for stills and
 clips). For the cameras to keep them across restarts, add them to the camera's `opts` line in Sara's `cameras.ini`
 (`sara paths` says where it is; or to `[defaults] opts` for every camera): `opts = --events --recent 30m`. Edit that
-line alone, without printing the file: its `url` lines hold the cameras' passwords. Then start the camera by its id,
-never all of them and never one the owner names as live or untouchable:
+line alone, without printing the file: its `url` lines hold the cameras' passwords. Then start the camera by its id
+(`sara stop ID` first when it runs: a running camera keeps the options it was started with), never all of them and
+never one the owner names as live or untouchable:
 
 ```
 ~/sara/sara start ID --headless          # Windows: sara\sara.bat start ID --headless
@@ -159,9 +160,13 @@ model at step 7:
 |---|---|---|---|---|
 | `anthropic` (default) | Claude Haiku 5.5 | Claude Opus 5.5 | per token, from API credits | `ant auth login` (Anthropic's CLI), or `ANTHROPIC_API_KEY` |
 | `claude-code` | Claude Haiku 5.5 | Claude Opus 5.5 | a Claude subscription: its limits, shared with your other Claude use | Claude Code installed (`curl -fsSL https://claude.ai/install.sh \| bash`; on Windows `powershell -NoProfile -Command "irm https://claude.ai/install.ps1 \| iex"`, from cmd or PowerShell alike) and signed in by the owner on that machine; optional: an API `fallback` for when the subscription is near its limits |
-| `openai` with OpenAI | a vision model | a vision model | per token | `OPENAI_API_KEY`; newer models: `max_tokens_field = "max_completion_tokens"` |
+| `openai` with OpenAI | a vision model | a vision model | per token | `api_key_env = "OPENAI_API_KEY"`; newer models: `max_tokens_field = "max_completion_tokens"` |
 | `openai` with Gemini | a vision model | a vision model | per token | `base_url = "https://generativelanguage.googleapis.com/v1beta/openai/"`, `api_key_env = "GEMINI_API_KEY"` |
 | `openai` with a local server | e.g. `qwen2.5vl:7b` on Ollama | possible, slow for reviews | free, your GPU | `base_url = "http://localhost:11434/v1"` |
+
+**A key and the service.** Diane as a service (step 6) sees no variable of the owner's shell. `ant auth login` works
+there as it is; a key goes into a file only the owner can read, named in the role: `api_key_file =
+"~/.config/diane/openai.key"` (the owner pastes it there, as the bot's token in step 5).
 
 **With a Claude subscription alone, set `provider = "claude-code"` for both roles** (the example has a block for it);
 no API key is needed then.
@@ -181,8 +186,8 @@ each service: before you switch a role, try the model on your own past events (`
 chat has a budget of its own. For a service with a price, give `price = [input, output]` (USD per million tokens) so
 that the budget counts it. Through a subscription the models cost nothing per call: what limits them is the
 subscription itself, and `diane status` shows how full it is. Past `quota_stop` of its fullest window (or when it
-refuses), a role with a `fallback` asks that model; a role without one keeps asking the subscription, and a refused
-question leaves that event unlooked (`failed` in `diane status`). (`fallbacks = true` is another thing, for the
+refuses), a role with a `fallback` asks that model; a role without one keeps asking the subscription, and what it
+refuses waits until it answers again ([below](#when-the-internet-is-away)). (`fallbacks = true` is another thing, for the
 `anthropic` provider only: Anthropic's server answers a refusal with another Claude model.)
 
 ## 5. Messages and the chat (Telegram by default)
@@ -193,13 +198,16 @@ question leaves that event unlooked (`failed` in `diane status`). (`fallbacks = 
    then, at the PC itself (over ssh Notepad opens no window), `notepad .config\diane\telegram.token` and paste the
    token there. Both lines work in cmd and PowerShell alike; a Windows home folder is open only to its user and the
    administrators, so the files in it need no chmod.
-2. Write to the bot once, then `venv/bin/diane telegram-setup` (on Windows `venv\Scripts\diane telegram-setup`; so for
-   every `diane` line): it saves your private chat's id without showing it. For a group:
-   add the bot, `diane telegram-setup --group --wait 600`, write in the group. If people should call the bot by
-   name without @, turn its privacy mode off in @BotFather (`/setprivacy`). A Diane already running on the same bot
-   takes its messages first: telegram-setup then reads the chats it met.
-3. Uncomment a `[[notify.channels]]` block (`type = "telegram"`, with its `language` and `skip` rules) and
-   `[chat]`; `diane notify-test` tries every channel. What decides when a message goes:
+2. In `DATA/diane.toml` take the comment marks off the owner's `[[notify.channels]]` block (`name = "owner"`) and off
+   `[chat]`.
+3. The owner writes to the bot once; then `venv/bin/diane telegram-setup` (on Windows `venv\Scripts\diane
+   telegram-setup`; so for every `diane` line) saves the id of that private chat, without showing it, and with it who
+   the owner is. `diane notify-test` tries every channel: it must be the owner's phone that gets it.
+4. For a group: the block `events` too, with its `language` and `skip` rules (and `auto = false` in the owner's, when the
+   events are to go to the group alone); add the bot to the group, `diane telegram-setup --group --wait 600`, write in
+   the group. If people should call the bot by name without @, turn its privacy mode off in @BotFather (`/setprivacy`).
+   A Diane already running on the same bot takes its messages first: telegram-setup then reads the chats it met.
+5. What decides when a message goes:
    - `min_severity` and up goes at once by day, and waits for the digest in the quiet hours; what is `urgent` goes at
      any hour. With `digest_min_severity` below it, the band between waits for the next digest (`digest_at`, the
      morning message).
@@ -210,7 +218,7 @@ question leaves that event unlooked (`failed` in `diane status`). (`fallbacks = 
    - `video` sends the clip with the picture as one album. What follows an earlier message comes as a new message;
      `replies = true` on a channel and `group_replies = true` in `[chat]` quote it instead, which helps only a busy
      group.
-4. The people Diane may meet go in a private file (`[chat] people_file`, chmod 600 on Linux and macOS): name, role,
+6. The people Diane may meet go in a private file (`[chat] people_file`, chmod 600 on Linux and macOS): name, role,
    language, Telegram id. Only the owners (`[chat] owners_file`) may correct Diane from a chat.
 
 Telegram can wait: without a channel, what would be sent goes to `DATA/alerts.jsonl` only (the run's first line
@@ -236,10 +244,10 @@ minutes of motion), pictures appear under `DATA/pictures/DAY/CAMERA/`, and nothi
 empty: no model was asked).
 
 **Then the models.** To check that they answer: `venv/bin/diane ask "What does camera ID show now?"` (it needs a chat
-model: `[models.chat]`, else the operator's). With `provider = "none"` for the operator ([below](#7b-the-agent-you-already-have)),
-check the observer on an event of the dry run instead: `venv/bin/python tools/try_observer.py EVENT_ID`, with the id of
-the newest event the dry run kept:
-`venv/bin/python -c "from diane.ledger import Ledger; print(Ledger().q(\"SELECT MAX(id) FROM events WHERE status='dry'\")[0][0])"`.
+model: `[models.chat]`, else the operator's). With `provider = "none"` for the operator
+([below](#7b-the-agent-you-already-have)), check the observer on an event of the dry run instead: `venv/bin/python
+tools/try_observer.py EVENT_ID`, with the id of the newest event the dry run kept: `venv/bin/python -c "from
+diane.ledger import Ledger; print(Ledger().q(\"SELECT MAX(id) FROM events WHERE status='dry'\")[0][0])"`.
 
 **As a service** that starts by itself: `venv/bin/diane service install` (Linux: a systemd user unit; macOS: a
 launchd agent, its output in `~/Library/Logs/diane/diane.log`; Windows: a task of Task Scheduler, without a
@@ -251,11 +259,16 @@ away. End a `diane run` started by hand first: only one watcher runs at a time.
 - **macOS and Windows**: the services belong to the owner's login session and start when the owner logs in, not at
   boot. A machine that should run Diane without a person logs in by itself (the owner's setting).
 
+**After a change of the settings** restart her: `diane service restart` (without the service: end `diane run` and start it
+again). She reads `DATA/diane.toml` at her start alone.
+
 Diane starts no camera; whether Sara's cameras start with the machine is set up with Sara.
 
 ## 7. The operator
 
-Two ways: a lasting Claude Code session of Diane's own (7a), or an agent the owner already runs (7b).
+Two ways: a lasting Claude Code session of Diane's own (7a), or an agent the owner already runs (7b). An owner with
+neither (API credits or a local model alone) skips this step and the next: the model of `[models.operator]` then takes
+the second looks, the reviews and the chat, one question at a time.
 
 ### 7a. A session of Diane's own
 
@@ -312,7 +325,8 @@ it answers with Diane's commands. Nothing of the hosted session is needed ([WAKE
    command line with the wake's fields in its arguments (`--run ...`: a message bus, an agent's one-shot
    command). Try it by hand first: `echo '{"kind":"note","text":"test"}' | python3 examples/wake.py --append /tmp/t.jsonl`.
 2. **The setting**: `venv/bin/diane operator setup --form wake --wake python3 /path/to/diane/examples/wake.py
-   --append /path/to/inbox.jsonl` writes it in `[session]` and restarts the watcher.
+   --append /path/to/inbox.jsonl` (`--wake` last: all that follows is the command) writes it in `[session]` and
+   restarts the watcher.
 
    With the owner's word, `provider = "none"` in `[models.operator]`: then no operator model is asked in the
    agent's place, and a second look nobody decides leaves the first look standing ([WAKE.md](WAKE.md#without-an-answer)).
@@ -322,8 +336,8 @@ it answers with Diane's commands. Nothing of the hosted session is needed ([WAKE
 4. **The JSON commands**, for the agent to look on its own: `diane status --json`, `diane episodes --json`,
    `diane episode N --json`, `diane last --json`, `diane policy --json`, `diane rules --json`, or the same as the
    tools of `diane mcp` ([MCP.md](MCP.md)).
-5. Restart Diane. `DATA/wakes.jsonl` shows each wake that went, whether it worked and how long it took; Diane's log
-   says when one failed or hung.
+5. Restart Diane (`diane service restart`). `DATA/wakes.jsonl` shows each wake that went, whether it worked and how long
+   it took; Diane's log says when one failed or hung.
 
 An agent that runs background commands needs no wake command: `diane operator setup --form listen`, and the agent
 runs `diane wait` in the background ([WAKE.md](WAKE.md#listening-instead-of-a-wake-diane-wait)); after a
@@ -337,7 +351,7 @@ that nobody hears the same thing twice.
 ## 8. Handing over
 
 The session that installed Diane is the operator's first shift. Diane's session is the next one, and it remembers
-nothing of yours. Write what you learned into its folder, in `handover.md`:
+nothing of yours. Write what you learned into its folder (`DATA/session`), in `handover.md`:
 
 - who the owner is and how they like to be spoken to;
 - what the site is, and the cameras with what to watch at each;
@@ -364,7 +378,8 @@ Nothing has to be set for any of these.
 
 ### When the internet is away
 
-Diane notices it by a question that gets no answer: within about 5 seconds when connections fail, after 45 seconds when they open and nothing comes back (`timeout` of `[models.observer]` changes that).
+Diane notices it by a question that gets no answer: within about 5 seconds when connections fail, after 45 seconds when
+they open and nothing comes back (`timeout` of `[models.observer]` changes that).
 
 - **The models out of reach** (no network, that one destination, the service full, the subscription at its limit with
   no fallback that answers): the looks wait, `waiting` in `diane status`, with their pictures and clips. The oldest is
@@ -386,12 +401,13 @@ To see it work without pulling a cable, start a test Diane (its own `DIANE_DATA`
 
 ### When Diane herself stood still
 
-When the machine froze or lost its power, or the watcher was stopped or hung for two minutes and more, the next start makes good what it can: what Sara wrote meanwhile and Diane never took is looked at now as
-long as a camera still holds its pictures (they are in the memory of the camera's own process, so a reboot ends them),
-the happenings that are over are closed into the report under their own time, and one message tells the whole: to the
-operator's agent as a note ([WAKE.md](WAKE.md#what-a-wake-holds), `standstill`), without one to the channels, by their
-own rules. It names the site's own events that nobody was given, and says how many events could not be looked at any
-more. No first word goes out for a moment that is over. The minutes in which no camera ran are lost.
+When the machine froze or lost its power, or the watcher was stopped or hung for two minutes and more, the next start
+makes good what it can: what Sara wrote meanwhile and Diane never took is looked at now as long as a camera still holds
+its pictures (they are in the memory of the camera's own process, so a reboot ends them), the happenings that are over
+are closed into the report under their own time, and one message tells the whole: to the operator's agent as a note
+([WAKE.md](WAKE.md#what-a-wake-holds), `standstill`), without one to the channels, by their own rules. It names the
+site's own events that nobody was given, and says how many events could not be looked at any more. No first word goes
+out for a moment that is over. The minutes in which no camera ran are lost.
 
 ### When a camera is away
 
@@ -432,5 +448,5 @@ change in the code: only its own `DATA/diane.toml` and files.
 **From a Diane before 2026-12-19**, which kept the site in the checkout's `data/`, its session in
 `~/.local/share/diane/session` and its copies of `cameras.ini` in `DATA/backups/`: with Diane and its session stopped,
 move what `data/` holds into `DATA/` (`diane status --json` names it), on macOS and Windows that session folder to
-`DATA/session`, and the old copies of `cameras.ini` (they hold passwords) into `~/.config/diane/backups/`. Then add to
-the hosted session's `.claude/settings.json`, which is written only once, the deny rules `diane session deny` prints.
+`DATA/session`, and the old copies of `cameras.ini` (they hold passwords) into `~/.config/diane/backups/`. Then run
+`diane operator setup` again: it adds the deny rules that are new.

@@ -33,12 +33,12 @@ urgent_answer_seconds = 90  # the same for a first look of severity 3 (never lon
                             # woken over a message bus may need 30 s to 2 minutes: give it room
 ```
 
-`wake` is a list (the program and its arguments, run as they are) or one string (split as a POSIX shell splits it;
-on Windows handed to Windows whole, which splits it by its own rules: a path with spaces goes in double quotes).
-No shell runs it, so nothing in a wake becomes a command. The program is found on the `PATH` or in the folders
-installers use (`~/.local/bin`, `/opt/local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`). [examples/wake.py](../examples/wake.py) appends each wake to a file for an agent that polls it,
-or runs a command line with the wake's fields put into its arguments (your message bus, an agent's one-shot
-command); write your own in any language.
+`wake` is a list (the program and its arguments, run as they are) or one string (split as a POSIX shell splits it; on
+Windows handed to Windows whole, which splits it by its own rules: a path with spaces goes in double quotes). No shell
+runs it, so nothing in a wake becomes a command. The program is found on the `PATH` or in the folders installers use
+(`~/.local/bin`, `/opt/local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`). [examples/wake.py](../examples/wake.py)
+appends each wake to a file for an agent that polls it, or runs a command line with the wake's fields put into its
+arguments (your message bus, an agent's one-shot command); write your own in any language.
 
 With `wake` set, the wake command takes the place of the hosted session for the watcher (`enabled` is then not
 needed; `diane session ...` still drives the hosted session by hand). Without it, nothing changes.
@@ -121,26 +121,26 @@ missing, in copy mode, or its input box holds text: a line typed onto a person's
   Written again before then, the newer text goes. Without one the automatic summary goes.
 - **`message`**: a message in Diane's own Telegram chat (route `chat`): answer with `diane say`.
 - **`first_word`**: a person or a vehicle at a camera, now, where a `[[notify.first_word]]` rule of the site names
-  `operator` among its channels ([SITE.md](SITE.md#a-first-word)). `by: "local models"`: the object models followed it in
-  the event's clip and the observer has not looked yet (about 6 s after the event's start with the early look); a
+  `operator` among its channels ([SITE.md](SITE.md#a-first-word)). `by: "local models"`: the object models followed it
+  in the event's clip and the observer has not looked yet (about 6 s after the event's start with the early look); a
   second wake with `update_of` then brings the observer's `verdict` (`real: false`: it was not so). `by: "observer"`
   without `update_of`: the local models were not sure and the observer's verdict is the first word; with `weak: true`
   they saw no person at all, neither in the still nor in the clip: such a word is often wrong, so look at the picture
-  before acting on it (the people's channels get none until a later look has the local models' person too). Either may have
-  come from the early look, while the event went on: when the look at the whole event then says that it was not so,
+  before acting on it (the people's channels get none until a later look has the local models' person too). Either may
+  have come from the early look, while the event went on: when the look at the whole event then says that it was not so,
   one more wake with `update_of` says that (`by: "observer"`, `real: false` or another `what`). With `late: true` the
-  looks were behind and the pictures ended two minutes ago or more: no news, and the people's channels got none.
-  Once per kind in a real episode. Nothing is asked: what to do is the agent's, by the owner's standing orders ("tell me when the
-  guests come down in the morning"); `picture` is the moment, `sara look ID` the scene now.
-- **`site_event`**: something another eye of the site saw, told by a feed of the site's own (a detector at the
-  gate, a door bell: `[feeds.NAME]` in the site folder's `site.toml`, [SITE.md](SITE.md#the-sites-own-tools-feeds-and-contexts)). It comes as it happens,
-  with the feed's line in `text` and its source's fields in `data`; `camera` is the camera the feed belongs to, so
-  `diane quiet`, a pace and `diane expect` of that camera hold for it too. The feed `states` is Diane's own: a thing
-  whose state she reads (a door: `diane states`) has been in a state for as long as you asked (`moment` `start`), is
-  not any more (`end`), or cannot be read since half an hour (`data.state` `unknown`); `data` has `thing`, `state`
-  and `since`, `picture` the thing at that look. A feed's event whose `data.picture` is a file of this machine has it
-  as `picture` too. Nothing is asked. An event older than
-  ten minutes (a feed that tells what it missed) is kept and not told; `diane now` shows the last ones.
+  looks were behind and the pictures ended two minutes ago or more: no news, and the people's channels got none. Once
+  per kind in a real episode. Nothing is asked: what to do is the agent's, by the owner's standing orders ("tell me when
+  the guests come down in the morning"); `picture` is the moment, `sara look ID` the scene now.
+- **`site_event`**: something another eye of the site saw, told by a feed of the site's own (a detector at the gate, a
+  door bell: `[feeds.NAME]` in the site folder's `site.toml`,
+  [SITE.md](SITE.md#the-sites-own-tools-feeds-and-contexts)). It comes as it happens, with the feed's line in `text` and
+  its source's fields in `data`; `camera` is the camera the feed belongs to, so `diane quiet`, a pace and `diane expect`
+  of that camera hold for it too. The feed `states` is Diane's own: a thing whose state she reads (a door: `diane
+  states`) has been in a state for as long as you asked (`moment` `start`), is not any more (`end`), or cannot be read
+  since half an hour (`data.state` `unknown`); `data` has `thing`, `state` and `since`, `picture` the thing at that
+  look. A feed's event whose `data.picture` is a file of this machine has it as `picture` too. Nothing is asked. An
+  event older than ten minutes (a feed that tells what it missed) is kept and not told; `diane now` shows the last ones.
 - **`note`**: any other word of Diane's. That the looks are behind (events wait three minutes or more for theirs,
   mostly because another program keeps the computer or its GPU busy), and that they are in time again: until then
   silence from the cameras means nothing. A camera without a picture (`camera_state`: `gone`) or giving pictures
@@ -180,6 +180,7 @@ get it), `skill` (the path of the skill file, when the checkout has it), `needs_
 | `suppressed` | looks, episodes | `{"count", "since", "counted_in_episode", "over_rate"}`: events held back by pacing at that camera since its last wake (or since Diane started): only counted inside an episode, or over the camera's `max_per_10min` |
 | `needs_answer`, `answer` | all | whether a command is expected; the exact command line(s), e.g. `/path/diane decide 2566 --confirmed\|--rejected --severity 0-3 ...` |
 | `channels`, `goes_at`, `since`, `night`, `numbers`, `episodes`, `said` | `morning` | where and when the summary goes; the last one's time and the quiet hours; the real episodes counted (`since` and `night`: how many, by severity, by what was seen, each with the first and the last time); those to choose from (all of the night, and of severity 2 and up since the last summary), each with `by` (`you`, `the operator's model`, `the observer alone`: nobody checked it), `held` (the automatic summary would tell it) and `told` (when people heard of it), a routine one without report and picture (`diane episode N --json` has them); what the agent said to people itself meanwhile |
+| `ask` | `message`, `episode_end`, `morning` | the number of the question (`diane say --answer ASK`, `diane take ASK`, `diane close ASK`) |
 | `answer_within_s`, `if_no_answer` | `second_look`, `episode_end`, `morning` | how long Diane waits for this look (`answer_seconds`, 240 s; `urgent_answer_seconds`, 90 s, for severity 3); what happens then, in a sentence |
 | `outcome`, `waited_s`, `if_you_disagree` | `decided_without_you` | what stands (`by`: the operator's model or the first look; `confirmed`, `severity`, `label`, `notify_now`); how long Diane waited; the commands to say otherwise |
 | `teach`, `more` | episodes; all | commands to teach Diane (`diane label`, `diane note`) and to look further (`diane case N`, `diane episode N --json`, `sara look ID`) |
@@ -200,14 +201,14 @@ Paths are absolute, on Diane's computer. A wake holds no camera address, token, 
 `~/.config/diane`.
 
 **`why.rule`**, a stable word: `severity` (the first look gave 3), `confident` (severity 2 at or above
-`verify_min_confidence`), `local_evidence` (unsure, but the local object models found a thing in the event's
-region), `escalate` (the first look asked for a second one at a low severity), `rose` (severity rose inside an
-episode), `first_after_quiet` (a new episode), `night` (in the quiet hours), `watch_region` (the camera has watched
-regions, and this is inside one), `episode_end`, `dwell` (it went on a minute or more), `urgent`, `changed` (what
-changed since the last word on the episode), `no_answer`, `chat`, `first_word` (a first-word rule names the camera,
-the kind and the agent), `asked` (the agent's own rule asked for it), `site_feed` (a feed of the site's own
-reported it). The first is the rule that made the wake;
-`also` holds the others that were true.
+`verify_min_confidence`), `local_evidence` (unsure, but the local object models found a thing in the event's region),
+`escalate` (the first look asked for a second one at a low severity), `rose` (severity rose inside an episode),
+`first_after_quiet` (a new episode), `night` (in the quiet hours), `watch_region` (the camera has watched regions, and
+this is inside one), `episode_end`, `dwell` (it went on a minute or more), `urgent`, `changed` (what changed since the
+last word on the episode), `no_answer`, `chat`, `first_word` (a first-word rule names the camera, the kind and the
+agent), `asked` (the agent's own rule asked for it), `site_feed` (a feed of the site's own reported it), `would_go` (an
+episode's end would go to people now), `morning` (the summary is due). The first is the rule that made the wake; `also`
+holds the others that were true.
 
 ## What the agent sets itself to hear
 
@@ -270,11 +271,11 @@ step that succeeds only when nobody holds it: `diane decide`, `diane say --answe
 people get one answer or announcement per look and per message, never two, and the fallback answers what nobody
 took in time.
 
-- A second or late answer is **refused**, exit code 3, with one line on standard error: what was decided or said,
-  by whom, to whom, when. It is kept in the row for review, and nobody is told again. To say otherwise after the
-  fallback answered: `diane label N wrong ...` for a look (it counts: an episode of which nothing real stands is a
-  false cause from then on, also one that is over, and what waited of it for the morning is not sent), `diane say --correct ASK ...` for a message (kept with
-  it as a correction).
+- A second or late answer is **refused**, exit code 3, with one line on standard error: what was decided or said, by
+  whom, to whom, when. It is kept in the row for review, and nobody is told again. To say otherwise after the fallback
+  answered: `diane label N wrong ...` for a look (it counts: an episode of which nothing real stands is a false cause
+  from then on, also one that is over, and what waited of it for the morning is not sent), `diane say --correct ASK ...`
+  for a message (kept with it as a correction).
 - `diane say --free` is your own word, never refused. A plain `diane say --to X` answers the oldest open message
   from X; when the chat model answered X in your place lately and you said nothing there since, it is refused and
   names `--correct` and `--free`, so that you say which it is.

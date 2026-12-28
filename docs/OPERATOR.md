@@ -22,10 +22,10 @@ The operator's place is an agent's, reached in one of two ways that carry the sa
 - **Diane's own session** (`diane operator setup`, [INSTALL.md](INSTALL.md#7-the-operator)): one lasting Claude Code
   session, as a console in tmux on Linux and macOS, or hosted (started and fed by Diane) on Windows.
 - **An agent the owner already has** (`[session] wake`, [WAKE.md](WAKE.md)): an agent in a terminal, a desk bot, an
-  agent's one-shot command. Diane wakes it with a command of the site's, one JSON object per item; the agent
-  answers with the same commands. The observer raises something; the agent decides whether
-  it is real, how serious, and in what words; Diane's commands keep who hears it and when. [skills/diane-operator/SKILL.md](../skills/diane-operator/SKILL.md) is its guide,
-  distilled from these pages.
+  agent's one-shot command. Diane wakes it with a command of the site's, one JSON object per item; the agent answers
+  with the same commands. The observer raises something; the agent decides whether it is real, how serious, and in what
+  words; Diane's commands keep who hears it and when.
+  [skills/diane-operator/SKILL.md](../skills/diane-operator/SKILL.md) is its guide, distilled from these pages.
 
 Either way the guard rails stay in Diane's commands, and a second look left undecided goes the one-shot way
 (or, with `provider = "none"` for the operator, the first look stands). Each look and message gets one answer,
@@ -53,9 +53,9 @@ in print mode, fed and read as JSON lines by a small host of Diane's (`diane ses
 macOS and Windows: nobody types into it, and what it says there goes only to its log. `diane session screen` shows
 either one. The owner talks to Diane in Telegram. What reaches it:
 
-- `[Camera ID HH:MM:SS · look N] a second look: ...`: a first look the watcher wants checked. The session answers
-  with `diane decide N ...`; one it leaves undecided for `[session] answer_seconds` (`urgent_answer_seconds` for severity 3) goes the one-shot way, and it
-  is told what was decided in its name.
+- `[Camera ID HH:MM:SS · look N] a second look: ...`: a first look the watcher wants checked. The session answers with
+  `diane decide N ...`; one it leaves undecided for `[session] answer_seconds` (`urgent_answer_seconds` for severity 3)
+  goes the one-shot way, and it is told what was decided in its name.
 - `[Telegram - NAME] ...` (a private chat), `[Telegram - NAME @CHANNEL, mention=y|n] ...` (a group: every message
   of Diane's groups, addressed or overheard): the session answers with `diane say`. Telegram shows "typing..."
   until the answer goes out.
@@ -65,10 +65,11 @@ either one. The owner talks to Diane in Telegram. What reaches it:
 
 Its notes are its `CLAUDE.md`, written once and its own after that: the first ones point to
 [SKILL.md](../skills/diane-operator/SKILL.md), which has the commands, and the hosted session's
-([src/diane/session.md](../src/diane/session.md)) say what is different there. Guard rails stay in the code, not in the notes: a group hears from the session only within 15 minutes of a
-message there, or on the owner's word (`say --owner-asked`, within 30 minutes of their message in their private chat);
-the watcher announces second looks by the channels' rules; Claude Code's deny rules in the folder keep the session
-out of the secrets in `~/.config/diane/` and Diane's code. It gets no MCP servers, not even the account's own.
+([src/diane/session.md](../src/diane/session.md)) say what is different there. Guard rails stay in the code, not in the
+notes: a group hears from the session only within 15 minutes of a message there, or on the owner's word (`say
+--owner-asked`, within 30 minutes of their message in their private chat); the watcher announces second looks by the
+channels' rules; Claude Code's deny rules in the folder keep the session out of the secrets in `~/.config/diane/` and
+Diane's code. It gets no MCP servers, not even the account's own.
 
 ## Installing
 

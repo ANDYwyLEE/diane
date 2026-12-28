@@ -294,6 +294,22 @@ def test_another_agent_that_listens_or_is_woken(op):
     assert not op.service.file("diane-operator").exists()
 
 
+def test_the_lines_of_the_install_page_are_taken_as_written(op, monkeypatch, capsys):
+    from diane import cli
+    got = []
+    monkeypatch.setattr(op, "setup", lambda *a: got.append(a) or ["done"])
+    monkeypatch.setattr(sys, "argv", "diane operator setup --form wake --wake python3 /d/wake.py --append /d/in.jsonl".split())
+    cli.main()
+    assert got[0][0] == "wake" and got[0][4] == ["python3", "/d/wake.py", "--append", "/d/in.jsonl"]
+    monkeypatch.setattr(sys, "argv", ["diane", "service", "restart"])
+    with pytest.raises(SystemExit, match="no service here"):
+        cli.main()
+    op.service.file("diane").parent.mkdir(parents=True, exist_ok=True)
+    op.service.file("diane").write_text("[Unit]\n", encoding="utf-8")
+    cli.main()
+    assert ["systemctl", "--user", "restart", "diane.service"] in op.ran and "diane restarted" in capsys.readouterr().out
+
+
 def test_the_console_resumes_the_hosted_conversation(op, tmp_path):
     from diane import session
     session.Session.state = lambda self: {"session_id": "8b90de39-b1b3-475c-a0de-029a86c48154"}

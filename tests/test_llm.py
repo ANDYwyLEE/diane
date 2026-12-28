@@ -212,6 +212,21 @@ def test_openai_body_schema_mode(stub, pics, monkeypatch):
     assert "reasoning_effort" not in b and "temperature" not in b
 
 
+def test_a_key_from_a_file_for_a_service_that_sees_no_variable(stub, monkeypatch, tmp_path):
+    monkeypatch.delenv("DIANE_TEST_KEY", raising=False)
+    f = tmp_path / "openai.key"
+    f.write_text(KEY + "\n", encoding="utf-8")
+    s = stub(*[(200, completion(json.dumps(VERDICT)))] * 2)
+    openai_model(s, api_key_env="DIANE_TEST_KEY", api_key_file=str(f)).ask("sys", [llm.text("q")], Verdict)
+    monkeypatch.setenv("DIANE_TEST_KEY", "of-the-shell")
+    openai_model(s, api_key_env="DIANE_TEST_KEY", api_key_file=str(f)).ask("sys", [llm.text("q")], Verdict)
+    assert [r["headers"]["Authorization"] for r in s.requests] == [f"Bearer {KEY}", "Bearer of-the-shell"]
+    monkeypatch.delenv("DIANE_TEST_KEY")
+    f.unlink()
+    with pytest.raises(llm.AskError, match="api_key_file"):
+        openai_model(s, api_key_file=str(f)).ask("sys", [llm.text("q")], Verdict)
+
+
 def test_openai_no_key_no_authorization(stub, monkeypatch):
     monkeypatch.delenv("DIANE_UNSET_KEY", raising=False)
     s = stub((200, completion(json.dumps(VERDICT))), (200, completion(json.dumps(VERDICT))))

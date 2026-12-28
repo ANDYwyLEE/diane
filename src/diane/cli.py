@@ -402,13 +402,24 @@ def cmd_ask(a) -> None:
 
 
 def cmd_telegram_setup(a) -> None:
-    """Finds the chat that wrote to the bot and writes its id where the channel reads it, without showing it."""
+    """Finds the chat that wrote to the bot and writes its id where the channel reads it, without showing it: a
+    person's chat is the owner's (the channel that reads [chat] owners_file, else the first one; the owners file too
+    when there is none yet), a group's belongs to the first other channel. An owner that is set stays."""
     import os
     from diane import notify
     s = config.current()
-    ch = next((c for c in s.notify.get("channels", []) if c.get("type") == "telegram"), None)
-    if ch is None:
-        sys.exit("no telegram channel in [notify] (see examples/diane.example.toml)")
+    chans = [c for c in s.notify.get("channels", []) if c.get("type") == "telegram"]
+    if not chans:
+        sys.exit("no telegram channel in [notify]: take the comment marks off one first (examples/diane.example.toml)")
+    owners = Path(s.chat_owners_file).expanduser() if s.chat_owners_file else None
+
+    def chat_file(c) -> Path:
+        return Path(c.get("chat_id_file") or "~/.config/diane/telegram.chat").expanduser()
+    ch = next((c for c in chans if (chat_file(c) == owners) != a.group), None)
+    if ch is None and a.group and owners:
+        sys.exit("every telegram channel is the owner's private chat: a group needs a [[notify.channels]] block of its "
+                 "own, with another chat_id_file (examples/diane.example.toml, \"events\")")
+    ch = ch or chans[0]
     token = os.environ.get(ch.get("token_env", "DIANE_TELEGRAM_TOKEN"), "")
     if not token and ch.get("token_file"):
         token = Path(ch["token_file"]).expanduser().read_text(encoding="utf-8-sig").strip()
@@ -453,11 +464,16 @@ def cmd_telegram_setup(a) -> None:
     if len(chats) > 1:
         print(f"{len(chats)} {'group' if a.group else 'private'} chats wrote to the bot; the newest is used")
     chat = chats[-1]
-    target = Path(ch.get("chat_id_file", "~/.config/diane/telegram.chat")).expanduser()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(str(chat["id"]) + "\n", encoding="utf-8")
-    target.chmod(0o600)
-    print(f"saved the {chat['type']} chat's id to {target}; now: diane notify-test")
+    target = chat_file(ch)
+    if target == owners and owners.exists() and str(chat["id"]) not in owners.read_text(encoding="utf-8-sig").split():
+        sys.exit(f"the owner is set already ({owners}), and the newest private chat is another one: nothing was changed "
+                 f"(another owner: take that file away first)")
+    for f in [target] + ([owners] if not a.group and owners and owners != target and not owners.exists() else []):
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(str(chat["id"]) + "\n", encoding="utf-8")
+        f.chmod(0o600)
+        print(f"saved the {chat['type']} chat's id to {f}" + (": its person is Diane's owner" if f == owners else ""))
+    print("now: diane notify-test" + ("" if a.group else " (it must be the owner's phone that gets it)"))
 
 
 def cmd_prune(a) -> None:
@@ -1175,6 +1191,12 @@ def cmd_service(a) -> None:
                   f"{'runs' if on else 'does not run'}; {st['file']}")
         return
     try:
+        if a.action == "restart":
+            if not service.exists(service.WATCHER):
+                sys.exit("the watcher is no service here: stop `diane run` and start it again (or `diane service install`)")
+            if not a.dry_run:
+                service.restart(service.WATCHER)
+            return print(f"{service.WATCHER} {'would be restarted' if a.dry_run else 'restarted'}")
         lines = service.remove(service.WATCHER, a.dry_run) if a.action == "remove" else operator_setup.install_watcher(a.dry_run)
     except (operator_setup.SetupError, service.ServiceError) as e:
         sys.exit(f"diane service {a.action}: {e}")
@@ -1417,14 +1439,15 @@ def main() -> None:
     p.add_argument("--model", help="the operator's model, written to [session] model (default: what is there)")
     p.add_argument("--effort", help="its effort, written to [session] effort (default: what is there)")
     p.add_argument("--remote-control", metavar="NAME", help="console: Remote Control on, shown as NAME")
-    p.add_argument("--wake", nargs="+", metavar="ARG", help="wake: the command that hands a wake to the agent")
+    p.add_argument("--wake", nargs=argparse.REMAINDER, metavar="ARG", help="wake: the command that hands a wake to the "
+                   "agent, with its arguments: the last option on the line")
     p.add_argument("--no-restart", action="store_true", help="leave the watcher running as it is")
     p.add_argument("--dry-run", action="store_true", help="say what would be done, do nothing")
     p.add_argument("--json", action="store_true")
     p.set_defaults(f=cmd_operator)
     p = sub.add_parser("service", help="the watcher as a service that starts by itself (systemd on Linux, launchd on macOS, Task Scheduler on "
                                         "Windows)")
-    p.add_argument("action", choices=["install", "status", "remove"])
+    p.add_argument("action", choices=["install", "restart", "status", "remove"], help="restart: after a change of the settings")
     p.add_argument("--dry-run", action="store_true", help="say what would be done, do nothing")
     p.add_argument("--json", action="store_true")
     p.set_defaults(f=cmd_service)

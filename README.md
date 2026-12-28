@@ -68,9 +68,11 @@ faster looks and the site's own tools: [docs/SITE.md](docs/SITE.md).
 ## What you need
 
 - **Cameras that Sara can open**: RTSP or ONVIF, which is nearly every IP camera and recorder.
-- **A machine that stays on**: Linux, macOS or Windows, with Python 3.11 or newer.
+- **A machine that stays on**: Linux, macOS or Windows, with Python 3.12 or newer (Sara's need; Diane alone runs on
+  3.11).
 - **A vision model**: Claude, by a subscription or by the API, OpenAI, Gemini, or a local model behind Ollama, vLLM,
-  llama.cpp or LM Studio. The API's cost is capped, at 5 dollars a day unless you say otherwise.
+  llama.cpp or LM Studio. The API's cost is capped: at 5 dollars a day, and 1 more for
+  the chat, unless you say otherwise.
 - **Telegram** on your phone, for the messages and the chat (or another channel, without the chat).
 - **A graphics card, if you have one**: the local object models then look at every event first, for free, and make
   Diane faster (about 6 GB of disk, from 1.2 GB of the card's memory; run on Linux so far). Without them the vision
@@ -96,11 +98,11 @@ venv/bin/diane run --dry              # venv\Scripts\diane on Windows
 
 ## How it works
 
-**Who is who.** The **observer** is a small, fast vision model: it takes the first look at every event. The
-**operator** is Diane herself, a lasting agent session with a big model: she takes the second looks and writes what
-people read. When she does not answer in time, one question to a model answers in her place, the **fallback**. An **episode** is what a person would call one happening, however many motion events it made; an
-**item** is what is handed to the operator; a **first word** is the short line that somebody is there, sent before
-anybody has judged.
+**Who is who.** The **observer** is a small, fast vision model: it takes the first look at every event. The **operator**
+is Diane herself, a lasting agent session with a big model: she takes the second looks and writes what people read. When
+she does not answer in time, one question to a model answers in her place, the **fallback**. An **episode** is what a
+person would call one happening, however many motion events it made; an **item** is what is handed to the operator; a
+**first word** is the short line that somebody is there, sent before anybody has judged.
 
 ```
 Sara's motion and sound events (--events)
@@ -214,7 +216,7 @@ diane note '*' "The van in the morning is the daily delivery."
 | command | does |
 |---|---|
 | `init`, `run [--dry]` | the first settings file; the standing loop |
-| `service install\|status\|remove` | the loop as a service that starts by itself (systemd, launchd, Task Scheduler) |
+| `service install\|restart\|status\|remove` | the loop as a service that starts by itself (systemd, launchd, Task Scheduler) |
 | `operator setup\|status`, `session status\|screen\|send TEXT` | the operator, set up in one step and checked; its session and its log |
 | `telegram-setup [--group]`, `notify-test` | save a Telegram chat's id without showing it; try the channels |
 | `keep EPISODE...`, `prune` | make a keepsake again; delete what is older than `[media]` keeps |

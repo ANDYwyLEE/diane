@@ -2,8 +2,8 @@
 
 Diane runs, and people hear from her ([INSTALL.md](INSTALL.md)). This page is for the weeks after: what can be set
 for one place, camera by camera. All of it is optional and off until it is set. The operator sets it on the owner's
-word, in `DATA/diane.toml` (Diane's data folder; restart Diane after a change), one thing at a time, and tells the
-owner what changed.
+word, in `DATA/diane.toml` (in Diane's data folder; `diane service restart` after a change), one thing at a time, and
+tells the owner what changed.
 
 | the owner wants | go to |
 |---|---|
@@ -46,7 +46,7 @@ a moment."
 cameras = ["front_door"]
 what = ["person"]               # person, vehicle; left out: both
 hours = "22:00-07:00"           # left out: at any hour
-channels = ["owner"]            # left out: every channel that hears by itself
+channels = ["owner"]            # names of your [[notify.channels]]; left out: every one that hears by itself
 ```
 
 - **What follows it**: the observer's line some seconds later, or that it was not so (then that camera gets no first

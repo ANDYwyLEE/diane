@@ -316,6 +316,8 @@ class Model:
     fallbacks       anthropic: true asks with the server-side fallback beta (another Claude may answer)
     base_url        openai: "https://api.openai.com/v1" by default (Ollama: "http://localhost:11434/v1")
     api_key_env     openai: the environment variable holding the key; none, or unset: no Authorization header
+    api_key_file    openai, anthropic: a file holding the key (a service sees no variable of your shell); the variable
+                    goes first where it is set
     json_mode       openai: "schema" (strict json_schema), "object" (json_object, schema in the system prompt)
                     or "prompt" (schema in the system prompt only), for servers that know less
     max_tokens_field  openai: "max_tokens" or "max_completion_tokens" (OpenAI's newer models)
@@ -345,6 +347,7 @@ class Model:
         self.fallbacks = bool(cfg.get("fallbacks", False))
         self.base_url: str = (cfg.get("base_url") or "https://api.openai.com/v1").rstrip("/")
         self.api_key_env: str | None = cfg.get("api_key_env") or None
+        self.api_key_file: str | None = cfg.get("api_key_file") or None
         self.json_mode: str = cfg.get("json_mode") or "schema"
         if self.json_mode not in JSON_MODES:
             raise ValueError(f"unknown json_mode {self.json_mode!r} (one of {', '.join(JSON_MODES)})")
@@ -597,12 +600,24 @@ class Model:
     def _fail(self, reason: str, usage: Usage, model: str) -> AskError:
         return AskError(reason, usage, 0.0 if self.provider == "claude-code" else self._cost(model, usage), model)
 
+    def _key(self, env: str | None) -> str | None:
+        key = (os.environ.get(env) or "").strip() if env else ""
+        if key or not self.api_key_file:
+            return key or None
+        try:
+            with open(os.path.expanduser(self.api_key_file), encoding="utf-8-sig") as f:
+                return f.read().strip() or None
+        except OSError as e:
+            raise AskError(f"api_key_file {self.api_key_file}: {e.strerror}", model=self.name) from None
+
     # -- Anthropic
     def _anthropic_client(self):
         with self._lock:
             if self._client is None:
                 import anthropic    # only Claude's roles need the SDK
-                self._client = anthropic.Anthropic()    # the owner's `ant auth login` profile or ANTHROPIC_API_KEY
+                # the owner's `ant auth login` profile, ANTHROPIC_API_KEY, or the key in api_key_file
+                key = self._key("ANTHROPIC_API_KEY") if self.api_key_file else None
+                self._client = anthropic.Anthropic(**({"api_key": key} if key else {}))
             return self._client
 
     def _ask_anthropic(self, system: str, content: list[dict], schema: type[BaseModel]):
@@ -690,7 +705,7 @@ class Model:
         u = urllib.parse.urlsplit(url)
         where = f"{u.hostname}:{u.port}" if u.port else str(u.hostname)
         headers = {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "diane"}
-        key = os.environ.get(self.api_key_env) if self.api_key_env else None
+        key = self._key(self.api_key_env)
         if key:
             headers["Authorization"] = f"Bearer {key}"
         timeout = self.timeout or 120.0

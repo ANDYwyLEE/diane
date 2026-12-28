@@ -587,6 +587,45 @@ def test_telegram_chats(stub):
     assert TOKEN not in str(e.value) and "<token>" in str(e.value)
 
 
+def test_telegram_setup_saves_the_owner_once_and_a_group_apart(tmp_path, monkeypatch, capsys):
+    """The private chat is the owner's: it goes where the owner's channel and [chat] owners_file read it, and an owner
+    that is set is never replaced by whoever wrote last; a group's goes to the other channel."""
+    from argparse import Namespace
+    from types import SimpleNamespace
+    from diane import cli, config, notify
+    owner, group = tmp_path / "telegram.owner", tmp_path / "telegram.chat"
+    token = tmp_path / "token"
+    token.write_text("T\n")
+    ch = [{"type": "telegram", "name": n, "token_file": str(token), "chat_id_file": str(f)}
+          for n, f in (("events", group), ("owner", owner))]
+    s = SimpleNamespace(notify={"channels": ch}, chat_owners_file=str(owner))
+    chats = [{"id": 11, "type": "private"}, {"id": -100, "type": "supergroup"}]
+    monkeypatch.setattr(config, "current", lambda: s)
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    monkeypatch.setattr(notify, "telegram_chats", lambda *a: list(chats))
+    monkeypatch.delenv("DIANE_TELEGRAM_TOKEN", raising=False)
+
+    def setup(of_group):
+        cli.cmd_telegram_setup(Namespace(group=of_group, wait=0))
+        return capsys.readouterr().out
+    out = setup(False)
+    assert owner.read_text() == "11\n" and not group.exists() and "owner" in out and "11" not in out.replace(str(owner), "")
+    setup(True)
+    assert group.read_text() == "-100\n" and owner.read_text() == "11\n"
+    setup(False)                                                         # the same person again: fine
+    chats.append({"id": 12, "type": "private"})
+    with pytest.raises(SystemExit, match="the owner is set already"):
+        setup(False)
+    assert owner.read_text() == "11\n"
+    s.notify["channels"] = ch[1:]
+    with pytest.raises(SystemExit, match="a group needs"):
+        setup(True)
+    s.notify["channels"] = ch[:1]                                        # one channel, no owner yet: both files
+    owner.unlink()
+    setup(False)
+    assert group.read_text() == owner.read_text() == "12\n"
+
+
 def test_a_skip_rule_takes_what_another_system_already_tells(stub, token, tmp_path):
     rule = {"camera": "gate", "what": ["vehicle", "person"]}
     n = Notifier({"channels": [tg(stub, skip=[rule], min_severity=1)]}, tmp_path)
