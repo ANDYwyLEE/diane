@@ -131,8 +131,9 @@ def describe(camera: str, cam_info: dict, group: dict, policy_cam: dict, sheet: 
         "Severity guide for this camera:",
         severity_guide(policy_cam),
     ]
-    if owner_text(camera):
-        lines += [owner_text(camera)]
+    notes = owner_text(camera, t0, mark=False)
+    if notes:
+        lines += [notes]
     if policy_cam.get("instructions"):
         lines += ["What to know about this camera:", policy_cam["instructions"]]
     content: list = [{"type": "text", "text": "\n".join(lines)}]

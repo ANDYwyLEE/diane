@@ -299,7 +299,7 @@ class Operator:
             f"First look: real={bool(v['real'])}, what={v['what']}, label={v['label']}, count={v['count']}, "
             f"severity={v['severity']}, confidence={v['confidence']}, reason={v['reason']}",
             "", "Severity guide:", severity_guide(pc),
-            *([owner_text(cam, v["t_from"])] if owner_text(cam) else []),
+            *([notes] if (notes := owner_text(cam, v["t_from"])) else []),
             *(["What to know about this camera:", pc["instructions"]] if pc.get("instructions") else []),
             *self._episode_so_far(v),
         ])
@@ -409,7 +409,7 @@ class Operator:
             f"looked at by the observer (the others were counted while the episode went on); things the local "
             f"models saw moving: {', '.join(sorted(ep['seen'])) or 'none'}.",
             "", "Severity guide:", severity_guide(pc),
-            *([owner_text(cam)] if owner_text(cam) else []),
+            *([notes] if (notes := owner_text(cam, ep["t_start"], mark=False)) else []),
             *(["What to know about this camera:", pc["instructions"]] if pc.get("instructions") else []),
             "", "The observer's looks (number, time, label, what, count, severity, confidence, reason):",
         ]
@@ -489,7 +489,8 @@ class Operator:
             f"Regions of FALSE verdicts (region: count), most common: {dict(false_regions.most_common(12))}",
             f"Regions of REAL verdicts (region: count), most common: {dict(real_regions.most_common(12))}",
             f"Current policy: {json.dumps(pc, ensure_ascii=False)}",
-            (owner_text(cam) + "\n(These are the owner's: keep your instructions consistent with them; you cannot change them.)")
+            (owner_text(cam) + "\n(These are the owner's: keep your instructions consistent with them; you cannot change them. "
+             "What holds only until a moment stays out of your instructions.)")
             if owner_text(cam) else "The owner has left no notes about this camera.",
             f"Sara's motion options now: ignore {sara_motion.get('--motion-ignore')}, area {sara_motion.get('--motion-area')}",
             f"The owner {'allows' if self.s.sara_changes == 'direct' else 'does NOT allow'} you to change Sara's regions.",

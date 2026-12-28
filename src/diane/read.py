@@ -711,7 +711,7 @@ def status() -> dict:
 def policy(camera: str | None = None) -> dict:
     """A camera's policy and the owner's notes about it (and about every camera); without a camera, each camera
     in short."""
-    from .policy import CAMERA_DEFAULT, Policy, owner_all
+    from .policy import CAMERA_DEFAULT, Policy, owner_all, owner_over
     try:
         p = Policy.load()
         notes = owner_all()
@@ -719,7 +719,8 @@ def policy(camera: str | None = None) -> dict:
         return failure("ledger_unreadable", f"Diane's policy or the owner's notes cannot be read now ({e}).")
 
     def listed(cam):
-        return [{"since": n.get("since"), "text": n.get("text")} for n in notes.get(cam, []) if isinstance(n, dict)]
+        return [{k: n.get(k) for k in ("since", "text", "until") if k != "until" or n.get(k)}
+                for n in notes.get(cam, []) if isinstance(n, dict) and not owner_over(n)]
 
     if camera:
         cam = str(camera)

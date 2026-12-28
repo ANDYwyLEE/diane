@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import time
 from dataclasses import dataclass
 
 from . import config
@@ -178,7 +179,9 @@ class Policy:
 
 # -- the owner's notes: facts about a camera in the owner's words, in any language (a spider on the lens, a party
 # tonight, a delivery every morning). Kept in DATA/owner.json apart from the policy: the operator reads them and
-# cannot change them, and `diane note` edits them while Diane runs (read again when the file changes).
+# cannot change them, and `diane note` edits them while Diane runs (read again when the file changes). A note with an
+# `until` holds up to that moment and is read by no model after it; `diane note` still lists it, as over, for a week.
+_KEEP_OVER = 7 * 86400
 _owner = {"mtime": None, "data": {}}
 
 
@@ -198,35 +201,51 @@ def owner_all() -> dict:
     return _owner["data"]
 
 
-def _later(since: str, at: float | None) -> bool:
-    import time as _t
+def _minute(text) -> float | None:
     try:
-        return at is not None and _t.mktime(_t.strptime(since, "%Y-%m-%d %H:%M")) > at
+        return time.mktime(time.strptime(text, "%Y-%m-%d %H:%M"))
     except (ValueError, TypeError):
-        return False
+        return None
 
 
-def owner_notes(cam: str, at: float | None = None) -> list[str]:
-    """The owner's notes on a camera and on every camera; at: an event's time, after which a note is marked (a look
-    at an old event must not read hindsight as what was known then)."""
-    return [f"{n['since']}: {n['text']}" + (" (written after this event)" if _later(n["since"], at) else "")
-            for n in owner_all().get(cam, []) + owner_all().get("*", [])]
+def owner_over(note: dict, at: float | None = None) -> bool:
+    """The note's end had come by then (at; None: now). One without an end never is."""
+    end = _minute(note.get("until"))
+    return end is not None and (time.time() if at is None else at) >= end
 
 
-def owner_text(cam: str, at: float | None = None) -> str:
-    notes = owner_notes(cam, at)
+def owner_words(note: dict) -> str:
+    """A note's text, with its end when it has one: a model must not take what holds this morning for a lasting fact."""
+    return note["text"] + (f" (holds only until {note['until']})" if note.get("until") else "")
+
+
+def owner_notes(cam: str, at: float | None = None, mark: bool = True) -> list[str]:
+    """The owner's notes on a camera and on every camera, without those that are over; at: an event's time (None:
+    now), for which a note counts that ended since, and after which a note is marked (a look at an old event must not
+    read hindsight as what was known then). mark=False: no mark, for an event that is judged as it happens."""
+    def later(n):
+        since = _minute(n["since"])
+        return mark and at is not None and since is not None and since > at
+    return [f"{n['since']}: {owner_words(n)}" + (" (written after this event)" if later(n) else "")
+            for n in owner_all().get(cam, []) + owner_all().get("*", []) if not owner_over(n, at)]
+
+
+def owner_text(cam: str, at: float | None = None, mark: bool = True) -> str:
+    notes = owner_notes(cam, at, mark)
     return ("The owner's notes about this camera (facts in the owner's words; they override what you would guess):\n"
             + "\n".join(f"- {n}" for n in notes)) if notes else ""
 
 
-def owner_set(cam: str, text: str | None = None, clear: int | None = None) -> list[dict]:
-    import time as _t
+def owner_set(cam: str, text: str | None = None, clear: int | None = None, until: float | None = None) -> list[dict]:
+    """A note added (until: the moment it ends, to the minute), or note number `clear` removed."""
     data = dict(owner_all())
     notes = list(data.get(cam, []))
     if text:
-        notes.append({"since": _t.strftime("%Y-%m-%d %H:%M"), "text": text})
+        notes.append({"since": time.strftime("%Y-%m-%d %H:%M"), "text": text,
+                      **({"until": time.strftime("%Y-%m-%d %H:%M", time.localtime(until))} if until else {})})
     if clear is not None and 1 <= clear <= len(notes):
         notes.pop(clear - 1)
+    notes = [n for n in notes if not owner_over(n, time.time() - _KEEP_OVER)]
     data[cam] = notes
     if not notes:
         data.pop(cam, None)

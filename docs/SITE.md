@@ -25,7 +25,8 @@ A first word, the looks that come sooner, the ground and the lamps need the loca
 The owner says it in the chat; a model writes it down:
 
 - **Facts** in the owner's words, read by every model and never changed by the per-camera reviews: Diane records
-  what the owner tells her (`diane note CAMERA "..."`, `diane note '*' "..."` for the whole site).
+  what the owner tells her (`diane note CAMERA "..."`, `diane note '*' "..."` for the whole site). What holds for a
+  while only gets its end: `--until 12:00`, `--until "2027-01-02 09:00"`, `--until 3h`; after it no model reads it.
 - **Right or wrong**: the owner replies to a message in the chat, or tells Diane
   (`diane label VERDICT right|wrong`).
 - **Each camera's policy** is the operator's: ignore and watch regions, the observer's instructions and severity

@@ -252,7 +252,7 @@ diane say --answer ASK "text"        (a chat message's answer; ASK is the messag
 diane say --to owner|CHANNEL|PERSON "text" [--picture P] [--video V] [--owner-asked] [--free]
 diane say --correct ASK "text"       (after it was answered, by the fallback or by you)
 diane label N right|wrong [--what W] [--severity S] [--text T]
-diane note CAMERA "fact"
+diane note CAMERA "fact" [--until WHEN]
 diane take ASK | diane take --look N [--minutes M]
 diane pending [--json]
 ```

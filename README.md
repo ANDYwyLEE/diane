@@ -175,6 +175,7 @@ Facts about one camera go apart, in your words, and every model reads them:
 ```
 diane note backyard "A spider sits on this lens; at night it glows white near the edge."
 diane note '*' "The van in the morning is the daily delivery."
+diane note lounge "A party tonight, about thirty guests." --until 02:00
 ```
 
 ## Commands

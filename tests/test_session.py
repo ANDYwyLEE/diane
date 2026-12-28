@@ -395,3 +395,50 @@ def test_session_deny_prints_the_rules_an_operator_folder_takes(tmp_path, monkey
     assert any(r.startswith("Read(//") and r.endswith("/s/cameras.ini*)") for r in deny)
     (config.DATA / "diane.toml").unlink()
     config.reload()
+
+
+def test_a_note_with_an_end_is_read_until_then_and_by_a_look_at_what_was_before(tmp_path, monkeypatch):
+    from diane import observer, policy, read
+    (tmp_path / "data").mkdir()
+    now = time.time()
+    policy.owner_set("lounge", "A cat lives here.")
+    policy.owner_set("lounge", "Two cats were let in.", until=now + 3600)
+    end = time.strftime("%Y-%m-%d %H:%M", time.localtime(now + 3600))
+    assert policy.owner_notes("lounge")[1].endswith(f"Two cats were let in. (holds only until {end})")
+    assert read.policy("lounge")["owner_notes"][1]["until"] == end and "until" not in read.policy("lounge")["owner_notes"][0]
+
+    def told(t):
+        group = {"t_from": t, "t_to": t + 5, "events": 1, "found_by": {"pictures"}, "peak_ratio": 1, "key_pictures": 1}
+        return observer.describe("lounge", {}, group, policy.Policy().camera("lounge"), None, None)[0]["text"]
+    assert "let in" in told(now) and "written after" not in told(now - 600)
+    clock = time.time
+    monkeypatch.setattr(time, "time", lambda: clock() + 7200)
+    assert [n.split(": ", 1)[1] for n in policy.owner_notes("lounge")] == ["A cat lives here."]
+    assert len(read.policy("lounge")["owner_notes"]) == 1 and read.policy()["cameras"][0]["owner_notes"] == 1
+    assert "let in" in told(now) and "let in" not in told(now + 7200), "an event of before its end is judged with it"
+    assert len(policy.owner_set("lounge", "The door is shut.")) == 3, "it stays in the list for a week: its number holds"
+    monkeypatch.setattr(time, "time", lambda: clock() + 8 * 86400)
+    assert [n["text"] for n in policy.owner_set("lounge", "A new sofa.")] == ["A cat lives here.", "The door is shut.",
+                                                                             "A new sofa."]
+
+
+def test_the_note_command_takes_an_end_and_refuses_one_it_cannot_keep(tmp_path, monkeypatch, capsys):
+    from diane import cli, policy
+    (tmp_path / "data").mkdir()
+
+    def run(*args):
+        monkeypatch.setattr("sys.argv", ["diane", "note", *args])
+        cli.main()
+        return capsys.readouterr().out
+    assert run("lounge", "A party", "tonight.", "--until", "2099-12-31 02:00").endswith(
+        "A party tonight. (until 2099-12-31 02:00)\n")
+    for bad in (["lounge", "x", "--until", "noon"], ["lounge", "x", "--until", "2026-01-01 10:00"],
+                ["lounge", "--until", "12:00"]):
+        with pytest.raises(SystemExit) as e:
+            run(*bad)
+        assert "--until" in str(e.value.code)
+    assert len(policy.owner_all()["lounge"]) == 1
+    policy.owner_all()["lounge"][0]["until"] = "2026-01-01 10:00"
+    assert "(over since 2026-01-01 10:00)" in run("lounge")
+    policy.owner_all()["lounge"][0]["until"] = "soon"                    # (a hand's slip: a note that cannot end holds)
+    assert policy.owner_notes("lounge")

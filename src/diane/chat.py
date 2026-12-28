@@ -192,7 +192,8 @@ class Asker:
         now = time.time()
         cams = "\n".join(f"- {c}: {a or '(no description yet)'}" for c, a in self.cameras().items())
         notes = policy.owner_all()
-        notes_text = "\n".join(f"- {cam}: " + " / ".join(n["text"] for n in ns) for cam, ns in notes.items() if ns)
+        notes = {cam: [policy.owner_words(n) for n in ns if not policy.owner_over(n)] for cam, ns in notes.items()}
+        notes_text = "\n".join(f"- {cam}: " + " / ".join(ns) for cam, ns in notes.items() if ns)
         parts = [policy.site_orders(),
                  f"Now: {time.strftime('%Y-%m-%d %H:%M (%A)', time.localtime(now))}. Sara keeps about the last "
                  f"{self.recent_minutes():.0f} minutes of each camera in memory.",

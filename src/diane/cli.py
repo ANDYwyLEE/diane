@@ -12,7 +12,9 @@
   diane episode N [--json]        one episode: its fields, its looks, its picture
   diane label VERDICT right|wrong [--what WHAT] [--severity N] [--text TEXT]   the owner's word on a verdict
   diane policy [CAMERA] [--json]  the policy now (--json: with the owner's notes; all cameras in short)
-  diane note CAMERA [TEXT...]     the owner's facts about a camera (* for all); --clear N removes one
+  diane note CAMERA [TEXT...] [--until WHEN]   the owner's facts about a camera (* for all); --until HH:MM (the next
+                                  time the clock shows it), "2026-12-31 02:00" or 3h: it ends by itself then;
+                                  --clear N removes one
   diane keep EPISODE... | --day DAY   make (again) a real episode's picture, clip and timelapse; the day's gallery
   diane gallery [DAY]             the day's page of real episodes (DATA/reports/DAY.html)
   diane notify-test               a test message on every channel of [notify]
@@ -295,13 +297,26 @@ def cmd_review(a) -> None:
 
 
 def cmd_note(a) -> None:
-    from diane.policy import owner_all, owner_set
+    from diane import attention
+    from diane.policy import owner_all, owner_over, owner_set
+    until = None
+    if a.until:
+        if not a.text:
+            sys.exit('--until goes with a new note: diane note CAMERA "fact" --until 12:00')
+        try:
+            until = attention.moment(a.until)
+        except ValueError:
+            sys.exit(f'--until is HH:MM (the next time the clock shows it), "YYYY-MM-DD HH:MM", or a span from now '
+                     f"like 3h; not {a.until!r}")
+        if until <= time.time():
+            sys.exit(f"--until {a.until}: that moment is over")
     if a.text or a.clear:
-        owner_set(a.camera, " ".join(a.text) if a.text else None, a.clear)
+        owner_set(a.camera, " ".join(a.text) if a.text else None, a.clear, until)
     for cam, notes in sorted(owner_all().items()):
         if a.camera in (cam, None):
             for i, n in enumerate(notes, 1):
-                print(f"{cam} {i}. {n['since']}: {n['text']}")
+                end = f" ({'over since' if owner_over(n) else 'until'} {n['until']})" if n.get("until") else ""
+                print(f"{cam} {i}. {n['since']}: {n['text']}{end}")
 
 
 def cmd_keep(a) -> None:
@@ -1313,6 +1328,7 @@ def main() -> None:
     p.add_argument("--what"); p.add_argument("--severity", type=int); p.add_argument("--text"); p.set_defaults(f=cmd_label)
     p = sub.add_parser("note", help="the owner's facts about a camera (* for all); --clear N removes one")
     p.add_argument("camera"); p.add_argument("text", nargs="*"); p.add_argument("--clear", type=int)
+    p.add_argument("--until", metavar="WHEN", help="with a new note: it ends by itself then (HH:MM, a date and time, 3h)")
     p.set_defaults(f=cmd_note)
     p = sub.add_parser("policy"); p.add_argument("camera", nargs="?"); p.add_argument("--json", action="store_true")
     p.set_defaults(f=cmd_policy)
