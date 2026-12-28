@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from diane import chat, cli, config, listen, speak
+from diane import chat, cli, computer, config, listen, speak
 from test_speak import VOICE
 
 ROOT = Path(__file__).parent.parent
@@ -291,7 +291,7 @@ def test_the_ears_command_and_the_settings(site, monkeypatch, caplog, capsys):
                     "hall-cam": {"camera": "hall-cam", "answer": ["hall"], "about": "", "language": ""},
                     "pond": {"camera": "pond", "answer": ["pond"], "about": "", "language": ""}}
     assert speakers["yard"]["camera"] == "yard-cam" and speakers["pond"]["camera"] == "pond" and len(speakers) == 4
-    for line in ("[listen.mics.a] needs either", "[listen.mics.b] needs either", "c cannot go to 'here'", "c has nowhere to answer",
+    for line in ("[listen.mics.a] needs one of", "[listen.mics.b] needs one of", "c cannot go to 'here'", "c has nowhere to answer",
                  "d cannot go to 'nobody'"):
         assert line in caplog.text
     config.DATA.mkdir(parents=True, exist_ok=True)
@@ -308,6 +308,55 @@ def test_the_ears_command_and_the_settings(site, monkeypatch, caplog, capsys):
         cli.main()
     out = capsys.readouterr().out
     assert "office: the owner's office (camera cam); the answers go to office" in out and "called: Diane" in out
+
+
+def test_this_computers_microphone_in_the_settings(site, monkeypatch, capsys):
+    config.DATA.mkdir(parents=True, exist_ok=True)
+
+    def mics(words):
+        (config.DATA / "diane.toml").write_text(words, encoding="utf-8")
+        s = config.Settings.load()
+        return s.mics, s.speakers
+    m, sp = mics('[listen]\ncomputer = true\ncameras = ["yard"]\n')
+    assert m["computer"] == {"computer": True, "answer": ["computer"], "about": "", "language": ""} and list(m) == ["yard", "computer"]
+    assert sp["computer"]["computer"] is True and sp["yard"]["camera"] == "yard"
+    m, sp = mics('[listen]\ncomputer = "Bose"\n[speech.speakers.desk]\ncomputer = true\n')
+    assert m["computer"]["computer"] == "Bose" and m["computer"]["answer"] == ["desk"] and list(sp) == ["desk"]
+    m, sp = mics('[listen]\ncomputer = true\n[listen.mics.desk]\ncomputer = true\nabout = "the control room"\n')
+    assert list(m) == ["desk"] and sp["desk"]["about"] == "the control room"                    # named once, heard once
+    assert mics('[listen]\ncomputer = false\n')[0] == {} == mics('[listen]\ncomputer = " "\n')[0]
+
+    said = []
+    site.ear.tell = said.append
+    site.s.mics["desk"] = {"computer": True, "answer": ["office"], "about": "", "language": ""}
+    monkeypatch.setattr(computer, "microphone", lambda device: ["hear", str(device)])
+    c = site.ear.command()
+    others = c.count("--mic") - 1
+    assert others and 'desk=["hear", "True"]' in c
+
+    def none(device):
+        raise computer.ComputerError("no program for the microphone here")
+    monkeypatch.setattr(computer, "microphone", none)
+    assert site.ear.command().count("--mic") == others and "desk is not heard: no program" in said[0]    # the camera's still is
+    site.ear.event({"mic": "desk", "event": "silent"})
+    site.ear.event({"mic": "office", "event": "silent"})
+    assert "allowed" in said[1] and "camera's own settings" in said[2]
+
+
+def test_a_microphone_that_waits_to_be_allowed(monkeypatch):
+    """macOS asks somebody at the screen and gives nothing until then: that is told, and waited for."""
+    monkeypatch.setattr(ears, "NONE_S", 0.3)
+    rows, told, heard = [], threading.Event(), threading.Event()
+
+    def say(row):
+        rows.append(row["event"])
+        told.set()
+    p = [sys.executable, "-c", "import sys, time; time.sleep(1.5); sys.stdout.buffer.write(bytes(range(200)) * 100); "
+                               "sys.stdout.flush(); time.sleep(3)"]
+    mic = SimpleNamespace(hear=lambda raw, now: heard.set())
+    threading.Thread(target=ears.follow, args=("desk", p, mic, say), daemon=True).start()
+    assert told.wait(20) and rows == ["silent"]
+    assert heard.wait(20) and rows == ["silent", "hears"]
 
 
 def test_heard_from_the_command_line(site, monkeypatch, capsys):

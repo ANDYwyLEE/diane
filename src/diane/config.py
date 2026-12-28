@@ -219,15 +219,16 @@ class Settings:
     speech_command: list[str] = field(default_factory=list)     # another speech program instead of Piper: it reads the
                                             # words on standard input and writes {file}; {voice} {language} are filled in
     speech_per_hour: int = 20               # sentences through one loudspeaker within an hour, at most
-    speakers: dict = field(default_factory=dict)          # [speech.speakers.NAME]: {"camera": ID} (`sara speak`) or
-                                            # {"command": [..., "{file}"]}, "about" (where it is heard), "language"
+    speakers: dict = field(default_factory=dict)          # [speech.speakers.NAME]: {"camera": ID} (`sara speak`),
+                                            # {"computer": true} (this one's) or {"command": [..., "{file}"]}, "about" (where it is heard), "language"
     # [listen]: Diane is asked aloud (src/diane/listen.py); off until a microphone is named
     listen_cameras: list[str] = field(default_factory=list)     # the cameras whose microphones are heard (`sara listen`)
+    listen_computer: bool | str = False     # this computer's own microphone too: true, or another one by its name
     listen_answer: list[str] = field(default_factory=lambda: ["here"])  # where an answer goes, one or several: "here" (the
-                                            # camera that heard it, where it can speak), a name of [speech.speakers], a name
+                                            # camera or the computer that heard it, where it can speak), a name of [speech.speakers], a name
                                             # of [[notify.channels]] (in writing), "console" (the service's log)
     mics: dict = field(default_factory=dict)              # [listen.mics.NAME]: a microphone with words of its own: {"camera":
-                                            # ID} or {"command": [...]} (plain samples: 16-bit, mono, 16000 a second),
+                                            # ID}, {"computer": true} or {"command": [...]} (plain samples: 16-bit, mono, 16000 a second),
                                             # "answer", "about" (which room), "language" (empty: detected)
     listen_names: list[str] = field(default_factory=lambda: ["Diane", "Diana", "Dian", "다이안", "다이앤", "디안"])
                                             # what she is called, in every way the speech model may write it
@@ -331,7 +332,8 @@ class Settings:
         s.keep_media_days_by_camera = _days_by_camera(s.keep_media_days_by_camera)
         s.speakers = _speakers(s.speakers)
         s.mics = _mics(s.mics, s.listen_cameras, s.listen_answer, s.speakers,
-                       [str(c.get("name")) for c in (s.notify or {}).get("channels") or [] if isinstance(c, dict)])
+                       [str(c.get("name")) for c in (s.notify or {}).get("channels") or [] if isinstance(c, dict)],
+                       s.listen_computer)
         s.listen_names = [str(n).strip() for n in s.listen_names if str(n).strip()] if isinstance(s.listen_names, list) else []
         s.listen_words = [str(n).strip() for n in s.listen_words if str(n).strip()] if isinstance(s.listen_words, list) else []
         if s.mics and not s.listen_names:
@@ -468,55 +470,73 @@ def _still_models(raw) -> dict:
     return out
 
 
+def _computer(value) -> bool | str:
+    """`computer`: this computer's default device (true), another one by its name, or none (False)."""
+    return value.strip() if isinstance(value, str) else value is True
+
+
+def sound_way(m: dict) -> str:
+    """Which microphone or loudspeaker this is, in words."""
+    here = m.get("computer")
+    return f"camera {m['camera']}" if m.get("camera") else m["command"][0] if m.get("command") else \
+        "this computer's" + (f": {here}" if isinstance(here, str) else "")
+
+
 def _speakers(raw) -> dict:
-    """[speech.speakers.NAME] as {NAME: {"camera" or "command", "about", "language"}}; what has no way for a sound, or
+    """[speech.speakers.NAME] as {NAME: {"camera", "computer" or "command", "about", "language"}}; what has no way for a sound, or
     two, is left out with a line."""
     out = {}
     for name, m in (raw.items() if isinstance(raw, dict) else ()):
         m = m if isinstance(m, dict) else {}
-        camera, command = m.get("camera"), m.get("command")
+        camera, command, computer = m.get("camera"), m.get("command"), _computer(m.get("computer"))
         plays = isinstance(command, list) and command and any("{file}" in str(part) for part in command)
-        if bool(camera) == bool(command) or (command and not plays):
-            log.warning("settings: [speech.speakers.%s] needs either camera = ID or command = [\"program\", \"{file}\"] "
-                        "(left out)", name)
+        if sum(map(bool, (camera, command, computer))) != 1 or (command and not plays):
+            log.warning("settings: [speech.speakers.%s] needs one of camera = ID, computer = true or command = [\"program\", "
+                        "\"{file}\"] (left out)", name)
             continue
         out[str(name)] = {"about": str(m.get("about") or ""), "language": str(m.get("language") or ""),
-                          **({"camera": str(camera)} if camera else {"command": [str(part) for part in command]})}
+                          **({"camera": str(camera)} if camera else {"computer": computer} if computer
+                             else {"command": [str(part) for part in command]})}
     return out
 
 
-def _mics(raw, cameras, answer, speakers: dict, channels: list[str]) -> dict:
-    """The microphones as {NAME: {"camera" or "command", "answer": [...], "about", "language"}}: those of [listen] cameras by
-    their ids, and [listen.mics.NAME]. "here" becomes the loudspeaker of the microphone's camera (added to the speakers where
-    none is named for it). One without a sound, with two, or whose answers would go nowhere is left out with a line."""
+def _mics(raw, cameras, answer, speakers: dict, channels: list[str], computer=False) -> dict:
+    """The microphones as {NAME: {"camera", "computer" or "command", "answer": [...], "about", "language"}}: those of [listen]
+    cameras by their ids, this computer's own ([listen] computer), and [listen.mics.NAME]. "here" becomes the loudspeaker of
+    the microphone's camera, or this computer's (added to the speakers where none is named for it). One without a sound, with two, or whose answers would go nowhere is left out with a line."""
     out, raw = {}, dict(raw) if isinstance(raw, dict) else {}
     own = {m.get("camera") for m in raw.values() if isinstance(m, dict)}
     for cam in [cameras] if isinstance(cameras, str) else cameras or []:
         if cam not in own:
             raw.setdefault(str(cam), {"camera": str(cam)})
+    if _computer(computer) and not any(isinstance(m, dict) and _computer(m.get("computer")) for m in raw.values()):
+        raw.setdefault("computer", {"computer": computer})
     for name, m in raw.items():
         m = m if isinstance(m, dict) else {}
-        camera, command = m.get("camera"), m.get("command")
-        if bool(camera) == bool(command) or (command and not isinstance(command, list)):
-            log.warning("settings: [listen.mics.%s] needs either camera = ID or command = [\"program\", ...] (left out)", name)
+        camera, command, here = m.get("camera"), m.get("command"), _computer(m.get("computer"))
+        if sum(map(bool, (camera, command, here))) != 1 or (command and not isinstance(command, list)):
+            log.warning("settings: [listen.mics.%s] needs one of camera = ID, computer = true or command = [\"program\", ...] "
+                        "(left out)", name)
             continue
         to, about, ways = m.get("answer", answer), str(m.get("about") or ""), []
         for way in [to] if isinstance(to, str) else to or []:
-            if way == "here" and camera:
-                way = next((n for n, sp in speakers.items() if sp.get("camera") == camera), None)
+            if way == "here" and (camera or here):
+                way = next((n for n, sp in speakers.items() if (sp.get("camera") == camera if camera else sp.get("computer"))), None)
                 if way is None:
-                    way = str(name) if name not in speakers else f"{name}-camera"
-                    speakers[way] = {"camera": str(camera), "about": about, "language": str(m.get("language") or "")}
+                    way = str(name) if name not in speakers else f"{name}-{'camera' if camera else 'computer'}"
+                    speakers[way] = {**({"camera": str(camera)} if camera else {"computer": True}), "about": about,
+                                     "language": str(m.get("language") or "")}
             if way in speakers or way in channels or way == "console":
                 ways += [way] if way not in ways else []
             else:
                 log.warning("settings: [listen] the answers of %s cannot go to %r: no name of [speech.speakers] or of "
-                            "[[notify.channels]], nor here (a camera's) or console", name, way)
+                            "[[notify.channels]], nor here (a camera's or this computer's) or console", name, way)
         if not ways:
             log.warning("settings: [listen] %s has nowhere to answer: it is not heard", name)
             continue
         out[str(name)] = {"answer": ways, "about": about, "language": str(m.get("language") or ""),
-                          **({"camera": str(camera)} if camera else {"command": [str(part) for part in command]})}
+                          **({"camera": str(camera)} if camera else {"computer": here} if here
+                             else {"command": [str(part) for part in command]})}
     return out
 
 
@@ -571,9 +591,9 @@ SECTIONS = {
              "voice_api_key_env": "voice_api_key_env"},
     "speech": {"voices": "speech_voices", "python": "speech_python", "command": "speech_command",
                "per_hour": "speech_per_hour", "speakers": "speakers"},
-    "listen": {"cameras": "listen_cameras", "answer": "listen_answer", "names": "listen_names", "words": "listen_words", "talk_seconds": "listen_talk_s",
-               "per_hour": "listen_per_hour", "model": "listen_model", "device": "listen_device",
-               "mics": "mics"},
+    "listen": {"cameras": "listen_cameras", "computer": "listen_computer", "answer": "listen_answer",
+               "names": "listen_names", "words": "listen_words", "talk_seconds": "listen_talk_s",
+               "per_hour": "listen_per_hour", "model": "listen_model", "device": "listen_device", "mics": "mics"},
     "session": {"enabled": "session", "folder": "session_folder", "command": "session_command",
                 "model": "session_model", "effort": "session_effort", "routes": "session_routes",
                 "answer_seconds": "session_answer_s", "urgent_answer_seconds": "session_urgent_answer_s",

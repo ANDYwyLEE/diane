@@ -203,23 +203,29 @@ camera = "hall"                       # a camera of Sara's that has ONVIF's way 
 [speech.speakers.desk]
 about = "the reception desk"
 language = "fr"                       # its language when none is named (default: the site's)
-command = ["pw-play", "{file}"]       # any program that plays a sound file: aplay, afplay (macOS), ...
+computer = true                       # this computer's own loudspeaker
+
+[speech.speakers.cellar]
+about = "the wine cellar"
+command = ["play-there", "{file}"]    # any program that plays a sound file
 ```
 
 `diane speak` alone lists them; `diane speak --file x.wav "..."` writes the sound and says nothing, to hear the voice
-first. Few cameras have ONVIF's way, also among those with a loudspeaker; a small loudspeaker at the machine, or one on
+first. Few cameras have ONVIF's way, also among those with a loudspeaker; the computer's own (`computer = true`), or one on
 the network that a program can play to, does as well. What was said is kept in `DATA/spoken.jsonl` for a month.
 
 ## Asked aloud
 
-"Diane, is the gate open?", said in a room, is answered: a camera's microphone hears it, and her voice (above), or a
-line in a chat, gives the answer. Off until a camera is named:
+"Diane, is the gate open?", said in a room, is answered: a camera's microphone hears it, or that of the computer she runs
+on, and her voice (above), or a line in a chat, gives the answer. Off until one is named:
 
 ```toml
 [listen]
 cameras = ["office", "workshop"]      # whose microphones are heard: Sara's ids (`sara listen office` tells if there is one)
+computer = true                       # this computer's own microphone too
 answer = ["here"]                     # where the answers go, one or several:
-                                      #   "here": the camera that heard it, where it has ONVIF's way to its loudspeaker
+                                      #   "here": the camera that heard it, where it has ONVIF's way to its loudspeaker,
+                                      #           or this computer's loudspeaker
                                       #   "desk": a name of [speech.speakers]
                                       #   "owner": a name of [[notify.channels]]: in writing, with the picture she looked at
                                       #   "console": Diane's own log
@@ -232,7 +238,8 @@ answer = ["here"]                     # where the answers go, one or several:
 
 [listen.mics.cellar]                  # a microphone with words of its own, or one that is no camera's
 about = "the wine cellar"             # where somebody stands who is heard there
-command = ["arecord", "-q", "-t", "raw", "-f", "S16_LE", "-r", "16000", "-c", "1"]     # or camera = "cellar"
+command = ["hear-there"]              # a program that writes plain samples: 16-bit, mono, 16000 a second
+                                      #   (or camera = "cellar", or computer = true)
 answer = ["desk", "owner"]
 # language = "fr"                     # the one language spoken there (default: heard)
 ```
@@ -242,6 +249,20 @@ her name alone, wait for the two tones, and ask within ten seconds. After her an
 no name for ten seconds, and what she did not understand she asks back. `diane listen` alone shows the microphones and what
 was asked lately. The service hears them after its next start. A camera whose microphone is off (many come so) sends no
 sound or only silence: both are said in the terminal and in the log, and the camera's own settings switch it on.
+
+**The computer's own microphone and loudspeaker** make the desk where Diane runs a place to talk with her, without a camera.
+`computer = true` is the system's default microphone and loudspeaker; `computer = "Bose"` is another one by its name.
+
+- Linux: PipeWire's, PulseAudio's or ALSA's programs are used, whichever is there. Another device is named as
+  `pw-cli ls Node`, `pactl list short` or `arecord -L` name it. The service needs the sound of your own login, so it runs
+  as a user unit (as the installation sets it up).
+- macOS: a window asks once whether Python may use the microphone. Until somebody allows it there, she hears only silence, and
+  says so in the log. It is found later in System Settings, Privacy & Security, Microphone. Started over ssh there may be no window:
+  start her from the Mac's own Terminal or as its service.
+- macOS and Windows: `venv-detect/bin/python tools/mic.py --list` (Windows: `venv-detect\Scripts\python`) names the
+  microphones, and a part of the name is enough. Answers go to the default loudspeaker there: `computer = true`.
+
+Some more about it all:
 
 - **What it needs**: `venv-detect` (its faster-whisper writes the words down: two gigabytes of a graphics card, or
   `[listen] model = "small"` on a processor), the chat's model, and a voice for each language she is to answer in. At the

@@ -14,7 +14,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import config, sara
+from . import computer, config, sara
 
 MOST = 300                  # characters of one sentence or two: some twenty seconds
 MAKE_S, PLAY_S = 60, 120    # a speech program, a player that hang are ended
@@ -123,8 +123,15 @@ def play(name: str, path: Path) -> None:
             raise SpeakError(f"Sara: {e.message}") from None
         except subprocess.TimeoutExpired:
             raise SpeakError(f"Sara did not end within {PLAY_S} s") from None
-    else:
-        _run([part.replace("{file}", str(path)) for part in sp["command"]], PLAY_S, f"the player of {name}")
+        return
+    try:
+        command = computer.player(path, sp["computer"]) if sp.get("computer") else \
+            [part.replace("{file}", str(path)) for part in sp["command"]]
+        if command is None:
+            return computer.play_on_windows(path)
+    except (computer.ComputerError, RuntimeError) as e:     # (RuntimeError: Windows has no loudspeaker)
+        raise SpeakError(f"{name}: {e}") from None
+    _run(command, PLAY_S, f"the player of {name}")
 
 
 def _forget(now: float) -> None:

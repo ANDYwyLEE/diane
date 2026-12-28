@@ -1042,8 +1042,8 @@ def cmd_listen(a) -> None:
         if a.json:
             return _print_json({"ok": True, "mics": s.mics, "names": s.listen_names, "answered": last})
         for name, m in s.mics.items():
-            print(f"{name}: {m['about'] or 'no word on which room'} ({'camera ' + m['camera'] if m.get('camera') else m['command'][0]}"
-                  f"); the answers go to {', '.join(m['answer'])}")
+            print(f"{name}: {m['about'] or 'no word on which room'} ({config.sound_way(m)}); "
+                  f"the answers go to {', '.join(m['answer'])}")
         if not s.mics:
             print("no microphone is set ([listen] cameras in the settings: docs/SITE.md, Asked aloud): Diane hears nothing")
         print("called: " + ", ".join(s.listen_names))
@@ -1090,7 +1090,7 @@ def cmd_speak(a) -> None:
             if a.json:
                 return _print_json({"ok": True, "speakers": s.speakers, "voices": s.speech_voices, "spoken": last})
             for name, m in s.speakers.items():
-                print(f"{name}: {m['about'] or 'no word on where it is heard'} ({'camera ' + m['camera'] if m.get('camera') else m['command'][0]})")
+                print(f"{name}: {m['about'] or 'no word on where it is heard'} ({config.sound_way(m)})")
             if not s.speakers:
                 print("no loudspeaker is set ([speech.speakers.NAME] in the settings: docs/SITE.md, A voice)")
             print("voices: " + (", ".join(f"{k} {v}" for k, v in s.speech_voices.items()) or "none"))

@@ -128,8 +128,13 @@ camera = "x"
 command = ["play", "{file}"]
 [speech.speakers.deaf]
 command = ["play"]
+[speech.speakers.desk]
+computer = true
+[speech.speakers.off]
+computer = false
 """, encoding="utf-8")
     s = config.Settings.load(f)
-    assert s.speakers == {"hall": {"about": "the entrance hall", "language": "", "camera": "hall-cam"}}
+    assert s.speakers == {"hall": {"about": "the entrance hall", "language": "", "camera": "hall-cam"},
+                          "desk": {"about": "", "language": "", "computer": True}}
     assert s.speech_voices == {"en": "en_GB-cori-high"} and s.speech_per_hour == 5
-    assert caplog.text.count("needs either camera") == 3 and "is not a setting" not in caplog.text
+    assert caplog.text.count("needs one of camera") == 4 and "is not a setting" not in caplog.text

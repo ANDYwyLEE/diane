@@ -11,7 +11,7 @@ name alone, and after an answer of hers, the name may be left out.
 
 Out, one JSON line each: {"ready": true}, then of a microphone ("mic"):
   "event": "hears"    its sound has come           "event": "gone", "why"    it ended (started again in a while)
-  "event": "silent"   for FLAT_S every sample was the same: no microphone sends that, it is switched off
+  "event": "silent"   for FLAT_S every sample was the same, or none came at all: switched off, or not allowed
   "event": "called"   the name alone was said: the next sentence, within WAIT_S, is taken without it
   "event": "asked", "text", "language", "probability", "ended"    a sentence for Diane; ended: when its last word was said;
                       "talk": true: it came without her name after an answer of hers (it may be meant for somebody else)
@@ -41,6 +41,7 @@ WAIT_S = 10.0           # after the name alone, the next sentence is waited for 
 DOUBT = -0.7            # the speech model's own measure of a sentence (avg_logprob): under it, it guessed
 ALIKE = 0.7             # a second writing sounds like her name from here on (noises reached 0.67)
 WORDS_BEFORE = 2        # this many words may stand before the name ("Bonjour Diane", "OK, hey Diane")
+NONE_S = 20             # no sample at all within this is told as silence (macOS waits for somebody's yes at the screen)
 AGAIN_S = (3, 10, 30, 60)       # a microphone that ended is started again after these times
 
 
@@ -138,6 +139,38 @@ class Mic:
             self.wait_until, self.talk = now + wait if wait else 0.0, talk
 
 
+def follow(name: str, command: list[str], mic: Mic, say) -> None:
+    """A microphone's program for as long as the ears run: started again whenever it ends."""
+    failed = 0
+    while True:
+        why, tail, came, flat = "", [], False, 0
+        try:
+            p = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            threading.Thread(target=lambda: tail.append(p.stderr.read()[-300:]), daemon=True).start()
+            late = threading.Timer(NONE_S, say, [{"mic": name, "event": "silent"}])
+            late.daemon = True
+            late.start()
+            while raw := p.stdout.read(int(RATE * STEP_S) * 2):
+                if not came:
+                    late.cancel()
+                    came, failed = True, 0
+                    say({"mic": name, "event": "hears"})
+                flat = flat + 1 if raw == raw[:2] * (len(raw) // 2) else 0
+                if flat == int(FLAT_S / STEP_S):
+                    say({"mic": name, "event": "silent"})
+                if len(raw) % 2 == 0:
+                    mic.hear(raw, time.time())
+            late.cancel()
+            p.wait()
+            time.sleep(0.1)
+            why = b"".join(tail).decode("utf-8", "replace").strip()
+        except OSError as e:
+            why = f"{command[0]}: {e.strerror or e}"
+        say({"mic": name, "event": "gone", "why": why[-300:]})
+        time.sleep(AGAIN_S[min(failed, len(AGAIN_S) - 1)])
+        failed += 1
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="large-v3-turbo")
@@ -214,34 +247,9 @@ def main() -> None:
 
     mics = {n: Mic(n, speech, take) for n in commands}
 
-    def follow(name, command):
-        failed = 0
-        while True:
-            why, tail, came, flat = "", [], False, 0
-            try:
-                p = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-                threading.Thread(target=lambda: tail.append(p.stderr.read()[-300:]), daemon=True).start()
-                while raw := p.stdout.read(int(RATE * STEP_S) * 2):
-                    if not came:
-                        came, failed = True, 0
-                        say({"mic": name, "event": "hears"})
-                    flat = flat + 1 if raw == raw[:2] * (len(raw) // 2) else 0
-                    if flat == int(FLAT_S / STEP_S):
-                        say({"mic": name, "event": "silent"})
-                    if len(raw) % 2 == 0:
-                        mics[name].hear(raw, time.time())
-                p.wait()
-                time.sleep(0.1)
-                why = b"".join(tail).decode("utf-8", "replace").strip()
-            except OSError as e:
-                why = f"{command[0]}: {e.strerror or e}"
-            say({"mic": name, "event": "gone", "why": why[-300:]})
-            time.sleep(AGAIN_S[min(failed, len(AGAIN_S) - 1)])
-            failed += 1
-
     say({"ready": True})
     for n, c in commands.items():
-        threading.Thread(target=follow, args=(n, c), daemon=True).start()
+        threading.Thread(target=follow, args=(n, c, mics[n], say), daemon=True).start()
     for row in sys.stdin:                                   # it ends when Diane does: her end of the pipe closes
         try:
             d = json.loads(row)

@@ -225,14 +225,16 @@ digest_at = "07:30"               # what was held in the quiet hours goes as one
 # command = ["say", "-o", "{file}"]          # another speech program in Piper's place
 # [speech.speakers.hall]
 # about = "the entrance hall, by the door"
-# camera = "hall"                 # through this camera's loudspeaker; or command = ["pw-play", "{file}"], a program here
+# camera = "hall"                 # through this camera's loudspeaker; or computer = true: this computer's own;
+#                                 # or command = ["program", "{file}"]
 # language = "en"                 # its language when none is named (default: the site's)
 
 # Asked aloud: "Diane, is the gate open?" said in a room is answered (docs/SITE.md, "Asked aloud": the law comes first).
 # [listen]
 # cameras = ["office"]            # whose microphones are heard; what does not begin with her name is thrown away
-# answer = ["here"]               # here (the camera that heard it), a name of [speech.speakers] or [[notify.channels]],
-#                                 # console; one or several
+# computer = true                 # this computer's own microphone too
+# answer = ["here"]               # here (the camera or the computer that heard it), a name of [speech.speakers] or
+#                                 # [[notify.channels]], console; one or several
 # names = ["Diane", "Diana", "Dian"]     # what she is called, in each way it may be written down
 # words = ["Camille", "Minou"]     # names and words that are said there: a hint for the speech model
 # talk_seconds = 10               # so long after an answer the talk goes on without her name; 0: her name each time

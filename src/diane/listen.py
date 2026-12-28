@@ -16,6 +16,7 @@ import queue
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -24,7 +25,7 @@ from collections import deque
 from difflib import SequenceMatcher
 from pathlib import Path
 
-from . import chat, config, notify, speak
+from . import chat, computer, config, notify, speak
 from .words import w
 
 log = logging.getLogger("diane.listen")
@@ -76,7 +77,14 @@ class Listener:
         for word in self.s.listen_words:
             out += ["--word", word]
         for name, m in self.s.mics.items():
-            out += ["--mic", f"{name}=" + json.dumps(m.get("command") or [self.s.sara_command, "listen", m["camera"]])]
+            try:
+                command = m.get("command") or (computer.microphone(m["computer"]) if m.get("computer") else
+                                               [self.s.sara_command, "listen", m["camera"]])
+            except computer.ComputerError as e:             # (the others are heard all the same)
+                log.warning("listen: %s is not heard: %s", name, e)
+                self.tell(f"{name} is not heard: {e}")
+                continue
+            out += ["--mic", f"{name}=" + json.dumps(command)]
             out += ["--language", f"{name}={m['language']}"] if m["language"] else []
         return out
 
@@ -136,8 +144,9 @@ class Listener:
             log.warning("listen: %s has no sound (tried again): %s", mic, str(d.get("why"))[:200])
             self.tell(f"{mic} has no sound (tried again): {d.get('why')}")
         elif what == "silent":
-            log.warning("listen: %s sends nothing but silence: its microphone is switched on in the camera's own settings", mic)
-            self.tell(f"{mic} sends nothing but silence: switch its microphone on in the camera's own settings")
+            where = self.allowed(mic)
+            log.warning("listen: %s sends nothing but silence: %s", mic, where)
+            self.tell(f"{mic} sends nothing but silence: {where}")
         elif what == "passed":
             self.passed += 1
             self.tell(f"{mic}: {d['seconds']} s of speech without the name, thrown away")
@@ -149,6 +158,14 @@ class Listener:
                 self.asked.put_nowait(d)
             except queue.Full:
                 log.warning("listen: %s asked faster than she answers: left out", mic)
+
+    def allowed(self, mic: str) -> str:
+        """Where a microphone that gives only silence is switched on."""
+        if self.s.mics.get(mic, {}).get("camera"):
+            return "its microphone is switched on in the camera's own settings"
+        if sys.platform == "darwin":
+            return "macOS lets no program hear before it is allowed (System Settings, Privacy & Security, Microphone)"
+        return "is the microphone muted, or not allowed to this program?"
 
     def heard_twice(self, d: dict) -> bool:
         """Whether another microphone gave the same words just now (or her name alone, called once)."""
