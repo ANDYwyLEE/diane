@@ -6,7 +6,8 @@ venv-detect's Python: faster-whisper brings both models).
 Each microphone is a program that writes plain samples to its standard output (16-bit, mono, 16000 a second). Speech is cut out
 of the sound on the processor (Silero), and each piece is written down here, on this machine (Whisper). A piece that does not
 begin with one of the names is thrown away in this program: its words are not printed, not logged and not kept, and the sound of
-none is ever written to a file. For some seconds after the name alone, and after an answer of hers, the name may be left out.
+none is ever written to a file. A noise is no call: a doubtful piece is written down a second time. For some seconds after the
+name alone, and after an answer of hers, the name may be left out.
 
 Out, one JSON line each: {"ready": true}, then of a microphone ("mic"):
   "event": "hears"    its sound has come           "event": "gone", "why"    it ended (started again in a while)
@@ -29,6 +30,7 @@ import sys
 import threading
 import time
 import unicodedata
+from difflib import SequenceMatcher
 
 RATE = 16000
 STEP_S = 0.25           # the sound is looked at this often
@@ -36,6 +38,8 @@ SILENCE_S = 0.65        # so long without speech: the sentence has ended
 LONGEST_S = 20.0        # a longer piece (a radio) is cut here
 FLAT_S = 10.0           # a camera whose microphone is off may send this instead of no sound (a Reolink: zeros)
 WAIT_S = 10.0           # after the name alone, the next sentence is waited for so long
+DOUBT = -0.7            # the speech model's own measure of a sentence (avg_logprob): under it, it guessed
+ALIKE = 0.7             # a second writing sounds like her name from here on (noises reached 0.67)
 WORDS_BEFORE = 2        # this many words may stand before the name ("Bonjour Diane", "OK, hey Diane")
 AGAIN_S = (3, 10, 30, 60)       # a microphone that ended is started again after these times
 
@@ -63,6 +67,43 @@ def called(text: str, names: list[str], before: int = WORDS_BEFORE) -> str | Non
     rest = re.sub(r"^\W+|[\s,]+$", "", text[found[1]:])
     again = called(rest, names, 0) if rest else None        # ("Diane! Diane, who is at the gate?")
     return rest if again is None else again
+
+
+# Hangul as letters (each syllable: a first sound, a vowel, a last sound), so that names and words of both scripts compare.
+FIRST = "g kk n d tt r m b pp s ss  j jj ch k t p h".split(" ")
+VOWEL = "a ae ya yae eo e yeo ye o wa wae oe yo u wo we wi yu eu ui i".split()
+LAST = ["", *"k k k n n n t l k m p l l p l m p p t t ng t t k t p t".split()]
+
+
+def sound(text: str) -> str:
+    out = ""
+    for ch in text:
+        k = ord(ch) - 0xAC00
+        out += FIRST[k // 588] + VOWEL[k % 588 // 28] + LAST[k % 28] if 0 <= k < 11172 else plain(ch)
+    return re.sub(r"\W+", "", out)
+
+
+def alike(text: str, names: list[str], before: int = WORDS_BEFORE) -> float:
+    """How much the beginning of the text sounds like one of the names (0 to 1), from any of its first words on."""
+    words, best = re.findall(r"\w+", text), 0.0
+    for first in range(min(before + 1, len(words))):
+        said = sound("".join(words[first:]))
+        for name in filter(None, map(sound, names)):
+            for more in (-1, 0, 1):
+                best = max(best, SequenceMatcher(None, said[:len(name) + more], name, autojunk=False).ratio())
+    return best
+
+
+def begun(text: str, names: list[str]) -> bool:
+    """Whether every word is a name or only the beginning of one ("다이안 다이안 다"), or there is none."""
+    return all(any(plain(n.strip()).startswith(word) for n in names) for word in re.findall(r"\w+", plain(text)))
+
+
+def hint(names: list[str], words: list[str]) -> str:
+    """What the speech model is told to expect: her names, then the words of the site. Measured on made voices: with
+    words, commas between them all (a name of the site written down right 89 times of 96, against 84 with spaces and 74
+    without the words); her names alone are heard best with spaces."""
+    return ", ".join(names + words) if words else " ".join(names)
 
 
 class Mic:
@@ -131,19 +172,34 @@ def main() -> None:
     def speech(x):
         return [(s["start"], s["end"]) for s in get_speech_timestamps(x, options)]
 
-    def write_down(x, language):
-        loud = float(np.sqrt((x ** 2).mean()))              # somebody far away is quiet: every piece is made as loud
-        x = np.clip(x * (0.1 / max(1e-4, loud)), -1, 1)
+    def write_down(x, language, **more):
         with lock:
-            parts, info = model.transcribe(x, language=language or None, beam_size=5, hotwords=" ".join(a.name + a.word),
-                                           condition_on_previous_text=False)
-            return " ".join(p.text.strip() for p in parts).strip(), info.language, info.language_probability
+            parts, info = model.transcribe(x, language=language or None, beam_size=5, condition_on_previous_text=False, **more)
+            parts = list(parts)
+            return " ".join(p.text.strip() for p in parts).strip(), info, min((p.avg_logprob for p in parts), default=-9.0)
+
+    # The hint makes the speech model hear her name in a noise: a camera pushed over a desk, a cough and running water become
+    # "다이안 다이안 다". Without the hint such a noise is "Oh" or "Thank you", and a real call still sounds like her name.
+    # (Of 211 everyday noises that passed for speech 44 were her name, and none with this; of 190 calls 182 are still heard.)
+    def really(x) -> bool:
+        latin = [n for n in a.name if n.isascii()]
+        hangul = [n for n in a.name if any("\uac00" <= ch <= "\ud7a3" for ch in n)]
+        for language in [code for code, there in (("en", latin), ("ko", hangul)) if there] or [None]:
+            if alike(write_down(x, language, temperature=0.0)[0], a.name) >= ALIKE:
+                return True
+        return False
 
     def take(name, piece, ended):
         mic = mics[name]
-        text, language, sure = write_down(piece, languages.get(name))
-        words, waited = called(text, a.name), ended - len(piece) / RATE < mic.wait_until
-        if words is None and waited and re.search(r"\w", text):       # (a cough is no question)
+        loud = float(np.sqrt((piece ** 2).mean()))          # somebody far away is quiet: every piece is made as loud
+        piece = np.clip(piece * (0.1 / max(1e-4, loud)), -1, 1)
+        text, info, clear = write_down(piece, languages.get(name), hotwords=hint(a.name, a.word))
+        language, sure = info.language, info.language_probability
+        named, waited = called(text, a.name), ended - len(piece) / RATE < mic.wait_until
+        words = named
+        if named is not None and (begun(named, a.name) or clear < DOUBT):
+            words = None if not really(piece) else "" if begun(named, a.name) else named
+        elif named is None and waited and clear >= DOUBT and re.search(r"\w", text):      # (a cough is no question)
             words = text
         if words is None:
             say({"mic": name, "event": "passed", "seconds": round(len(piece) / RATE, 1)})
@@ -151,7 +207,7 @@ def main() -> None:
             mic.wait_until, mic.talk = time.time() + WAIT_S + 5, False      # (Diane's sign sets it anew when it has ended)
             say({"mic": name, "event": "called", "ended": round(ended, 2)})
         else:
-            talk = mic.talk and called(text, a.name) is None
+            talk = mic.talk and named is None
             mic.wait_until = 0.0
             say({"mic": name, "event": "asked", "text": words, "language": language, "probability": round(sure, 2),
                  "ended": round(ended, 2), "talk": talk})

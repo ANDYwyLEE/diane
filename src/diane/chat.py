@@ -71,8 +71,16 @@ class ChatPlan(BaseModel):
     corrections: list[Correction] = Field(description="the owner's corrections to record")
 
 
+class AloudPlan(ChatPlan):
+    language: str = Field(description="the language reply is written in: its two-letter code (en, ko, fr)")
+
+
 class ChatReply(BaseModel):
     reply: str
+
+
+class AloudReply(ChatReply):
+    language: str = Field(description="the language reply is written in: its two-letter code (en, ko, fr)")
 
 
 SYSTEM = """You are Diane, the monitoring assistant of a site with security cameras, answering people in a chat \
@@ -140,6 +148,7 @@ class Out:
     videos: list[tuple[str, str, dict]] = field(default_factory=list)
     episodes: list[int] = field(default_factory=list)
     cost: float = 0.0
+    language: str = ""                                      # asked aloud: the language of the text, for the voice
 
 
 def chat_dir() -> Path:
@@ -273,9 +282,9 @@ class Asker:
             return Out(w("chat_budget", lang))
         text = self.context(q, history or [])
         content = [llm.text(text)] + [llm.image(p) for p in q.pictures[:4]]
-        r = self._ask(system, content, ChatPlan)
+        r = self._ask(system, content, AloudPlan if q.aloud else ChatPlan)
         plan: ChatPlan = r.parsed
-        out = Out(plan.reply.strip(), cost=r.cost)
+        out = Out(plan.reply.strip(), cost=r.cost, language=getattr(plan, "language", ""))
         cams = set(self.cameras())
         now = time.time()
         looks = []
@@ -295,8 +304,10 @@ class Asker:
                               "camera may not be sending)" if age > 15 else "") for k, (cam, _, age) in enumerate(looks))
             second = [llm.text(text + "\n\n" + names)] + [llm.image(p) for p in q.pictures[:4]] + \
                 [llm.image(p) for _, p, _ in looks]
-            r2 = self._ask(system + "\n\n" + SECOND.replace("{language}", tongue), second, ChatReply)
+            r2 = self._ask(system + "\n\n" + SECOND.replace("{language}", tongue), second,
+                           AloudReply if q.aloud else ChatReply)
             out.text, out.cost = r2.parsed.reply.strip(), out.cost + r2.cost
+            out.language = getattr(r2.parsed, "language", "")
         for cam, path, age in looks:
             out.photos.append((path, f"{cam} {_hm(now)}" + (f" ({age:.0f} s)" if age > 15 else ""),
                                {"camera": cam, "look_now": now}))

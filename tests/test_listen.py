@@ -29,10 +29,28 @@ NAMES = config.Settings().listen_names
     ("다이안, 지금 대문에 누가 있어?", "지금 대문에 누가 있어?"), ("다이안아 뒤뜰은 어때?", "뒤뜰은 어때?"),
     ("헤이 다이안지금 몇 시야", "지금 몇 시야"), ("Diane.", ""), ("다이안, 다이안, 다이안", ""),
     ("Diane! Diane, who is there?", "who is there?"), ("Diane, is Diana there?", "is Diana there?"),
+    ("다이안, 왜?", "왜?"), ("Diane, did a car come in?", "did a car come in?"),
     ("The dining room is open until ten.", None), ("Dianella is a plant", None), ("", None),
     ("I told you yesterday that Diane was here", None), ("Il y a du monde ce soir", None)])
 def test_what_is_for_her(text, words):
     assert ears.called(text, NAMES) == words
+
+
+@pytest.mark.parametrize("again,hers", [
+    ("다이안", True), ("타이안", True), ("Taiyan.", True), ("Diana?", True), ("Bonjour Diane", True), ("다이안 줄리앙 언제", True),
+    ("Thank you.", False), ("감사합니다", False), ("다음 영상에서 만나요", False), ("Oh", False), ("I don't know.", False), ("", False)])
+def test_a_second_writing_tells_a_call_from_a_noise(again, hers):
+    assert (ears.alike(again, NAMES) >= ears.ALIKE) == hers
+
+
+def test_a_name_only_begun_is_no_question():
+    assert ears.begun("", NAMES) and ears.begun("다", NAMES) and ears.begun("Di", NAMES) and ears.begun("Dian 다이안 다이.", NAMES)
+    assert not ears.begun("왜?", NAMES) and not ears.begun("did a car come?", NAMES) and not ears.begun("별일 없어?", NAMES)
+
+
+def test_the_hint_for_the_speech_model():
+    assert ears.hint(["Diane", "다이안"], []) == "Diane 다이안"
+    assert ears.hint(["Diane", "다이안"], ["Camille", "gate"]) == "Diane, 다이안, Camille, gate"
 
 
 def test_pieces_of_speech_and_none_while_she_speaks():
@@ -70,7 +88,11 @@ FAKE = {"ctranslate2.py": "def get_cuda_device_count(): return 0\n",
 from types import SimpleNamespace as N
 class WhisperModel:
     def __init__(self, *a, **k): self.said = json.loads(os.environ["SAID"])
-    def transcribe(self, x, **k): return [N(text=self.said.pop(0))], N(language="en", language_probability=0.9)
+    def transcribe(self, x, hotwords=None, **k):
+        if hotwords is None:                                # a second writing, without the hint
+            return [N(text=self.again, avg_logprob=-0.9)], N(language="en", language_probability=0.9)
+        text, self.again, clear = self.said.pop(0)
+        return [N(text=text, avg_logprob=clear)], N(language="en", language_probability=0.9)
 """,
         "faster_whisper/vad.py": """import numpy as np
 class VadOptions:
@@ -85,7 +107,9 @@ def test_only_what_is_for_her_leaves_the_ears(tmp_path):
     (tmp_path / "faster_whisper").mkdir()
     for name, text in FAKE.items():
         (tmp_path / name).write_text(text, encoding="utf-8")
-    said = ["the safe is behind the picture", "Diane", "who is at the gate?", "see you tomorrow then", "Diane, 고마워", "and now?", " "]
+    said = [["the safe is behind the picture", "", -0.2], ["Diane", "Diana.", -0.9], ["who is at the gate?", "", -0.2],
+            ["see you tomorrow then", "", -0.2], ["Diane, 고마워", "", -0.2], ["and now?", "", -0.2],
+            ["Diane Diane Diane Di", "Thank you.", -0.6]]                                    # (the last: a noise)
     mic = ("import sys, time\nsys.stdout.buffer.write(bytes(352000))\nfor i in range(7):\n    if i == 5: sys.stdout.flush(); time.sleep(1.5)\n    sys.stdout.buffer.write(b'\\x10\\x20' * 8000 + bytes(32000))\n"
            "sys.stderr.write('the camera ended the sound')")
     p = subprocess.Popen([sys.executable, str(ROOT / "tools" / "ears.py"), "--name", "Diane", "--mic",
@@ -131,6 +155,8 @@ def site(tmp_path, monkeypatch):
             raise RuntimeError("no model")
         if "supper" in q.text:
             return chat.Out("", cost=0.01)
+        if "Multiple" in q.text:                                         # (a Korean word taken for an English one)
+            return chat.Out("누구 말씀이세요?", cost=0.01, language="ko")
         return chat.Out("Nobody is there. " + "The road is empty. " * 30, photos=[("gate.jpg", "", {})], cost=0.01)
     sent = []
     ear = listen.Listener(SimpleNamespace(answer=answer), SimpleNamespace(send_to=lambda to, item: sent.append((to, item)) or "sent"),
@@ -299,6 +325,11 @@ def test_heard_from_the_command_line(site, monkeypatch, capsys):
     assert "office has no sound (tried again): the camera ended the sound" in out and "nothing but silence" in out
 
 
+def test_the_voice_is_that_of_the_answers_own_language(site):
+    site.ear.answer(ask("Multiple", language="en"))
+    assert site.asked[0][0].language == "en" and site.made() == ["ko_KR-two|누구 말씀이세요?"]
+
+
 def test_the_model_is_told_that_others_hear_it(site, monkeypatch):
     seen = {}
     a = chat.Asker.__new__(chat.Asker)
@@ -306,11 +337,12 @@ def test_the_model_is_told_that_others_hear_it(site, monkeypatch):
     monkeypatch.setattr(a, "spent_today", lambda: 0.0, raising=False)
     monkeypatch.setattr(a, "context", lambda q, h: "", raising=False)
     monkeypatch.setattr(a, "cameras", lambda: {}, raising=False)
-    plan = chat.ChatPlan(reply="Nobody.", look_now=[], needs_pictures=False, show_episodes=[4], clips=[], corrections=[
-        chat.Correction(episode=4, verdict="wrong", note_camera="", note="")])
-    monkeypatch.setattr(a, "_ask", lambda system, content, schema: seen.update(system=system) or
+    plan = chat.AloudPlan(reply="Nobody.", look_now=[], needs_pictures=False, show_episodes=[4], clips=[], corrections=[
+        chat.Correction(episode=4, verdict="wrong", note_camera="", note="")], language="en")
+    monkeypatch.setattr(a, "_ask", lambda system, content, schema: seen.update(system=system, schema=schema) or
                         SimpleNamespace(parsed=plan, cost=0.0), raising=False)
     out = a.answer(chat.Question(chat="aloud:office", text="x", aloud="the owner's office", spoken=True))
+    assert out.language == "en" and seen["schema"] is chat.AloudPlan
     assert out.text == "Nobody." and not out.photos and not out.videos and not out.episodes      # nothing shown, nothing corrected
     assert "said aloud (the owner's office)" in seen["system"] and "nobody's name" in seen["system"]
     a.answer(chat.Question(chat="aloud:office", text="x", aloud="the owner's office"))

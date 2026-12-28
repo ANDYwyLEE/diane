@@ -4,8 +4,9 @@ tools/ears.py (in venv-detect, on this machine) cuts the speech out of the sound
 that does not begin with her name: its words never reach this program. What is for her goes to the chat's model with what she
 knows (src/diane/chat.py: she may look at cameras), and the answer goes where the settings say: through a loudspeaker
 (src/diane/speak.py), in writing to a channel (src/diane/notify.py), to the log. While she speaks she does not hear. A sentence
-that several microphones hear is answered once. For some seconds after an answer the talk goes on without her name. Whoever stands there may ask; nobody is the owner by their voice, so nothing is
-corrected and nothing is ordered this way. Off until a microphone is named."""
+that several microphones hear is answered once. For some seconds after an answer the talk goes on without her name. Whoever
+stands there may ask; nobody is the owner by their voice, so nothing is corrected and nothing is ordered this way. Off until a
+microphone is named."""
 from __future__ import annotations
 
 import json
@@ -247,8 +248,9 @@ class Listener:
         if not only_called and not out.text:                # (not for her: nothing of it is kept, and the talk is over)
             self.tell(f"{mic}: that was not for her: no answer")
             return
-        if not only_called:
-            self.give(mic, d, out, lang, aloud)
+        if not only_called:                                 # (a short sentence is easily taken for another language: the
+            spoken = out.language.strip().lower()[:2]       # voice is that of the answer's own words)
+            self.give(mic, d, out, spoken if spoken in self.s.speech_voices else lang, aloud)
 
     def give(self, mic: str, d: dict, out: chat.Out, lang: str, aloud: list[str]) -> None:
         """The answer, to every place the settings name."""

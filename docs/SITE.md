@@ -224,8 +224,9 @@ answer = ["here"]                     # where the answers go, one or several:
                                       #   "owner": a name of [[notify.channels]]: in writing, with the picture she looked at
                                       #   "console": Diane's own log
 # names = ["Diane", "Diana", "Dian"]  # what she is called, in each way it may be written down; the default has these
-# words = ["Camille", "Minou", "gate"]    # names and words that are said there (people, pets, places): a hint for the
-                                      #   speech model, which writes down an ordinary word of a like sound without it
+# words = ["Camille", "Minou", "gate"]    # names and words that are said there (people, pets, places; thirty or so at
+                                      #   most): a hint for the speech model, which writes down an ordinary word of a
+                                      #   like sound without it
 # talk_seconds = 10                   # so long after an answer the talk goes on without her name; 0: her name each time
 # per_hour = 30                       # questions of one microphone answered within an hour, at most
 
@@ -248,11 +249,16 @@ sound or only silence: both are said in the terminal and in the log, and the cam
 - **Nothing else is kept.** Speech is written down on your machine alone, and what does not begin with her name is
   thrown away where it is written down: its words are in no log and no file, and no sound ever is. A question to her goes
   to the chat's model like a written one, and stays in `DATA/spoken.jsonl` with its answer for a month. The one sentence
-  that follows an answer within the ten seconds goes to that model too, name or not: it judges whether she is meant, and
-  what is not for her gets no answer and is kept nowhere. Where that is too much, `talk_seconds = 0`.
+  that follows an answer within the ten seconds goes to that model too, name or not (the two tones say that she took
+  it): it judges whether she is meant, and what is not for her gets no answer and is kept nowhere. Where that is too
+  much, `talk_seconds = 0`.
 - **Anybody in the room can ask.** So nobody is the owner by their voice: no correction and no order is taken, and an
   answer said aloud holds no name, no number plate and nothing private about a person.
 - **What several microphones hear is answered once**, and while she speaks none of them hears.
+- **A noise is no question.** A chair that is moved or a cough can sound like her name to a speech model that waits for
+  it, so what is doubtful is written down once more without that hint. A call now and then goes unheard for it: when no
+  two tones come, say her name again, or name and question in one breath.
+- **She answers in the language she was asked in**, with that language's voice.
 - **The law comes first.** A microphone that waits for a name still hears everybody. Many countries forbid for sound what
   they allow for pictures: in France a security camera in a place open to the public may not record sound, and people at
   work may not be listened to all day. Name only rooms where everybody knows of it and agrees, your own office first. For
