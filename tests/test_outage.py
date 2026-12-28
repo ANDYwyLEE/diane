@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections import defaultdict
@@ -348,8 +349,9 @@ def test_the_console_whose_turn_failed_is_told_to_listen_again(tmp_path, own_hom
     sock = f"diane-test-{os.getpid()}"
     check.touch()
     script = Path(__file__).parent.parent / "examples" / "operator-session.sh"
+    short = tempfile.mkdtemp(prefix="dt", dir="/tmp")       # (a socket's path has 104 letters at most on macOS)
     env = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "DIANE_TMUX": sock, "DIANE_UNHEARD_MIN": "2",
-           "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "TMUX_TMPDIR": str(tmp_path)}
+           "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "TMUX_TMPDIR": short}
     env.pop("TMUX", None)
     p = subprocess.Popen(["sh", str(script), str(folder)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                          text=True)
@@ -378,3 +380,4 @@ def test_the_console_whose_turn_failed_is_told_to_listen_again(tmp_path, own_hom
         p.terminate()
         p.communicate(timeout=10)
         subprocess.run(["tmux", "-L", sock, "kill-server"], env=env, stderr=subprocess.DEVNULL)
+        shutil.rmtree(short, ignore_errors=True)
