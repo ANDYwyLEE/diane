@@ -182,7 +182,7 @@ class Policy:
 # cannot change them, and `diane note` edits them while Diane runs (read again when the file changes). A note with an
 # `until` holds up to that moment and is read by no model after it; `diane note` still lists it, as over, for a week.
 _KEEP_OVER = 7 * 86400
-_owner = {"mtime": None, "data": {}}
+_owner = {"file": None, "data": {}}
 
 
 def owner_path():
@@ -192,12 +192,13 @@ def owner_path():
 def owner_all() -> dict:
     p = owner_path()
     try:
-        m = p.stat().st_mtime
+        st = p.stat()
     except FileNotFoundError:
         return {}
-    if m != _owner["mtime"]:
+    now = (st.st_mtime_ns, st.st_ino, st.st_size)      # (Windows' clock stands for 16 ms: two notes can share a time)
+    if now != _owner["file"]:
         _owner["data"] = json.loads(p.read_text(encoding="utf-8") or "{}")
-        _owner["mtime"] = m
+        _owner["file"] = now
     return _owner["data"]
 
 

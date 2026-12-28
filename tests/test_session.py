@@ -397,6 +397,15 @@ def test_session_deny_prints_the_rules_an_operator_folder_takes(tmp_path, monkey
     config.reload()
 
 
+def test_two_notes_written_in_one_tick_of_the_clock_are_both_kept(tmp_path):
+    from diane import policy
+    (tmp_path / "data").mkdir()
+    for n in range(1, 4):
+        policy.owner_set("lounge", f"note {n}")
+        os.utime(policy.owner_path(), (1_800_000_000, 1_800_000_000))
+        assert len(policy.owner_notes("lounge")) == n
+
+
 def test_a_note_with_an_end_is_read_until_then_and_by_a_look_at_what_was_before(tmp_path, monkeypatch):
     from diane import observer, policy, read
     (tmp_path / "data").mkdir()
