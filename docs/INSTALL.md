@@ -159,7 +159,7 @@ model at step 7:
 | provider | observer | operator | how it is paid | set up |
 |---|---|---|---|---|
 | `anthropic` (default) | Claude Haiku 5.5 | Claude Opus 5.5 | per token, from API credits | `ant auth login` (Anthropic's CLI), or `ANTHROPIC_API_KEY` |
-| `claude-code` | Claude Haiku 5.5 | Claude Opus 5.5 | a Claude subscription: its limits, shared with your other Claude use | Claude Code installed (`curl -fsSL https://claude.ai/install.sh \| bash`; on Windows `powershell -NoProfile -Command "irm https://claude.ai/install.ps1 \| iex"`, from cmd or PowerShell alike) and signed in by the owner on that machine; optional: an API `fallback` for when the subscription is near its limits |
+| `claude-code` | Claude Haiku 5.5 | Claude Opus 5.5 | a Claude subscription: its limits, shared with your other Claude use | Claude Code installed (`curl -fsSL https://claude.ai/install.sh \| bash`; on Windows `powershell -NoProfile -Command "irm https://claude.ai/install.ps1 \| iex"`, from cmd or PowerShell alike) and signed in by the owner on that machine (a Mac needs macOS 13 or newer for it); optional: an API `fallback` for when the subscription is near its limits |
 | `openai` with OpenAI | a vision model | a vision model | per token | `api_key_env = "OPENAI_API_KEY"`; newer models: `max_tokens_field = "max_completion_tokens"` |
 | `openai` with Gemini | a vision model | a vision model | per token | `base_url = "https://generativelanguage.googleapis.com/v1beta/openai/"`, `api_key_env = "GEMINI_API_KEY"` |
 | `openai` with a local server | e.g. `qwen2.5vl:7b` on Ollama | possible, slow for reviews | free, your GPU | `base_url = "http://localhost:11434/v1"` |

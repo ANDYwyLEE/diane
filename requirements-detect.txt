@@ -4,3 +4,5 @@ git+https://github.com/ultralytics/CLIP.git
 lap
 # voice messages in the chat ([chat] voice = "local"); audio is decoded by ffmpeg
 faster-whisper
+# this computer's own microphone ([listen] computer = true); Linux has its own programs for it
+sounddevice; sys_platform != "linux"

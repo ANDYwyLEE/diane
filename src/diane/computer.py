@@ -2,8 +2,8 @@
 
 `computer = true` in [listen], [listen.mics.NAME] or [speech.speakers.NAME] is the system's default device; a text is another
 one by (a part of) its name. Linux has its programs for both (PipeWire's, PulseAudio's, ALSA's: the first there is). On macOS
-and Windows the microphone is opened by tools/mic.py with PyAV, which venv-detect has through faster-whisper, and a sound is
-played by afplay or by Windows itself, on the default device alone."""
+and Windows the microphone is opened by tools/mic.py with PortAudio (venv-detect's sounddevice), and a sound is played by afplay
+or by Windows itself, on the default device alone."""
 from __future__ import annotations
 
 import shutil

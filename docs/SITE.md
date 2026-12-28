@@ -256,17 +256,18 @@ sound or only silence: both are said in the terminal and in the log, and the cam
 - Linux: PipeWire's, PulseAudio's or ALSA's programs are used, whichever is there. Another device is named as
   `pw-cli ls Node`, `pactl list short` or `arecord -L` name it. The service needs the sound of your own login, so it runs
   as a user unit (as the installation sets it up).
-- macOS: a window asks once whether Python may use the microphone. Until somebody allows it there, she hears only silence, and
-  says so in the log. It is found later in System Settings, Privacy & Security, Microphone. Started over ssh there may be no window:
-  start her from the Mac's own Terminal or as its service.
+- macOS: a window asks once whether the program Diane was started from may use the microphone: Python, Terminal, or
+  `sshd-keygen-wrapper` over ssh (a yes to that one is for every ssh login). Until somebody allows it there, she hears only
+  silence, and says so in the log. It is found later in System Settings, Privacy & Security, Microphone.
 - macOS and Windows: `venv-detect/bin/python tools/mic.py --list` (Windows: `venv-detect\Scripts\python`) names the
   microphones, and a part of the name is enough. Answers go to the default loudspeaker there: `computer = true`.
 
 Some more about it all:
 
-- **What it needs**: `venv-detect` (its faster-whisper writes the words down: two gigabytes of a graphics card, or
-  `[listen] model = "small"` on a processor), the chat's model, and a voice for each language she is to answer in. At the
-  first site an answer begins five to ten seconds after the question; the model's thinking is nearly all of it.
+- **What it needs**: `venv-detect`, whose faster-whisper writes the words down (for this alone, `pip install
+  faster-whisper sounddevice` in it is enough): two gigabytes of a graphics card, or `[listen] model = "small"` on a
+  processor; the chat's model; and a voice for each language she is to answer in. At the first site an answer begins five
+  to ten seconds after the question; the model's thinking is nearly all of it.
 - **Nothing else is kept.** Speech is written down on your machine alone, and what does not begin with her name is
   thrown away where it is written down: its words are in no log and no file, and no sound ever is. A question to her goes
   to the chat's model like a written one, and stays in `DATA/spoken.jsonl` with its answer for a month. The one sentence

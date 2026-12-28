@@ -67,19 +67,58 @@ def test_a_sound_through_this_computer(monkeypatch):
 
 
 def test_which_microphone_is_opened():
-    there = [(":0", "Built-in Microphone", False), (":1", "Bose Flex", True)]
-    assert mic.choose(there, "", "avfoundation") == ":default" and mic.choose(there, "built-in", "avfoundation") == ":0"
-    assert mic.choose(there, "", "dshow") == ":1" and mic.choose(there[:1], "", "dshow") == ":0"
+    there = [(0, "Built-in Microphone", False), (3, "Bose Flex", True)]
+    assert mic.choose(there, "") == 3 and mic.choose(there, "built-in") == 0 and mic.choose(there[:1], "") == 0
     with pytest.raises(SystemExit, match="there are: Built-in Microphone, Bose Flex"):
-        mic.choose(there, "desk", "avfoundation")
-    with pytest.raises(SystemExit, match="no microphone"):
-        mic.choose([], "", "dshow")
+        mic.choose(there, "desk")
+    with pytest.raises(SystemExit, match="has no microphone"):
+        mic.choose([], "Bose")
 
 
-def test_the_microphones_there_are(monkeypatch):
-    devices = [SimpleNamespace(name="0", description="Camera  [uid:1]", is_default=False, media_types=["video"]),
-               SimpleNamespace(name="0", description="Built-in Microphone  [uid:2]", is_default=False, media_types=["audio"])]
-    monkeypatch.setitem(sys.modules, "av", SimpleNamespace())
-    monkeypatch.setitem(sys.modules, "av.device", SimpleNamespace(enumerate_input_devices=lambda form: devices))
-    assert mic.microphones("avfoundation") == [(":0", "Built-in Microphone", False)]
-    assert mic.microphones("dshow") == [("audio=0", "Built-in Microphone", False)]
+class Sound:
+    """A made-up sounddevice: a microphone that ends after three pieces."""
+    PortAudioError = type("PortAudioError", (Exception,), {})
+
+    def __init__(self, devices, default):
+        self.devices, self.default, self.opened = devices, SimpleNamespace(device=(default, 0)), {}
+
+    def query_devices(self):
+        return [{"name": n, "max_input_channels": c, "hostapi": h} for n, c, h in self.devices]
+
+    def RawInputStream(self, **how):
+        self.opened, self.left = how, 3
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self, n):
+        self.left -= 1
+        if self.left < 0:
+            raise self.PortAudioError("the device is gone")
+        return memoryview(b"\x01\x02" * n), False
+
+
+def test_the_microphones_there_are():
+    sound = Sound([("Loudspeaker", 0, 0), ("Desk", 1, 0), ("Bose", 1, 0), ("Desk (again, another sound system)", 2, 1)], 2)
+    assert mic.microphones(sound) == [(1, "Desk", False), (2, "Bose", True)]
+    assert mic.microphones(Sound([("Desk", 1, 0)], -1)) == [(0, "Desk", False)] and mic.microphones(Sound([], -1)) == []
+
+
+def test_the_samples_that_are_written(monkeypatch, capsysbinary):
+    sound = Sound([("Desk", 1, 0)], 0)
+    monkeypatch.setitem(sys.modules, "sounddevice", sound)
+    monkeypatch.setattr(sys, "argv", ["mic.py"])
+    with pytest.raises(SystemExit, match="cannot be opened: the device is gone"):
+        mic.main()
+    assert capsysbinary.readouterr().out == b"\x01\x02" * mic.STEP * 3
+    assert sound.opened["samplerate"] == 16000 and sound.opened["channels"] == 1 and sound.opened["dtype"] == "int16"
+    monkeypatch.setattr(sys, "argv", ["mic.py", "--list"])
+    mic.main()
+    assert capsysbinary.readouterr().out.decode().split() == ["Desk", "(default)"]
+    monkeypatch.setitem(sys.modules, "sounddevice", None)
+    with pytest.raises(SystemExit, match="requirements-detect.txt"):
+        mic.main()
