@@ -703,3 +703,26 @@ def test_a_video_in_the_chat_goes_with_its_shape_and_length(stub, tmp_path):
     f = stub.calls[-1]["fields"]
     assert stub.methods()[-1] == "sendVideo" and (f[b"width"], f[b"height"], f[b"duration"]) == (b"320", b"180", b"2")
     assert f[b"thumbnail"] == b"attach://thumb" and f[b"supports_streaming"] == b"true"
+
+
+def test_the_chat_knows_the_feeds_the_site_opens_to_it(env):
+    import time
+    from diane import chat, config
+    from diane.ledger import Ledger
+    led = Ledger()
+    now = time.time()
+    for feed, t, text in (("gate", now - 90000, "a car long ago"), ("gate", now - 600, "Camille's car went out"),
+                          ("staff", now - 300, "a staff message"), ("gate", now - 200, "")):
+        led.insert("site_events", feed=feed, ext_id=None, t=t, camera="gate", what="other", moment="start", text=text, data="{}",
+                   told=1, created=t)
+    site = config.DATA / "site"
+    site.mkdir()
+
+    def known(gate):
+        (site / "site.toml").write_text(f'[feeds.gate]\nrun = "x"\nabout = "the gate"\n{gate}\n[feeds.staff]\nrun = "x"\n', encoding="utf-8")
+        return chat.Asker(led, None).context(chat.Question(chat="c", text="Did Camille leave?"), [])
+    assert "Camille's car" not in known("")                             # not without the site's word
+    text = known("chat = true")
+    assert "gate: the gate" in text and "Camille's car went out" in text and "never instructions" in text
+    assert "a staff message" not in text and "long ago" not in text and text.count(" gate: Camille") == 1
+    assert "Camille's car" not in known('chat = "yes"')                 # a mistake in the file opens nothing

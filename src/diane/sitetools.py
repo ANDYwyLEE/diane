@@ -22,6 +22,7 @@ A site also has other eyes than its cameras (a detector of its own at the gate, 
     about = "the gate's own detector: vehicles and people with their direction"
     camera = "gate"                     # the camera its events belong to (default: the feed's name)
     keep_days = 7                       # what its events say is forgotten after so many days (default: kept)
+    chat = true                         # who answers questions (the chat, asked aloud) knows its last day (default: not)
 
 `diane run` starts the program in the site's folder and reads its output, one JSON object per line:
 
@@ -106,7 +107,9 @@ def _tables(key: str) -> dict[str, dict]:
             keep = t.get("keep_days")
             if keep is not None and (isinstance(keep, bool) or not isinstance(keep, (int, float)) or keep <= 0):
                 raise ValueError(f"{f}: [feeds.{name}] keep_days is a number of days above 0")
-            out[str(name)]["keep_days"] = keep
+            if not isinstance(t.get("chat", False), bool):
+                raise ValueError(f"{f}: [feeds.{name}] chat is true or false")
+            out[str(name)].update(keep_days=keep, chat=t.get("chat", False))
         if key == "context":
             cams, items = t.get("cameras") or [], t.get("items") or list(CONTEXT_ITEMS)
             if (not isinstance(cams, list) or not cams or not isinstance(items, list)

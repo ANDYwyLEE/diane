@@ -296,6 +296,7 @@ run = ["python3", "gate_feed.py"]     # runs for as long as Diane runs; started 
 about = "the gate's own detector: vehicles and people with their direction"
 camera = "gate"                       # the camera its events belong to (default: the feed's name)
 keep_days = 7                         # what its events say is forgotten after so many days (default: kept)
+chat = true                           # who answers questions knows what it told in the last day (default: false)
 ```
 
 The program prints one JSON object per line: `{"text": "a car came in", "what": "vehicle", "t": 1766275200.5, "id":
@@ -306,6 +307,12 @@ newest event Diane holds from it.
 Each event is kept in the ledger and reaches the operator's agent at once as an item of kind `site_event`
 ([WAKE.md](WAKE.md)), under the agent's own rules of that camera (`diane quiet`, a pace, `diane expect`). `diane now`
 shows what the feeds told lately.
+
+Questions in the chat and aloud are answered by a model that sees the cameras and the episodes, not the feeds: "did
+Camille leave?" is then a car that left, whose nobody knows. `chat = true` gives it what this feed told in the last 24
+hours (the newest forty lines). Think of who may ask first: everybody in the chat's groups and in a room with a
+microphone. Anyone but the owner is told only who came or left and what happened at the site, not the other business in
+it, and nobody's name aloud; but that is a model's judgement, not a lock.
 
 **Give a feed that brings people's words or names a `keep_days`**: after it Diane empties the event's text and data in
 the ledger and deletes its item's file. Two places are not Diane's and keep what was told longer: the agent's own

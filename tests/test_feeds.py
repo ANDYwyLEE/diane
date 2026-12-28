@@ -76,7 +76,7 @@ if n >= 2:
 ''')
     feeds = sitetools.feeds()
     assert feeds == {"gate": {"run": [sys.executable, "-u", "feed.py"], "about": "the gate's own detector",
-                              "timeout": 30.0, "camera": "drive", "keep_days": None}}
+                              "timeout": 30.0, "camera": "drive", "keep_days": None, "chat": False}}
     got, stop = [], threading.Event()
     t = threading.Thread(target=sitetools.follow_feed, daemon=True, args=(
         "gate", feeds["gate"], stop, got.append, lambda: (got[-1]["t"], got[-1]["id"]) if got else (None, None),
