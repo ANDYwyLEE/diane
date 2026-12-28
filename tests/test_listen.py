@@ -83,7 +83,7 @@ def test_only_what_is_for_her_leaves_the_ears(tmp_path):
     for name, text in FAKE.items():
         (tmp_path / name).write_text(text, encoding="utf-8")
     said = ["the safe is behind the picture", "Diane", "who is at the gate?", "see you tomorrow then", "Diane, 고마워"]
-    mic = ("import sys\nfor _ in range(5):\n    sys.stdout.buffer.write(b'\\x10\\x20' * 8000 + bytes(32000))\n"
+    mic = ("import sys\nsys.stdout.buffer.write(bytes(352000))\nfor _ in range(5):\n    sys.stdout.buffer.write(b'\\x10\\x20' * 8000 + bytes(32000))\n"
            "sys.stderr.write('the camera ended the sound')")
     p = subprocess.Popen([sys.executable, str(ROOT / "tools" / "ears.py"), "--name", "Diane", "--mic",
                           "hall=" + json.dumps([sys.executable, "-c", mic])], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -98,7 +98,7 @@ def test_only_what_is_for_her_leaves_the_ears(tmp_path):
     over.cancel()
     p.stdin.close()                                         # Diane ended: so do they
     assert p.wait(10) == 0
-    assert [r.get("event") for r in rows] == [None, "hears", "passed", "called", "asked", "passed", "asked", "gone"]
+    assert [r.get("event") for r in rows] == [None, "hears", "silent", "passed", "called", "asked", "passed", "asked", "gone"]
     assert [r["text"] for r in rows if r.get("event") == "asked"] == ["who is at the gate?", "고마워"]
     everything = json.dumps(rows) + p.stderr.read()
     assert "safe" not in everything and "tomorrow" not in everything and rows[-1]["why"] == "the camera ended the sound"
@@ -249,7 +249,7 @@ def test_the_ears_command_and_the_settings(site, monkeypatch, caplog, capsys):
 
 def test_heard_from_the_command_line(site, monkeypatch, capsys):
     rows = [{"ready": True}, {"mic": "office", "event": "hears"}, {"mic": "office", "event": "passed", "seconds": 2.0},
-            {"mic": "office", "event": "gone", "why": "the camera ended the sound"}]
+            {"mic": "office", "event": "silent"}, {"mic": "office", "event": "gone", "why": "the camera ended the sound"}]
     code = f"import json, time\nfor r in json.loads({json.dumps(json.dumps(rows))}): print(json.dumps(r), flush=True)\ntime.sleep(60)"
     monkeypatch.setattr(listen.Listener, "command", lambda self: [sys.executable, "-c", code])
     monkeypatch.setattr(cli, "Ledger", lambda: None)
@@ -259,7 +259,7 @@ def test_heard_from_the_command_line(site, monkeypatch, capsys):
         cli.main()
     out = capsys.readouterr().out
     assert 'office hears: say "Diane, ..."' in out and "2.0 s of speech without the name, thrown away" in out
-    assert "office has no sound (tried again): the camera ended the sound" in out
+    assert "office has no sound (tried again): the camera ended the sound" in out and "nothing but silence" in out
 
 
 def test_the_model_is_told_that_others_hear_it(site, monkeypatch):

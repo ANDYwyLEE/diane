@@ -235,7 +235,8 @@ answer = ["desk", "owner"]
 
 `diane listen --try` hears them now, in the terminal, for five minutes: say her name and the question in one breath, or
 her name alone, wait for the two tones, and ask within ten seconds. `diane listen` alone shows the microphones and what
-was asked lately. The service hears them after its next start.
+was asked lately. The service hears them after its next start. A camera whose microphone is off (many come so) sends no
+sound or only silence: both are said in the terminal and in the log, and the camera's own settings switch it on.
 
 - **What it needs**: `venv-detect` (its faster-whisper writes the words down: two gigabytes of a graphics card, or
   `[listen] model = "small"` on a processor), the chat's model, and a voice for each language she is to answer in. At the

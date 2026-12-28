@@ -130,6 +130,9 @@ class Listener:
         elif what == "gone":
             log.warning("listen: %s has no sound (tried again): %s", mic, str(d.get("why"))[:200])
             self.tell(f"{mic} has no sound (tried again): {d.get('why')}")
+        elif what == "silent":
+            log.warning("listen: %s sends nothing but silence: its microphone is switched on in the camera's own settings", mic)
+            self.tell(f"{mic} sends nothing but silence: switch its microphone on in the camera's own settings")
         elif what == "passed":
             self.passed += 1
             self.tell(f"{mic}: {d['seconds']} s of speech without the name, thrown away")
