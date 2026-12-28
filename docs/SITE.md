@@ -249,8 +249,9 @@ sound or only silence: both are said in the terminal and in the log, and the cam
 - **What several microphones hear is answered once**, and while she speaks none of them hears.
 - **The law comes first.** A microphone that waits for a name still hears everybody. Many countries forbid for sound what
   they allow for pictures: in France a security camera in a place open to the public may not record sound, and people at
-  work may not be listened to all day. Name only rooms where everybody knows of it and agrees, your own office first; for
-  a reception, a dining room, a guest's room, ask the authority before (in France the CNIL), not after.
+  work may not be listened to all day. Name only rooms where everybody knows of it and agrees, your own office first. For
+  a reception or a dining room ask the authority before (in France the CNIL), not after. Never where people sleep, wash
+  or change, a guest's room first of all: no microphone there, and no camera either.
 
 ## The site's own tools, feeds and contexts
 
