@@ -218,7 +218,10 @@ def test_ears_that_end_are_started_again(site, monkeypatch):
 
 def test_the_ears_command_and_the_settings(site, monkeypatch, caplog, capsys):
     c = site.ear.command()
-    assert c[1].endswith("ears.py") and c[c.index("--mic") + 1].endswith('sara", "listen", "cam"]') and c.count("--name") == len(NAMES)
+    name, _, mic = c[c.index("--mic") + 1].partition("=")
+    mic = json.loads(mic)
+    assert c[1].endswith("ears.py") and name == "office" and c.count("--name") == len(NAMES)
+    assert os.path.splitext(os.path.basename(mic[0]))[0] == "sara" and mic[1:] == ["listen", "cam"]      # sara.bat on Windows
     speakers = config._speakers({"desk": {"command": ["play", "{file}"]}, "hall": {"camera": "hall-cam"}})
     mics = config._mics({"a": {"answer": "desk"}, "b": {"camera": "x", "command": ["y"]}, "c": {"command": ["arecord"], "language": "fr"},
                          "d": {"command": ["arecord"], "answer": ["desk", "owner", "nobody", "console"]}, "yard": {"camera": "yard-cam"}},
