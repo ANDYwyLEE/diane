@@ -8,6 +8,9 @@ import threading
 import time
 
 from . import asks, attention, config
+from .policy import overlap, parse_region
+
+STANDS = ("cat_or_dog",)     # the kinds for which a second look's answer holds for the looks after it (Ledger.decided)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
@@ -97,6 +100,7 @@ class Ledger:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA + asks.SCHEMA + attention.SCHEMA + SITE_EVENTS)
         for table, col in (("verdicts", "unverified"), ("detections", "tracks"), ("verdicts", "episode_id"),
+                           ("verdicts", "stands_under"),
                            ("detections", "best"), ("detections", "clip"), ("episodes", "media"),
                            ("incidents", "message"), ("episodes", "message")):                    # added later
             if col not in [r[1] for r in self.db.execute(f"PRAGMA table_info({table})")]:
@@ -176,12 +180,13 @@ class Ledger:
 
     def weighed(self, episode_id: int) -> list[dict]:
         """The episode's first looks, each with what it weighs by the last word on it: the operator's second look (a
-        first look it rejected weighs 0), or a label (diane label): one that says `wrong` weighs the severity it
-        names, else 0, unless it names another real kind. `nothing`: that word found nothing real; `word`: the label,
-        when it is the last."""
+        first look it rejected weighs 0; so weighs the one a look stands under, `decided`), or a label (diane label):
+        one that says `wrong` weighs the severity it names, else 0, unless it names another real kind. `nothing`: that
+        word found nothing real; `word`: the label, when it is the last."""
         out = []
-        for v in self.q("SELECT id, event_id, real, severity FROM verdicts WHERE episode_id=? ORDER BY id", (episode_id,)):
-            inc = self.second_look(v["id"])
+        for v in self.q("SELECT id, event_id, real, severity, stands_under FROM verdicts WHERE episode_id=? ORDER BY id",
+                        (episode_id,)):
+            inc = self.second_look(v["id"]) or (self.second_look(v["stands_under"]) if v["stands_under"] else None)
             lab = self.q("SELECT * FROM labels WHERE event_id=? ORDER BY created DESC, rowid DESC LIMIT 1",
                          (v["event_id"],)) if v["event_id"] else []
             lab = lab[0] if lab and (inc is None or lab[0]["created"] >= inc["created"]) else None
@@ -209,6 +214,22 @@ class Ledger:
         """The operator's second look at a first look, or None."""
         r = self.q("SELECT * FROM incidents WHERE verdict_id=? ORDER BY id DESC LIMIT 1", (verdict_id,))
         return r[0] if r else None
+
+    def decided(self, camera: str, v, region: str | None, since: float):
+        """The camera's last second look, when its answer holds for this first look too: the same pet, as many, at the
+        same place, found to matter little a while ago. A cat asleep on a sofa brought the operator three second looks
+        in 35 s; of the first site's 173 in eleven days 13 asked about a cat again within two hours, and each was
+        answered as the one before. Not for what may be another one of its kind (a person, a wild animal, a vehicle),
+        nor when this look is graver than that one was, or its observer unsure."""
+        if v.what not in STANDS or v.escalate or v.severity >= 3:
+            return None
+        r = self.q("SELECT i.*, v.what, v.count, v.region, v.severity AS first FROM incidents i JOIN verdicts v ON "
+                   "v.id=i.verdict_id WHERE i.camera=? ORDER BY i.id DESC LIMIT 1", (camera,))
+        if not r or r[0]["created"] <= since or not r[0]["confirmed"] or r[0]["severity"] > 1 or r[0]["notify_now"]:
+            return None
+        here, there = parse_region(region), parse_region(r[0]["region"])
+        same = (r[0]["what"], r[0]["count"]) == (v.what, v.count) and v.severity <= r[0]["first"]
+        return r[0] if same and here and there and overlap(here, there) > 0 else None
 
     def last_review(self, camera: str) -> float | None:
         return self.q("SELECT MAX(created) FROM reviews WHERE camera=?", (camera,))[0][0]

@@ -143,6 +143,7 @@ class Settings:
     verify_min_severity: int = 2            # first-look severity from which the operator looks again
     verify_per_camera_per_hour: int = 4
     verify_per_hour: int = 8                # all cameras together
+    decision_stands_min: float = 30.0       # a second look's "matters little" holds this long for the same pet there
     verify_min_confidence: float = 0.6      # below it a severity-2 first look is verified only with local evidence
     sara_changes: str = "propose"           # direct: the operator edits Sara's motion regions and restarts the
                                             # camera; propose: it only reports what it would change
@@ -495,7 +496,7 @@ SECTIONS = {
     "budget": {"usd_per_day": "budget_usd_per_day", "operator_share": "operator_share"},
     "operator": {k: k for k in ("review_every_hours", "review_min_events", "verify_min_severity",
                                   "verify_per_camera_per_hour", "verify_per_hour", "verify_min_confidence",
-                                  "sara_changes", "sara_change_min_hours")},
+                                  "decision_stands_min", "sara_changes", "sara_change_min_hours")},
     "watch": {k: k for k in ("cameras", "skip", "workers", "settle_seconds", "early_look_seconds",
                              "early_look_cameras", "glance_seconds", "night_lamps", "verdict_at_once", "ground", "camera_gone_after_s")},
     "vision": {"enabled": "vision", "python": "vision_python", "device": "vision_device", "conf": "vision_conf",

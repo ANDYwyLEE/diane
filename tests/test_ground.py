@@ -244,6 +244,7 @@ def test_a_ground_that_cannot_be_looked_at_is_said_once(monkeypatch, caplog):
     d.ground_watch("gate", d.s.ground["gate"])
     assert waits == [0, watch.GROUND_RETRY_S, watch.GROUND_RETRY_S, ground.EVERY_S, watch.GROUND_RETRY_S]
     assert sum("no look" in r.message for r in caplog.records) == 2
+    assert sum("looks again, after" in r.message for r in caplog.records) == 1
 
 
 def test_a_look_that_stood_in_line_is_no_slow_one(monkeypatch):

@@ -839,12 +839,15 @@ class Diane:
                 t0 = time.time()
                 try:
                     self.ground_look(cam, w, Path(d) / "now.jpg")
-                    wait, failed = w.wait(time.time() - t0 - self.vision.in_line()), None
+                    wait = w.wait(time.time() - t0 - self.vision.in_line())
+                    if failed is not None:
+                        log.info("ground %s: looks again, after %.0f s without one", cam, time.time() - failed)
+                    failed = None
                 except Exception as e:
                     if failed is None and not self.stop.is_set():      # said once, not every half minute
                         log.warning("ground %s: no look (%s); tried again every %.0f s", cam, str(e)[:160],
                                     GROUND_RETRY_S)
-                    wait, failed = GROUND_RETRY_S, e
+                    wait, failed = GROUND_RETRY_S, failed or t0
 
     def ground_look(self, cam: str, w: ground.Watch, path: Path) -> None:
         """One look: what begins to stand there is an event of the camera (its early look at once, and the rest of it
@@ -1199,8 +1202,13 @@ class Diane:
             v = self.completed(cam, answer, v, vid)
         asks = self.operator is not None or self.session_takes("second_looks")
         why = self.wants_verify(v, vis, g["region"]) if asks and (rose or not ep["verified"]) else None
-        if why and (v.severity >= 3 or (self.ledger.verifies_last_hour(cam) < self.s.verify_per_camera_per_hour
-                                        and self.ledger.verifies_last_hour() < self.s.verify_per_hour)):
+        done = self.ledger.decided(cam, v, g["region"], time.time() - self.s.decision_stands_min * 60) if why else None
+        if done:
+            self.ledger.update("verdicts", vid, stands_under=done["verdict_id"])
+            self.episodes.second_look(ep["id"])             # (it weighs what was decided, not what the observer said)
+            log.info("look %d %s: as decided at look %d, s%d", vid, cam, done["verdict_id"], done["severity"])
+        elif why and (v.severity >= 3 or (self.ledger.verifies_last_hour(cam) < self.s.verify_per_camera_per_hour
+                                          and self.ledger.verifies_last_hour() < self.s.verify_per_hour)):
             if getattr(self.session, "wants_episodes", False):
                 if len(self.wake_why) > 500:            # looks that never went (over the budget): forgotten
                     self.wake_why.pop(next(iter(self.wake_why)))

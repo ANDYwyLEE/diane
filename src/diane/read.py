@@ -290,6 +290,8 @@ def _look(r: dict, second: dict | None) -> dict:
            "pictures": pics}
     if r.get("unverified"):
         out["unverified"] = r["unverified"]
+    if r.get("stands_under"):                      # not asked about: the second look at that one holds for it
+        out["as_decided_at"] = int(r["stands_under"])
     if gone:
         out["pictures_gone"] = gone
     out["second_look"] = None if second is None else {

@@ -151,7 +151,9 @@ reported it). The first is the rule that made the wake;
 - **`second_look`**: a first look Diane wants checked (by the rules of the [README](../README.md#how-it-looks-at-an-event):
   severity 3, a sure severity 2, or local evidence; at most `verify_per_camera_per_hour` and `verify_per_hour`).
   Answer with `diane decide`. Another look of the same episode comes only when its severity rose; it names the
-  earlier wake in `update_of`.
+  earlier wake in `update_of`. Where you decided that a cat or dog matters little (severity 1 or 0), that holds for
+  `decision_stands_min` (30 minutes): as many of them at the same place are not asked about again, and weigh what you
+  said. A person, another animal, one more, or another place always comes.
 - **`decided_without_you`**: no `diane decide` came in time; `outcome` says what stands. Nothing is asked.
 - **`episode`**: an episode is over and weighs `wake_min_severity` or more, or is urgent, and the agent has not
   heard of it yet. Nothing is asked: tell it, or not.
