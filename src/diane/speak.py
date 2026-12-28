@@ -2,11 +2,12 @@
 
 The sound is made on this machine by a speech program (Piper in venv-speech, or any command of the site's that writes a
 sound file), and goes out through a loudspeaker the settings name: a camera's (`sara speak`), or any command that plays
-a file. What is said, and when, is an order of the owner: nothing here speaks by itself. Every sentence is kept in
-DATA/spoken.jsonl."""
+a file. What is said, and when, is an order of the owner: nothing here speaks by itself; an answer to somebody who called
+Diane by her name (src/diane/listen.py) is said where they stand. Every sentence is kept in DATA/spoken.jsonl for a month."""
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import tempfile
 import time
@@ -16,6 +17,7 @@ from . import config, sara
 
 MOST = 300                  # characters of one sentence or two: some twenty seconds
 MAKE_S, PLAY_S = 60, 120    # a speech program, a player that hang are ended
+KEEP_DAYS = 30              # what was said is kept so long
 
 
 class SpeakError(Exception):
@@ -100,27 +102,59 @@ def make(text: str, path: Path, language: str | None = None, name: str | None = 
     return lang, v
 
 
-def say(name: str, text: str, language: str | None = None) -> dict:
-    """Say it through that loudspeaker; returns when it was heard there."""
-    sp, most, t = speaker(name), config.current().speech_per_hour, time.time()
-    lately = [r for r in spoken(t - 3600) if r.get("speaker") == name and r.get("ok")]
-    if len(lately) >= most:
+def fit(text: str) -> str:
+    """As much of an answer as is said at once: its first sentences, within MOST."""
+    text = " ".join(text.split())
+    if len(text) <= MOST:
+        return text
+    ends = [m.end() for m in re.finditer(r"[.!?。…](?=\s)", text[:MOST + 1])]
+    return text[:ends[-1]] if ends else text[:MOST - 1].rsplit(" ", 1)[0] + "…"
+
+
+def play(name: str, path: Path) -> None:
+    """A sound file through that loudspeaker."""
+    sp = speaker(name)
+    if sp.get("camera"):
+        try:
+            sara.run(["speak", sp["camera"], str(path)], timeout=PLAY_S)
+        except sara.SaraError as e:
+            raise SpeakError(f"Sara: {e.message}") from None
+        except subprocess.TimeoutExpired:
+            raise SpeakError(f"Sara did not end within {PLAY_S} s") from None
+    else:
+        _run([part.replace("{file}", str(path)) for part in sp["command"]], PLAY_S, f"the player of {name}")
+
+
+def _forget(now: float) -> None:
+    """The rows older than KEEP_DAYS, out of the file (looked at when the first one is)."""
+    try:
+        with open(_log(), encoding="utf-8") as f:
+            first = json.loads(f.readline() or "{}").get("t", now)
+    except (OSError, ValueError, AttributeError):
+        return
+    if first < now - (KEEP_DAYS + 1) * 86400:
+        rows = spoken(now - KEEP_DAYS * 86400)
+        tmp = _log().with_suffix(".tmp")
+        tmp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+        tmp.replace(_log())
+
+
+def say(name: str, text: str, language: str | None = None, answers: dict | None = None) -> dict:
+    """Say it through that loudspeaker; returns when it was heard there. answers: the question it answers ({"mic", "asked"},
+    src/diane/listen.py): kept with it, and not counted among the sentences of the hour (the microphone has its own limit)."""
+    most, t = config.current().speech_per_hour, time.time()
+    speaker(name)
+    _forget(t)
+    lately = [r for r in spoken(t - 3600) if r.get("speaker") == name and r.get("ok") and not r.get("mic")]
+    if len(lately) >= most and not answers:
         raise SpeakError(f"{name} has spoken {len(lately)} times within the hour ([speech] per_hour = {most})")
-    row = {"t": round(t, 1), "speaker": name, "text": " ".join(text.split())}
+    row = {"t": round(t, 1), "speaker": name, "text": " ".join(text.split()), **(answers or {})}
     try:
         with tempfile.TemporaryDirectory(prefix="diane-speak-") as d:
             path = Path(d) / "words.wav"
             row["language"], row["voice"] = make(text, path, language, name)
             row["began"] = round(time.time(), 1)
-            if sp.get("camera"):
-                try:
-                    sara.run(["speak", sp["camera"], str(path)], timeout=PLAY_S)
-                except sara.SaraError as e:
-                    raise SpeakError(f"Sara: {e.message}") from None
-                except subprocess.TimeoutExpired:
-                    raise SpeakError(f"Sara did not end within {PLAY_S} s") from None
-            else:
-                _run([part.replace("{file}", str(path)) for part in sp["command"]], PLAY_S, f"the player of {name}")
+            play(name, path)
         row["ok"], row["ended"] = True, round(time.time(), 1)
     except SpeakError as e:
         row["ok"], row["why"] = False, str(e)

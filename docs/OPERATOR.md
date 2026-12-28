@@ -59,6 +59,8 @@ either one. The owner talks to Diane in Telegram. What reaches it:
 - `[Telegram - NAME] ...` (a private chat), `[Telegram - NAME @CHANNEL, mention=y|n] ...` (a group: every message
   of Diane's groups, addressed or overheard): the session answers with `diane say`. Telegram shows "typing..."
   until the answer goes out.
+- `[Aloud - ROOM] ...`: somebody in that room called her name and was answered at once by the chat's model
+  ([SITE.md](SITE.md#asked-aloud)): to know, nothing to do.
 - `[Diane] ...` (the watcher), `[Developer] ...` (Diane's developer, when one works on the same machine),
   `[Terminal] ...` (a line someone on the machine sent with `diane session send` without a label of its own: the
   installing agent's handover, the owner at a terminal).

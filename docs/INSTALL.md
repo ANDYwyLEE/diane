@@ -434,7 +434,7 @@ program and its generic defaults; your site lives in Diane's data folder (`DATA/
 | `DATA/session/` | the operator's session: its notes, journal and settings | no |
 | `DATA/site/` | the site's own tools and feeds (`site.toml`), unless `[site] tools` names another folder | no |
 | `DATA/chat*`, `DATA/notify-sent.jsonl`, `DATA/alerts.jsonl`, `DATA/quota.json`, `DATA/cameras-played.json` | the chat's state, sent messages' references, alerts, the subscription's state, the cameras that played at the watcher's last look | no |
-| `DATA/wakes.jsonl`, `DATA/site-tools.jsonl`, `DATA/spoken.jsonl` | what was handed to the operator's agent, each run of a site's tool, what was said aloud | no |
+| `DATA/wakes.jsonl`, `DATA/site-tools.jsonl`, `DATA/spoken.jsonl` | what was handed to the operator's agent, each run of a site's tool, what was said aloud and what was asked (a month) | no |
 | `DATA/voices/` | the speech program's voices | no |
 | `~/.config/diane/` (chmod 600) | the bot's token, chat ids, owners, the people list; `backups/`: the copy of Sara's `cameras.ini` Diane keeps before each change it makes (camera passwords: 0600 in a 0700 folder) | no |
 | Sara's `cameras.ini` | the cameras and their addresses: Sara's file; Diane edits only motion regions, with your leave | no |

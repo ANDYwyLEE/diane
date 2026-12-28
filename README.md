@@ -58,7 +58,8 @@ so is the inset, enlarged because they are small in the picture.*
 - **Doors and gates, open or shut**: read once a minute in the camera's picture, without a model or a cost, and told
   when one has stood open for longer than you like.
 - **A voice**, where the owner orders one: a sentence said aloud through a camera or any loudspeaker, made on your
-  machine.
+  machine. **And an ear**, where you name a microphone: "Diane, is the gate open?" is answered aloud, or in the chat; what
+  does not begin with her name is thrown away unread ([asked aloud](docs/SITE.md#asked-aloud)).
 - **Answers for your other agents**: what she found stands on the cameras' timeline in Sara, and `diane mcp` gives it to
   any agent that asks ([below](#your-own-agent)).
 
@@ -209,7 +210,7 @@ diane note lounge "A party tonight, about thirty guests." --until 02:00
 | `rules`, `case LOOK`, `decide LOOK ...` | how a second look is weighed here; a look with its pictures; the decision |
 | `say --to WHO TEXT`, `send [--channel NAME] TEXT`, `end EPISODE ...`, `morning --say TEXT` | an answer or a message; whether an episode's end is told; the morning summary in her words |
 | `hear`, `quiet`, `expect`, `remind` | what reaches her, from one situation to the next |
-| `speak SPEAKER TEXT`, `site [NAME ...]` | a sentence said aloud; the site's own tools |
+| `speak SPEAKER TEXT`, `listen [--try]`, `site [NAME ...]` | a sentence said aloud; who is heard, and what was asked; the site's own tools |
 | `dev TEXT` | a word to Diane's developer |
 
 **To set up and run**

@@ -221,6 +221,19 @@ class Settings:
     speech_per_hour: int = 20               # sentences through one loudspeaker within an hour, at most
     speakers: dict = field(default_factory=dict)          # [speech.speakers.NAME]: {"camera": ID} (`sara speak`) or
                                             # {"command": [..., "{file}"]}, "about" (where it is heard), "language"
+    # [listen]: Diane is asked aloud (src/diane/listen.py); off until a microphone is named
+    listen_cameras: list[str] = field(default_factory=list)     # the cameras whose microphones are heard (`sara listen`)
+    listen_answer: list[str] = field(default_factory=lambda: ["here"])  # where an answer goes, one or several: "here" (the
+                                            # camera that heard it, where it can speak), a name of [speech.speakers], a name
+                                            # of [[notify.channels]] (in writing), "console" (the service's log)
+    mics: dict = field(default_factory=dict)              # [listen.mics.NAME]: a microphone with words of its own: {"camera":
+                                            # ID} or {"command": [...]} (plain samples: 16-bit, mono, 16000 a second),
+                                            # "answer", "about" (which room), "language" (empty: detected)
+    listen_names: list[str] = field(default_factory=lambda: ["Diane", "Diana", "Dian", "다이안", "다이앤", "디안"])
+                                            # what she is called, in every way the speech model may write it
+    listen_per_hour: int = 30               # questions of one microphone answered within an hour, at most
+    listen_model: str = "large-v3-turbo"    # a faster-whisper model (small: for a computer without a graphics card)
+    listen_device: str = ""                 # empty: [vision] device
     # Diane's session (src/diane/session.py): one lasting Claude Code session that takes the second looks and the chat
     session: bool = False                   # off: the one-shot questions only
     session_folder: str = field(default_factory=lambda: str(session_default()))   # its CLAUDE.md, journal, Claude Code settings and the
@@ -314,6 +327,12 @@ class Settings:
         s.ground = _ground(s.ground)
         s.keep_media_days_by_camera = _days_by_camera(s.keep_media_days_by_camera)
         s.speakers = _speakers(s.speakers)
+        s.mics = _mics(s.mics, s.listen_cameras, s.listen_answer, s.speakers,
+                       [str(c.get("name")) for c in (s.notify or {}).get("channels") or [] if isinstance(c, dict)])
+        s.listen_names = [str(n).strip() for n in s.listen_names if str(n).strip()] if isinstance(s.listen_names, list) else []
+        if s.mics and not s.listen_names:
+            log.warning("settings: [listen] names is empty: nothing would be for her (no microphone is heard)")
+            s.mics = {}
         s.speech_voices = {str(k): str(v) for k, v in s.speech_voices.items()} if isinstance(s.speech_voices, dict) else {}
         return s
 
@@ -462,6 +481,41 @@ def _speakers(raw) -> dict:
     return out
 
 
+def _mics(raw, cameras, answer, speakers: dict, channels: list[str]) -> dict:
+    """The microphones as {NAME: {"camera" or "command", "answer": [...], "about", "language"}}: those of [listen] cameras by
+    their ids, and [listen.mics.NAME]. "here" becomes the loudspeaker of the microphone's camera (added to the speakers where
+    none is named for it). One without a sound, with two, or whose answers would go nowhere is left out with a line."""
+    out, raw = {}, dict(raw) if isinstance(raw, dict) else {}
+    own = {m.get("camera") for m in raw.values() if isinstance(m, dict)}
+    for cam in [cameras] if isinstance(cameras, str) else cameras or []:
+        if cam not in own:
+            raw.setdefault(str(cam), {"camera": str(cam)})
+    for name, m in raw.items():
+        m = m if isinstance(m, dict) else {}
+        camera, command = m.get("camera"), m.get("command")
+        if bool(camera) == bool(command) or (command and not isinstance(command, list)):
+            log.warning("settings: [listen.mics.%s] needs either camera = ID or command = [\"program\", ...] (left out)", name)
+            continue
+        to, about, ways = m.get("answer", answer), str(m.get("about") or ""), []
+        for way in [to] if isinstance(to, str) else to or []:
+            if way == "here" and camera:
+                way = next((n for n, sp in speakers.items() if sp.get("camera") == camera), None)
+                if way is None:
+                    way = str(name) if name not in speakers else f"{name}-camera"
+                    speakers[way] = {"camera": str(camera), "about": about, "language": str(m.get("language") or "")}
+            if way in speakers or way in channels or way == "console":
+                ways += [way] if way not in ways else []
+            else:
+                log.warning("settings: [listen] the answers of %s cannot go to %r: no name of [speech.speakers] or of "
+                            "[[notify.channels]], nor here (a camera's) or console", name, way)
+        if not ways:
+            log.warning("settings: [listen] %s has nowhere to answer: it is not heard", name)
+            continue
+        out[str(name)] = {"answer": ways, "about": about, "language": str(m.get("language") or ""),
+                          **({"camera": str(camera)} if camera else {"command": [str(part) for part in command]})}
+    return out
+
+
 def _days_by_camera(raw) -> dict:
     """[media] keep_media_days_by_camera as {camera: days}; what is no number of days is left out with a line, and
     that camera's media are kept as long as the others' (0: never deleted, as with keep_media_days)."""
@@ -513,6 +567,8 @@ SECTIONS = {
              "voice_api_key_env": "voice_api_key_env"},
     "speech": {"voices": "speech_voices", "python": "speech_python", "command": "speech_command",
                "per_hour": "speech_per_hour", "speakers": "speakers"},
+    "listen": {"cameras": "listen_cameras", "answer": "listen_answer", "names": "listen_names", "per_hour": "listen_per_hour", "model": "listen_model", "device": "listen_device",
+               "mics": "mics"},
     "session": {"enabled": "session", "folder": "session_folder", "command": "session_command",
                 "model": "session_model", "effort": "session_effort", "routes": "session_routes",
                 "answer_seconds": "session_answer_s", "urgent_answer_seconds": "session_urgent_answer_s",

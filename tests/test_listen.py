@@ -1,0 +1,296 @@
+"""Diane is asked aloud: tools/ears.py (made-up speech models: what is not for her never leaves it) and src/diane/listen.py (made-up
+ears, a chat model that gives what it is told, a speech program and a player that note what they were given)."""
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from diane import chat, cli, config, listen, speak
+from test_speak import VOICE
+
+ROOT = Path(__file__).parent.parent
+spec = importlib.util.spec_from_file_location("ears", ROOT / "tools" / "ears.py")
+ears = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ears)
+
+NAMES = config.Settings().listen_names
+
+
+@pytest.mark.parametrize("text,words", [
+    ("Diane, is the gate open?", "is the gate open?"), ("Hey Diane, what time is it?", "what time is it?"),
+    ("bonjour diane il est quelle heure", "il est quelle heure"), ("Diané, tu es là ?", "tu es là ?"),
+    ("다이안, 지금 대문에 누가 있어?", "지금 대문에 누가 있어?"), ("다이안아 뒤뜰은 어때?", "뒤뜰은 어때?"),
+    ("헤이 다이안지금 몇 시야", "지금 몇 시야"), ("Diane.", ""), ("다이안, 다이안, 다이안", ""),
+    ("Diane! Diane, who is there?", "who is there?"), ("Diane, is Diana there?", "is Diana there?"),
+    ("The dining room is open until ten.", None), ("Dianella is a plant", None), ("", None),
+    ("I told you yesterday that Diane was here", None), ("Il y a du monde ce soir", None)])
+def test_what_is_for_her(text, words):
+    assert ears.called(text, NAMES) == words
+
+
+def test_pieces_of_speech_and_none_while_she_speaks():
+    def speech(x):                                          # speech: where the samples are not zero
+        at = np.flatnonzero(x)
+        return [(int(at[0]), int(at[-1]) + 1)] if len(at) else []
+    took = []
+    mic = ears.Mic("hall", speech, lambda name, piece, ended: took.append((name, round(len(piece) / 16000, 2), ended)))
+    quiet, loud = np.zeros(4000, "<i2").tobytes(), np.full(4000, 900, "<i2").tobytes()
+
+    def hear(*steps, at=100.0):
+        for i, raw in enumerate(steps):
+            mic.hear(raw, at + 0.25 * (i + 1))
+    hear(quiet, quiet, quiet, loud, loud, loud, loud, quiet, quiet, quiet)
+    assert took == [("hall", 1.0, 101.75)] and len(mic.buf) <= 8000
+    mic.set_deaf(True, 200)
+    hear(loud, loud, quiet, quiet, quiet)
+    mic.set_deaf(False, 210)
+    hear(quiet, quiet)
+    assert len(took) == 1
+    hear(*[loud] * 90)                                      # a radio: cut, not kept for ever
+    assert len(took) == 2 and took[1][1] <= ears.LONGEST_S + 0.5
+    mic.wait_until = 1.0
+    mic.set_deaf(False, 300, wait=True)                     # her sign after the name alone: the question comes now
+    assert mic.wait_until == 300 + ears.WAIT_S
+    mic.set_deaf(False, 305)                                # answered (another microphone gave the question)
+    assert mic.wait_until == 0
+
+
+FAKE = {"ctranslate2.py": "def get_cuda_device_count(): return 0\n",
+        "faster_whisper/__init__.py": """import json, os
+from types import SimpleNamespace as N
+class WhisperModel:
+    def __init__(self, *a, **k): self.said = json.loads(os.environ["SAID"])
+    def transcribe(self, x, **k): return [N(text=self.said.pop(0))], N(language="en", language_probability=0.9)
+""",
+        "faster_whisper/vad.py": """import numpy as np
+class VadOptions:
+    def __init__(self, **k): pass
+def get_speech_timestamps(x, options):
+    at = np.flatnonzero(x)
+    return [{"start": int(at[0]), "end": int(at[-1]) + 1}] if len(at) else []
+"""}
+
+
+def test_only_what_is_for_her_leaves_the_ears(tmp_path):
+    (tmp_path / "faster_whisper").mkdir()
+    for name, text in FAKE.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    said = ["the safe is behind the picture", "Diane", "who is at the gate?", "see you tomorrow then", "Diane, 고마워"]
+    mic = ("import sys\nfor _ in range(5):\n    sys.stdout.buffer.write(b'\\x10\\x20' * 8000 + bytes(32000))\n"
+           "sys.stderr.write('the camera ended the sound')")
+    p = subprocess.Popen([sys.executable, str(ROOT / "tools" / "ears.py"), "--name", "Diane", "--mic",
+                          "hall=" + json.dumps([sys.executable, "-c", mic])], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                         env={**os.environ, "PYTHONPATH": str(tmp_path), "SAID": json.dumps(said), "PYTHONIOENCODING": "ascii"})
+    rows, over = [], threading.Timer(30, p.kill)
+    over.start()
+    for line in p.stdout:
+        rows.append(json.loads(line))
+        if rows[-1].get("event") == "gone":
+            break
+    over.cancel()
+    p.stdin.close()                                         # Diane ended: so do they
+    assert p.wait(10) == 0
+    assert [r.get("event") for r in rows] == [None, "hears", "passed", "called", "asked", "passed", "asked", "gone"]
+    assert [r["text"] for r in rows if r.get("event") == "asked"] == ["who is at the gate?", "고마워"]
+    everything = json.dumps(rows) + p.stderr.read()
+    assert "safe" not in everything and "tomorrow" not in everything and rows[-1]["why"] == "the camera ended the sound"
+
+
+@pytest.fixture
+def site(tmp_path, monkeypatch):
+    (tmp_path / "voice.py").write_text(VOICE, encoding="utf-8")
+    (tmp_path / "player.py").write_text("import os, sys; open(sys.argv[2], 'a').write(os.path.basename(sys.argv[1]) + '\\n')")
+    made, played, asked, lines = tmp_path / "made", tmp_path / "played", [], []
+    speakers = config._speakers({"office": {"command": [sys.executable, str(tmp_path / "player.py"), "{file}", str(played)]}})
+    s = config.Settings(
+        language="en", speech_voices={"en": "en_GB-one", "ko": "ko_KR-two"}, speech_per_hour=1, listen_per_hour=3,
+        speech_command=[sys.executable, str(tmp_path / "voice.py"), "{voice}", "{file}", str(made)], speakers=speakers,
+        mics=config._mics({"office": {"about": "the owner's office", "camera": "cam"}}, ["cam", "yard"], ["office"], speakers, []))
+    monkeypatch.setattr(config, "_current", [s])
+    monkeypatch.setattr(listen, "ENDED_S", 0)
+
+    def answer(q, history):
+        asked.append((q, history))
+        if "break" in q.text:
+            raise RuntimeError("no model")
+        return chat.Out("Nobody is there. " + "The road is empty. " * 30, photos=[("gate.jpg", "", {})], cost=0.01)
+    sent = []
+    ear = listen.Listener(SimpleNamespace(answer=answer), SimpleNamespace(send_to=lambda to, item: sent.append((to, item)) or "sent"),
+                          SimpleNamespace(submit=lines.append))
+    monkeypatch.setattr(ear, "deaf", lambda on, wait=False: lines.append((on, wait)))
+    yield SimpleNamespace(ear=ear, s=s, asked=asked, lines=lines, sent=sent, made=lambda: made.read_text(encoding="utf-8").splitlines(),
+                          played=lambda: played.read_text().split() if played.exists() else [], folder=tmp_path)
+    ear.close()
+    assert not ear.folder.exists()
+
+
+def ask(text="who is at the gate?", ago=1.0, event="asked", **kw):
+    return {"mic": "office", "event": event, "text": text, "language": "en", "probability": 0.9, "ended": time.time() - ago, **kw}
+
+
+def test_a_question_is_answered_where_it_was_asked(site):
+    site.ear.answer(ask())
+    q, history = site.asked[0]
+    assert q.aloud == "the owner's office" and not q.owner and q.language == "en" and history == []
+    voice, _, said = site.made()[0].partition("|")
+    assert voice == "en_GB-one" and said.startswith("Nobody is there.") and len(said) <= speak.MOST and said.endswith("empty.")
+    assert site.played() == ["sign.wav", "words.wav"]
+    row = speak.spoken()[0]
+    assert row["mic"] == "office" and row["asked"] == "who is at the gate?" and row["ok"]
+    assert [x for x in site.lines if isinstance(x, tuple)] == [(True, False), (False, False)] * 2      # deaf: her sign, her words
+    assert q.spoken and not site.sent
+    assert site.lines[-1].startswith("[Aloud - office] somebody there asked: «who is at the gate?»")
+    site.ear.answer(ask("대문은?", language="ko"))
+    assert site.made()[-1].startswith("ko_KR-two|") and len(site.asked[1][1]) == 2         # (what was said before)
+    site.ear.answer(ask("et alors ?", language="fr"))                    # no voice for it: the site's
+    assert site.asked[2][0].language == "en"
+    site.ear.answer(ask())                                               # the limit of the hour
+    assert len(site.asked) == 3
+    speak.say("office", "The owner's order is not counted with the answers.")
+
+
+def test_the_name_alone_and_a_question_too_old(site):
+    site.ear.answer(ask("", event="called"))
+    assert site.played() == ["sign.wav"] and not site.asked and site.lines[-1] == (False, True)
+    site.ear.answer(ask(ago=60))
+    assert not site.asked and site.played() == ["sign.wav"]
+
+
+def test_the_places_an_answer_goes_to(site, caplog):
+    office = site.s.mics["office"]
+    office["answer"] = ["owner"]                                         # in writing alone: whole, with the picture, no voice
+    site.ear.answer(ask(language="fr"))
+    (to, item), q = site.sent[0], site.asked[0][0]
+    assert to == "owner" and item.picture == "gate.jpg" and len(item.title) > speak.MOST and "«who is at the gate?»" in item.title
+    assert not q.spoken and q.aloud and q.language == "fr" and not site.played()
+    office["answer"] = ["gone", "office", "owner", "console"]
+    site.s.speakers["gone"] = {"command": ["no-such-player", "{file}"], "about": "", "language": ""}
+    caplog.set_level("INFO")
+    site.ear.answer(ask())
+    assert "words.wav" in site.played() and len(site.sent) == 2 and "Diane: «Nobody is there." in caplog.text
+    assert "through gone: the player of gone: no-such-player is not there" in caplog.text
+    assert "(owner, console, office)" in site.lines[-1]
+
+
+def test_what_two_microphones_hear_is_answered_once(site):
+    now = time.time()
+
+    def event(mic, text="", ended=0.0, event="asked"):
+        site.ear.event({"mic": mic, "event": event, "text": text, "language": "en", "probability": 0.9, "ended": now + ended})
+        return site.ear.asked.qsize()
+    assert event("office", "who is at the gate?") == 1 and event("yard", "Who's at the gate?", 0.8) == 1
+    assert event("yard", "is the pond quiet?", 1.0) == 2                 # somebody else, somewhere else
+    assert event("office", "who is at the gate?", 9.0) == 3              # asked again
+    site.ear.asked.get()
+    assert event("office", ended=20, event="called") == 3
+    site.ear.asked.get()
+    assert event("yard", ended=20.5, event="called") == 2
+
+
+def test_a_model_that_gives_nothing_is_told_aloud(site):
+    site.ear.answer(ask("break"))
+    assert "went wrong" in site.made()[0]
+
+
+def test_ears_that_end_are_started_again(site, monkeypatch):
+    rows = [{"ready": True}, {"mic": "office", "event": "hears"}, {"mic": "office", "event": "passed", "seconds": 2.0}, ask()]
+    code = f"import json\nfor r in json.loads({json.dumps(json.dumps(rows))}): print(json.dumps(r), flush=True)"
+    monkeypatch.setattr(site.ear, "command", lambda: [sys.executable, "-c", code])
+    monkeypatch.setattr(listen, "AGAIN_S", (0.05, 0.05, 0.05, 0.05))
+    t = threading.Thread(target=site.ear.run, daemon=True)
+    t.start()
+    end = time.time() + 20
+    while time.time() < end and (len(site.asked) < 2 or site.ear.passed < 2):
+        time.sleep(0.05)
+    site.ear.close()
+    t.join(10)
+    site.ear.worker.join(20)
+    assert not t.is_alive() and not site.ear.worker.is_alive() and len(site.asked) >= 2 and site.ear.passed >= 2
+
+
+def test_the_ears_command_and_the_settings(site, monkeypatch, caplog, capsys):
+    c = site.ear.command()
+    assert c[1].endswith("ears.py") and c[c.index("--mic") + 1].endswith('sara", "listen", "cam"]') and c.count("--name") == len(NAMES)
+    speakers = config._speakers({"desk": {"command": ["play", "{file}"]}, "hall": {"camera": "hall-cam"}})
+    mics = config._mics({"a": {"answer": "desk"}, "b": {"camera": "x", "command": ["y"]}, "c": {"command": ["arecord"], "language": "fr"},
+                         "d": {"command": ["arecord"], "answer": ["desk", "owner", "nobody", "console"]}, "yard": {"camera": "yard-cam"}},
+                        ["yard-cam", "hall-cam", "pond"], ["here"], speakers, ["owner"])
+    assert mics == {"d": {"command": ["arecord"], "answer": ["desk", "owner", "console"], "about": "", "language": ""},
+                    "yard": {"camera": "yard-cam", "answer": ["yard"], "about": "", "language": ""},
+                    "hall-cam": {"camera": "hall-cam", "answer": ["hall"], "about": "", "language": ""},
+                    "pond": {"camera": "pond", "answer": ["pond"], "about": "", "language": ""}}
+    assert speakers["yard"]["camera"] == "yard-cam" and speakers["pond"]["camera"] == "pond" and len(speakers) == 4
+    for line in ("[listen.mics.a] needs either", "[listen.mics.b] needs either", "c cannot go to 'here'", "c has nowhere to answer",
+                 "d cannot go to 'nobody'"):
+        assert line in caplog.text
+    config.DATA.mkdir(parents=True, exist_ok=True)
+    (config.DATA / "diane.toml").write_text(
+        '[speech]\nvoices = {en = "x"}\n[speech.speakers.hall]\ncamera = "hall"\n[listen]\ncameras = ["hall", "yard"]\n'
+        'answer = ["hall", "owner"]\nnames = ["Nora"]\nper_hour = 5\n[notify]\n[[notify.channels]]\nname = "owner"\ntype = "command"\n'
+        'command = ["true"]\n', encoding="utf-8")
+    s = config.Settings.load()
+    assert {n: m["answer"] for n, m in s.mics.items()} == {"hall": ["hall", "owner"], "yard": ["hall", "owner"]}
+    assert s.listen_names == ["Nora"] and s.listen_per_hour == 5
+    assert config.Settings().mics == {}                                  # off until a microphone is named
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(sys, "argv", ["diane", "listen"])
+        cli.main()
+    out = capsys.readouterr().out
+    assert "office: the owner's office (camera cam); the answers go to office" in out and "called: Diane" in out
+
+
+def test_heard_from_the_command_line(site, monkeypatch, capsys):
+    rows = [{"ready": True}, {"mic": "office", "event": "hears"}, {"mic": "office", "event": "passed", "seconds": 2.0},
+            {"mic": "office", "event": "gone", "why": "the camera ended the sound"}]
+    code = f"import json, time\nfor r in json.loads({json.dumps(json.dumps(rows))}): print(json.dumps(r), flush=True)\ntime.sleep(60)"
+    monkeypatch.setattr(listen.Listener, "command", lambda self: [sys.executable, "-c", code])
+    monkeypatch.setattr(cli, "Ledger", lambda: None)
+    monkeypatch.setattr("diane.llm.Model", lambda cfg: None)
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(sys, "argv", ["diane", "listen", "--try", "0.05"])
+        cli.main()
+    out = capsys.readouterr().out
+    assert 'office hears: say "Diane, ..."' in out and "2.0 s of speech without the name, thrown away" in out
+    assert "office has no sound (tried again): the camera ended the sound" in out
+
+
+def test_the_model_is_told_that_others_hear_it(site, monkeypatch):
+    seen = {}
+    a = chat.Asker.__new__(chat.Asker)
+    a.s, a.model, a.vision, a.translator = site.s, object(), None, None
+    monkeypatch.setattr(a, "spent_today", lambda: 0.0, raising=False)
+    monkeypatch.setattr(a, "context", lambda q, h: "", raising=False)
+    monkeypatch.setattr(a, "cameras", lambda: {}, raising=False)
+    plan = chat.ChatPlan(reply="Nobody.", look_now=[], needs_pictures=False, show_episodes=[4], clips=[], corrections=[
+        chat.Correction(episode=4, verdict="wrong", note_camera="", note="")])
+    monkeypatch.setattr(a, "_ask", lambda system, content, schema: seen.update(system=system) or
+                        SimpleNamespace(parsed=plan, cost=0.0), raising=False)
+    out = a.answer(chat.Question(chat="aloud:office", text="x", aloud="the owner's office", spoken=True))
+    assert out.text == "Nobody." and not out.photos and not out.videos and not out.episodes      # nothing shown, nothing corrected
+    assert "said aloud (the owner's office)" in seen["system"] and "nobody's name" in seen["system"]
+    a.answer(chat.Question(chat="aloud:office", text="x", aloud="the owner's office"))
+    assert "said aloud" in seen["system"] and "nobody's name" not in seen["system"]         # (in writing, to the owner's channel)
+
+
+def test_what_was_said_is_kept_for_a_month(site):
+    old, new = time.time() - 40 * 86400, time.time() - 86400
+    log = config.DATA / "spoken.jsonl"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("".join(json.dumps({"t": t, "speaker": "office", "text": "x", "ok": True}) + "\n" for t in (old, new)), encoding="utf-8")
+    speak.say("office", "Good evening.")
+    assert [round(r["t"]) for r in speak.spoken()][0] == round(new) and len(speak.spoken()) == 2
+
+
+def test_as_much_as_is_said_at_once():
+    assert speak.fit("One. Two.") == "One. Two."
+    long = "A sentence of some length. " * 20
+    assert speak.fit(long).endswith("length.") and len(speak.fit(long)) <= speak.MOST
+    assert speak.fit("word " * 100).endswith("word…") and len(speak.fit("word " * 100)) <= speak.MOST

@@ -1031,6 +1031,45 @@ def cmd_states(a) -> None:
         sys.exit(why)
 
 
+def cmd_listen(a) -> None:
+    """The microphones that hear Diane's name (src/diane/listen.py); --try: they are heard now, here, for some minutes."""
+    import threading
+    from diane import chat, listen, llm, notify, speak
+    from diane.watch import no_model
+    s = config.current()
+    if a.try_ is None:
+        last = [r for r in speak.spoken(time.time() - 7 * 86400) if r.get("mic")][-10:]
+        if a.json:
+            return _print_json({"ok": True, "mics": s.mics, "names": s.listen_names, "answered": last})
+        for name, m in s.mics.items():
+            print(f"{name}: {m['about'] or 'no word on which room'} ({'camera ' + m['camera'] if m.get('camera') else m['command'][0]}"
+                  f"); the answers go to {', '.join(m['answer'])}")
+        if not s.mics:
+            print("no microphone is set ([listen] cameras in the settings: docs/SITE.md, Asked aloud): Diane hears nothing")
+        print("called: " + ", ".join(s.listen_names))
+        for r in last:
+            print(f"{time.strftime('%a %H:%M:%S', time.localtime(r['t']))} {r['mic']}: {r['asked']} -> {r['text']}"
+                  + ("" if r.get("ok") else f" (NOT said: {r.get('why')})"))
+        return
+    if not s.mics:
+        sys.exit("no microphone is set ([listen] cameras in the settings: docs/SITE.md, Asked aloud)")
+    if no_model(s.chat_role):
+        sys.exit("diane listen needs a chat model ([models.chat] in the settings: docs/INSTALL.md, section 4)")
+    ears = listen.Listener(chat.Asker(Ledger(), llm.Model(s.chat_role), None, translator=llm.Model(s.observer)),
+                           notify.Notifier({"quiet_hours": s.quiet_hours, **s.notify}, config.DATA, s.language),
+                           tell=lambda words: print(time.strftime("%H:%M:%S"), words, flush=True))
+    print(f"for {a.try_:g} min (Ctrl-C ends it); if Diane's service hears the same microphone, both answer", flush=True)
+    over = threading.Timer(a.try_ * 60, ears.close)
+    over.daemon = True
+    over.start()
+    try:
+        ears.run()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        ears.close()
+
+
 def cmd_speak(a) -> None:
     """Words said aloud (src/diane/speak.py): alone the loudspeakers and what was said lately."""
     from diane import speak
@@ -1427,6 +1466,10 @@ def main() -> None:
     p.add_argument("--language", help="the voice's language (en, fr ...; default: the loudspeaker's, else the site's)")
     p.add_argument("--file", metavar="OUT.wav", help="only write the sound, say nothing")
     p.add_argument("--json", action="store_true"); p.set_defaults(f=cmd_speak)
+    p = sub.add_parser("listen", help="the microphones that hear Diane's name, and what was asked aloud lately")
+    p.add_argument("--try", dest="try_", nargs="?", type=float, const=5.0, metavar="MINUTES",
+                   help="hear them now, here, for some minutes (5): what is for her is answered aloud")
+    p.add_argument("--json", action="store_true"); p.set_defaults(f=cmd_listen)
     p = sub.add_parser("states", help="things that are in one of a few states, read in a camera's picture: a door open or "
                                       "shut; alone: each with its state now")
     p.add_argument("action", nargs="?", choices=["add", "is", "now", "place", "tell", "forget", "remove"],

@@ -208,7 +208,48 @@ command = ["pw-play", "{file}"]       # any program that plays a sound file: apl
 
 `diane speak` alone lists them; `diane speak --file x.wav "..."` writes the sound and says nothing, to hear the voice
 first. Few cameras have ONVIF's way, also among those with a loudspeaker; a small loudspeaker at the machine, or one on
-the network that a program can play to, does as well. What was said is kept in `DATA/spoken.jsonl`.
+the network that a program can play to, does as well. What was said is kept in `DATA/spoken.jsonl` for a month.
+
+## Asked aloud
+
+"Diane, is the gate open?", said in a room, is answered: a camera's microphone hears it, and her voice (above), or a
+line in a chat, gives the answer. Off until a camera is named:
+
+```toml
+[listen]
+cameras = ["office", "workshop"]      # whose microphones are heard: Sara's ids (`sara listen office` tells if there is one)
+answer = ["here"]                     # where the answers go, one or several:
+                                      #   "here": the camera that heard it, where it has ONVIF's way to its loudspeaker
+                                      #   "desk": a name of [speech.speakers]
+                                      #   "owner": a name of [[notify.channels]]: in writing, with the picture she looked at
+                                      #   "console": Diane's own log
+# names = ["Diane", "Diana", "Dian"]  # what she is called, in each way it may be written down; the default has these
+# per_hour = 30                       # questions of one microphone answered within an hour, at most
+
+[listen.mics.cellar]                  # a microphone with words of its own, or one that is no camera's
+about = "the wine cellar"             # where somebody stands who is heard there
+command = ["arecord", "-q", "-t", "raw", "-f", "S16_LE", "-r", "16000", "-c", "1"]     # or camera = "cellar"
+answer = ["desk", "owner"]
+# language = "fr"                     # the one language spoken there (default: heard)
+```
+
+`diane listen --try` hears them now, in the terminal, for five minutes: say her name and the question in one breath, or
+her name alone, wait for the two tones, and ask within ten seconds. `diane listen` alone shows the microphones and what
+was asked lately. The service hears them after its next start.
+
+- **What it needs**: `venv-detect` (its faster-whisper writes the words down: two gigabytes of a graphics card, or
+  `[listen] model = "small"` on a processor), the chat's model, and a voice for each language she is to answer in. At the
+  first site an answer begins five to ten seconds after the question; the model's thinking is nearly all of it.
+- **Nothing else is kept.** Speech is written down on your machine alone, and what does not begin with her name is
+  thrown away where it is written down: its words are in no log and no file, and no sound ever is. A question to her goes
+  to the chat's model like a written one, and stays in `DATA/spoken.jsonl` with its answer for a month.
+- **Anybody in the room can ask.** So nobody is the owner by their voice: no correction and no order is taken, and an
+  answer said aloud holds no name, no number plate and nothing private about a person.
+- **What several microphones hear is answered once**, and while she speaks none of them hears.
+- **The law comes first.** A microphone that waits for a name still hears everybody. Many countries forbid for sound what
+  they allow for pictures: in France a security camera in a place open to the public may not record sound, and people at
+  work may not be listened to all day. Name only rooms where everybody knows of it and agrees, your own office first; for
+  a reception, a dining room, a guest's room, ask the authority before (in France the CNIL), not after.
 
 ## The site's own tools, feeds and contexts
 

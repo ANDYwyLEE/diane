@@ -2942,6 +2942,12 @@ class Diane:
                 threads.append(threading.Thread(target=listener.run, name="chat", daemon=True))
             except RuntimeError as e:
                 log.warning("chat: %s", e)
+        ears = None
+        if self.s.mics and not self.dry and not no_model(self.s.chat_role):
+            from . import listen                            # (somebody who calls her name is answered aloud)
+            ears = listen.Listener(chat.Asker(self.ledger, llm.Model(self.s.chat_role), self.vision, translator=self.observer),
+                                   self.notifier, session=self.session if self.session_takes("chat") else None, stop=self.stop)
+            threads.append(threading.Thread(target=ears.run, name="listen", daemon=True))
         if self.side_by_side():
             threads.append(threading.Thread(target=self.warm, name="vision-warm", daemon=True))
         for t in threads:
@@ -2960,6 +2966,8 @@ class Diane:
         except KeyboardInterrupt:
             self.stop.set()
         sara.end_followers()
+        if ears is not None:
+            ears.close()
         self.vision.close()
         log.info("Diane stopped")
 
