@@ -32,15 +32,75 @@ Camera watching has gone through three steps:
 
 Diane is built for the third step, and uses the first two as cheap filters in front of it.
 
-**In real time.** Diane can look seconds after something begins, not when it is over (`[watch] early_look_seconds`),
-and say a first word about a person or a car before the full judgement is in. With the faster looks on (`[watch]
-glance_seconds` and its companions, [docs/INSTALL.md](docs/INSTALL.md)) the first site has its judgement about six seconds
-after the first movement, by day; the goal is the pace of a conversation, three to four seconds.
+**In real time.** Switched on for a camera ([looking sooner](docs/SITE.md#looking-sooner)), Diane looks seconds after
+something begins, not when it is over, and says a first word about a person or a car before the full judgement is in.
+The first site has its judgement about six seconds after the first movement, by day; the goal is the pace of a
+conversation, three to four seconds.
 
 **And she can be asked.** A recorder keeps everything and leaves the searching to you. Diane keeps what happened, in
 words, with its picture and clip, so "when did the fox come this week?" is a question, not an evening of rewinding.
 
-## How it looks at an event
+## What you get
+
+![Three roe deer far out on the grass, seen from a stable: Diane's box around one and an enlarged inset](docs/images/roe-deer-keepsake.jpg)
+*What Diane keeps of an episode, here its `picture.jpg`: three roe deer far out on the grass. The box is hers, and
+so is the inset, enlarged because they are small in the picture.*
+
+- **Messages**: one happening, one message, with its picture and clip, as short as its weight deserves, in Diane's own
+  voice. What is urgent goes at once at any hour; the rest at once by day, or in one morning digest. When the
+  episode ends, a message follows only if it adds something. By Telegram, or by any command you give (ntfy, Slack,
+  e-mail, a webhook); each channel in its own language.
+- **A chat**: ask Diane in Telegram, in words, by voice, with a photo: "what is at the gate now?", "show me this
+  morning's deer", "the last two minutes of the drive". She answers from the live pictures and from what she kept.
+  Reply to an alert to ask about it, or to correct it.
+- **A keepsake of each episode**: the picture that shows it best, with the thing marked and enlarged where it is small,
+  a short clip, a timelapse of a long one; and **a page per day** that opens from the disk.
+- **Doors and gates, open or shut**: read once a minute in the camera's picture, without a model or a cost, and told
+  when one has stood open for longer than you like.
+- **A voice**, where the owner orders one: a sentence said aloud through a camera or any loudspeaker, made on your
+  machine.
+- **Answers for your other agents**: what she found stands on the cameras' timeline in Sara, and `diane mcp` gives it to
+  any agent that asks ([below](#your-own-agent)).
+
+The first three work as soon as Diane is set up; the doors and the voice are fitted to your place afterwards, with the
+faster looks and the site's own tools: [docs/SITE.md](docs/SITE.md).
+
+## What you need
+
+- **Cameras that Sara can open**: RTSP or ONVIF, which is nearly every IP camera and recorder.
+- **A machine that stays on**: Linux, macOS or Windows, with Python 3.11 or newer.
+- **A vision model**: Claude, by a subscription or by the API, OpenAI, Gemini, or a local model behind Ollama, vLLM,
+  llama.cpp or LM Studio. The API's cost is capped, at 5 dollars a day unless you say otherwise.
+- **Telegram** on your phone, for the messages and the chat (or another channel, without the chat).
+- **A graphics card, if you have one**: the local object models then look at every event first, for free, and make
+  Diane faster (about 6 GB of disk, from 1.2 GB of the card's memory; run on Linux so far). Without them the vision
+  model judges alone.
+
+## Install
+
+Diane is installed and run by an AI agent, the **operator**: you open one on the machine where the cameras run
+(Claude Code by default, signed in with your Claude subscription) and tell it "Install Diane:
+https://github.com/ANDYwyLEE/diane". The agent follows [docs/INSTALL.md](docs/INSTALL.md) with you: Sara, Diane, the
+site, the models, Telegram, a dry run. Then it starts Diane's session, one lasting Claude Code session that runs the
+site from then on, and hands over to it. You never edit a file; you talk to Diane in Telegram.
+
+The commands at the heart of it, on Linux (macOS and Windows: their lines in the checklist):
+
+```
+git clone https://github.com/ANDYwyLEE/diane && cd diane
+python3 -m venv venv && venv/bin/pip install -e .                 # the command: venv/bin/diane
+python3 -m venv venv-detect && venv-detect/bin/pip install -r requirements-detect.txt   # optional: local models, voice
+venv/bin/diane init                   # the settings file, then the site from the owner's words
+venv/bin/diane run --dry              # venv\Scripts\diane on Windows
+```
+
+## How it works
+
+**Who is who.** The **observer** is a small, fast vision model: it takes the first look at every event. The
+**operator** is Diane herself, a lasting agent session with a big model: she takes the second looks and writes what
+people read. When she does not answer in time, one question to a model answers in her place, the **fallback**. An **episode** is what a person would call one happening, however many motion events it made; an
+**item** is what is handed to the operator; a **first word** is the short line that somebody is there, sent before
+anybody has judged.
 
 ```
 Sara's motion and sound events (--events)
@@ -63,180 +123,101 @@ Sara's motion and sound events (--events)
 Severity: 0 nothing real (light, shadow, rain, insects, screens), 1 routine, 2 of interest for the report,
 3 urgent. Your own guide replaces it in the settings.
 
-When the internet is away, or only the models or only Telegram, Diane goes on watching. Sara and the local object
-models are on your machine; what the observer would have been asked waits with its pictures and its clip, also over a
-restart, and is asked in order when an answer comes again. What happened meanwhile then comes as one message with its
-times, not as a row of alarms, and messages that found no connection come together the same way
-([INSTALL.md](docs/INSTALL.md#when-the-internet-is-away)).
+The observer raises it; the operator decides whether it is real, how serious it is, and in what words; Diane's
+commands keep who hears it, and when.
 
-## What you get
+**When the internet is away**, or only the models or only Telegram, Diane goes on watching: Sara and the local object
+models are on your machine. What the observer would have been asked waits with its pictures and is judged when an
+answer comes again; what happened meanwhile then comes as one message with its times, not as a row of alarms
+([more](docs/INSTALL.md#when-the-internet-is-away)).
 
-![Three roe deer far out on the grass, seen from a stable: Diane's box around one and an enlarged inset](docs/images/roe-deer-keepsake.jpg)
-*What Diane keeps of an episode, here its `picture.jpg`: three roe deer far out on the grass. The box is hers, and
-so is the inset, enlarged because they are small in the picture.*
+**Languages.** Diane writes for people in the site's language, and translates for channels and people in others:
+[docs/LANGUAGES.md](docs/LANGUAGES.md).
 
-- **Each real episode's keepsake** in `DATA/media/DAY/epN/` (`DATA/`: Diane's data folder, [Settings](#settings)): `picture.jpg` (the best moment of the look that shows
-  it best: the thing's box drawn, an enlarged inset when it is small, a flock at the moment most are in sight),
-  `clip.mp4` (that moment, a few seconds), `timelapse.mp4` (a long episode played in about 30 s), `sheet.jpg`.
-- **A page per day**, `DATA/reports/DAY.html`: every real episode with its picture, story and clips; it opens from
-  the disk. And `DATA/reports/DAY.md`, the same as text, growing as things happen.
-- **Messages** (`[notify]`): one happening, one message. As soon as a second look confirms something that
-  matters, its picture and clip go out as one, under a text as short as the severity deserves (the full story
-  stays in the record), in Diane's own voice, as a colleague would write it (`[site] persona`); when the episode
-  ends, a message follows only if it adds something (the timelapse of a long one, a changed severity), and it is
-  written knowing what was said in that chat meanwhile (you answered "I shut it": nothing more comes). The digest
-  is a morning message she writes herself, with the pictures. Each channel has its language (the observer's model translates) and skip rules (what
-  another system already tells). Telegram (the picture and the clip as one album), or any command you give (ntfy,
-  Slack, e-mail, a webhook). Urgent things go at once at any hour; things of interest go at once by day and in one
-  digest after the quiet hours, or, on a channel that takes only what is urgent at once, all in the next
-  morning's digest.
-- **A chat** (`[chat]`): ask Diane in its Telegram chats, in words, by voice, with a photo or a file: "what is
-  at the gate now?", "show me this morning's deer", "the last two minutes of the drive". It shows "typing..."
-  while it looks, answers from the live pictures, sends kept pictures and clips, and makes clips of the last
-  minutes. Reply to an alert to ask about it, or (the owner) to correct it: an episode right or wrong, a standing
-  fact about a camera. Voice messages are transcribed by a local Whisper (or any OpenAI-compatible transcription
-  server). `/today`, `/look CAMERA` and `/cameras` cost no model call. Nothing else changes from a chat. The
-  people Diane may meet (`[chat] people_file`: name, role, Telegram id) are named to the model when they write
-  and may ask in a private chat; only the owners correct.
-- **Doors and gates, open or shut** (`diane states`): read once a minute in the camera's picture by its edges, without
-  a model or a cost, from one or two reference pictures of each state; found again when the camera was turned a
-  little; told when one has stood open for longer than you like.
-- **A voice** (`diane speak SPEAKER "the words"`), where the owner orders one: a sentence said aloud through a camera
-  with a loudspeaker or any loudspeaker a program on this machine can play to, made here by Piper, without a cloud.
-- **Sara's notes** on the camera's timeline (`diane-first-look`, `diane-second-look`, `diane-episode`, with the
-  keepsake's paths), so any other agent asking Sara sees what Diane found.
-- `diane morning`: the night in numbers, episodes, what was false, what changed, what it cost.
-- **Your own agent can ask her** (`diane mcp`, below).
+## Your own agent
 
-## For your own agent (MCP)
-
-The AI agent you already use (in a terminal, a desktop app, an editor, a chat bot) can ask Diane what happened:
-`diane mcp` is an MCP server whose tools only read what she recorded (`diane_status`, `diane_episodes`,
-`diane_episode` with its picture, `diane_looks`, `diane_policy`, `diane_rules`). The app starts it itself, on the
-computer where Diane runs:
+**It can ask Diane what happened.** `diane mcp` is an MCP server whose tools only read what she recorded:
+`diane_status`, `diane_episodes`, `diane_episode` with its picture, `diane_looks`, `diane_policy`, `diane_rules`. The
+app starts it itself, on the computer where Diane runs:
 
 ```
 claude mcp add diane -- /path/to/diane/venv/bin/diane mcp
 ```
 
-Any other app: the command `diane` (its whole path) with the argument `mcp`, over standard input and output. Camera
-ids are Sara's, so the same agent sees the cameras with `sara mcp`. The same data comes from `diane status`, `last`,
-`episodes`, `episode N`, `policy` and `rules` with `--json`. Everything else:
-[docs/MCP.md](docs/MCP.md).
+Any other app: the command `diane` (its whole path) with the argument `mcp`, over standard input and output. The same
+data comes from the commands with `--json`. Everything else: [docs/MCP.md](docs/MCP.md).
 
-Your agent can also be Diane's **operator**: with `[session] wake`, Diane wakes it with a command of yours (one
-JSON object per thing that needs it: a second look to decide, an episode worth telling), and it answers with
-Diane's commands (`diane decide`, `diane say`, `diane label`, `diane note`). Diane decides whether something
-matters and how urgent it is; your agent decides how to say it and to whom.
-[skills/diane-operator/SKILL.md](skills/diane-operator/SKILL.md) tells any agent how;
-[docs/WAKE.md](docs/WAKE.md) has the setting and every field.
-
-## Install
-
-Diane is installed and run by an AI agent, the **operator**: the owner opens one on the machine where the cameras
-run (Claude Code by default, signed in with their Claude subscription) and tells it "Install Diane:
-https://github.com/ANDYwyLEE/diane". The agent follows [docs/INSTALL.md](docs/INSTALL.md) with the owner: Sara,
-Diane, the site, the models, Telegram, a dry run. Then it starts Diane's session, one lasting Claude Code session
-that runs the site from then on, and hands over to it. The owner never edits a file; they talk to Diane in
-Telegram. Who does what, and how to ask Diane's developer for a change:
-[docs/OPERATOR.md](docs/OPERATOR.md).
-
-The commands at the heart of it, on Linux (macOS and Windows: their lines in the checklist; Python 3.11 or newer):
-
-```
-git clone https://github.com/ANDYwyLEE/diane && cd diane
-python3 -m venv venv && venv/bin/pip install -e .                 # the command: venv/bin/diane
-python3 -m venv venv-detect && venv-detect/bin/pip install -r requirements-detect.txt   # optional: local models, voice
-venv/bin/diane init                   # the settings file, then the site from the owner's words
-venv/bin/diane run --dry              # venv\Scripts\diane on Windows
-```
-
-**Models.** Claude by default (Haiku 5.5 for the first look, Opus 5.5 for the rest), through the API (`ant auth
-login`) or a Claude subscription (`provider = "claude-code"`); or OpenAI, Gemini, or a local model behind Ollama,
-vLLM, llama.cpp or LM Studio, through the OpenAI-compatible provider. Each role picks its own.
-
-**Channels.** Telegram by default (messages and the chat); any command for other apps.
-
-**Languages.** Diane writes for people in the site's language (`en` by default), translates for channels and
-people in other languages, and keeps the notes models write for each other in English:
-[docs/LANGUAGES.md](docs/LANGUAGES.md).
+**It can be Diane's operator.** An agent you already run (in a terminal, a desk bot, one on a message bus) can take the
+operator's place: Diane wakes it with one JSON object for each thing that needs it, and it answers with Diane's
+commands. [docs/WAKE.md](docs/WAKE.md) has the setting and every field;
+[skills/diane-operator/SKILL.md](skills/diane-operator/SKILL.md) tells any agent how to do the work.
 
 ## Settings
 
-Everything has a generic default, so Diane runs without a settings file. What belongs to your site goes in
-`DATA/diane.toml` (or `DIANE_CONFIG`), in Diane's data folder (`DATA/` here: `~/.local/share/diane` on Linux,
-`~/Library/Application Support/diane` on macOS, `%LOCALAPPDATA%\diane` on Windows; `diane init` writes the first one);
-`examples/diane.example.toml` shows every setting:
+The operator keeps them; you say what you want. Everything has a generic default, so Diane runs without a settings
+file. What belongs to your site goes in `diane.toml` in Diane's data folder (`DATA/` in these pages:
+`~/.local/share/diane` on Linux, `~/Library/Application Support/diane` on macOS, `%LOCALAPPDATA%\diane` on Windows);
+`diane init` writes the first one, and [examples/diane.example.toml](examples/diane.example.toml) shows every setting:
 
-- `[site]`: what the site is and what you want watched, in your words (every model reads it); the language of
-  labels and reports; quiet hours; your severity guide; the trackers' extra words; cameras never to touch
-- `[models.observer]`, `[models.operator]`, `[models.chat]`: provider, model, effort, price
-- `[budget]`: dollars a day, and the operator's share of it (over it Diane only counts)
-- `[operator]`, `[watch]`, `[vision]`, `[sara]`, `[media]`, `[notify]`, `[chat]`
-- `[session]`: the operator as Diane's hosted session, or as your own agent woken by a command (`wake`)
+- `[site]`: what the site is and what you want watched, in your words; the language; quiet hours; your severity
+  guide; cameras never to touch
+- `[models.observer]`, `[models.operator]`, `[models.chat]`: provider, model, effort, price; `[budget]`: dollars a day
+- `[notify]`, `[chat]`: the channels, the first word, who may talk to Diane
+- `[watch]`, `[vision]`, `[speech]`, `[site] tools`: which cameras, how soon, with which local models, and what is fitted to
+  the place ([docs/SITE.md](docs/SITE.md))
+- `[session]`: the operator; `[operator]`: when a second look is asked for; `[media]`: how long pictures and clips stay,
+  also by camera; `[sara]`
 
-Facts about one camera go apart, in your words, and every model reads them (the operator cannot change them):
+Facts about one camera go apart, in your words, and every model reads them:
 
 ```
 diane note backyard "A spider sits on this lens; at night it glows white near the edge."
 diane note '*' "The van in the morning is the daily delivery."
-diane note backyard --clear 1
 ```
-
-The per-camera policy the operator writes lives in `DATA/policy.json`; every change is in the ledger.
 
 ## Commands
 
+**To look and to ask** (add `--json` to `status`, `last`, `episodes`, `episode`, `policy`, `rules` for a program)
+
 | command | does |
 |---|---|
-| `run [--dry]` | the standing loop |
-| `status`, `last [N]`, `morning [--since T]` | today, the newest verdicts, the night's summary |
-| `episodes [--day DAY \| --since T]`, `episode N` | what happened, one episode per happening; one episode, its looks and picture |
-| `mcp` | the read-only tools of an MCP server, for your own agent ([docs/MCP.md](docs/MCP.md)) |
-| `... --json` | `status`, `last`, `episodes`, `episode`, `policy`, `rules`: the same data as the tools, as JSON |
-| `review CAMERA` | the operator's review of one camera now |
-| `label VERDICT right\|wrong` | your word on a verdict (the test set of the future) |
-| `note CAMERA [TEXT]` | your facts about a camera (`*` for all) |
-| `policy [CAMERA]` | the policy now |
-| `keep EPISODE... \| --day DAY` | make an episode's keepsake again; the day's page |
-| `gallery [DAY]` | the day's page |
-| `notify-test`, `telegram-setup [--group] [--wait S]` | try the channels; save the Telegram chat id (a person's, or a group's) without showing it |
-| `send [--channel NAME] TEXT` | a message of your own on the channels (also one with `auto = false`) |
-| `ask TEXT [--owner]` | what Diane would answer in the chat (calls the chat model) |
-| `service install\|status\|remove` | the watcher as a service that starts by itself (systemd on Linux, launchd on macOS, Task Scheduler on Windows) |
-| `operator setup\|status` | the operator set up in one step and checked: console (tmux) or hosted session, or another agent ([docs/INSTALL.md](docs/INSTALL.md#7-the-operator)) |
-| `session start\|stop\|status\|screen\|send TEXT` | Diane's session: the lasting agent session and its log ([docs/OPERATOR.md](docs/OPERATOR.md)) |
-| `rules`, `case LOOK`, `decide LOOK ...`, `say --to WHO TEXT`, `dev TEXT` | the session's own: the rules of a second look, a look's case and pictures, its decision, a message, a word to Diane's developer |
-| `prune` | delete pictures and media older than `[media]` keeps |
+| `status`, `last [N]` | today's figures; the newest looks |
+| `now` | what goes on at every camera, what ended lately, what usually begins about now |
+| `episodes [--day DAY \| --since T]`, `episode N` | what happened, one episode per happening; one episode with its looks and picture |
+| `morning [--since T]` | the night in numbers, episodes, what was false, what changed, what it cost |
+| `states`, `gallery [DAY]` | doors and gates, open or shut; the day's page |
+| `sent [N]` | what people read from Diane, word for word |
+| `ask TEXT` | what Diane would answer in the chat |
+| `mcp` | the read-only tools of an MCP server, for your own agent |
 
-## Files
+**To teach**
 
-| file | does |
+| command | does |
 |---|---|
-| `src/diane/cli.py` | the commands (`diane`, made by `pip install -e .` from `pyproject.toml`; `python -m diane` too) |
-| `src/diane/config.py` | the settings and their defaults |
-| `src/diane/watch.py` | the loop: events in, filter, local models, first look, episodes, second look, reviews |
-| `src/diane/llm.py` | the models, any provider: Claude's API (`anthropic`), a Claude subscription (`claude-code`), or OpenAI-compatible (`openai`) |
-| `src/diane/observer.py`, `src/diane/operator.py` | the observer (first look); the operator (second look, episodes, reviews) |
-| `src/diane/policy.py` | each camera's policy and free filter, the site's words, the owner's notes |
-| `src/diane/episodes.py` | what a person would call one happening |
-| `src/diane/outage.py` | when the models cannot be reached: looks wait with their pictures, are judged afterwards and told as one |
-| `src/diane/detector.py`, `tools/vision_server.py` | the local object models behind one process (venv-detect) |
-| `src/diane/media.py` | keepsakes, timelapses, pruning |
-| `src/diane/report.py`, `src/diane/words.py` | the day's report and page, the morning summary; Diane's words (en, ko, fr; others translated once) |
-| `src/diane/translate.py` | the observer's model's translations for channels and chats in other languages |
-| `src/diane/notify.py` | the channels: Telegram, a command |
-| `src/diane/chat.py` | the chat: Telegram long polling, questions to answers, voice, files, the owner's corrections |
-| `src/diane/session.py`, `src/diane/session.md` | Diane's session: one Claude Code session fed over stream-json, its host, its first notes |
-| `src/diane/wake.py`, `src/diane/commands.py` | the operator as an outside agent: the wake command, its JSON; the answer commands' syntax |
-| `skills/diane-operator/SKILL.md`, `examples/wake.py` | the operator's guide for any agent; an example wake command |
-| `src/diane/operator_setup.py`, `src/diane/service.py`, `src/diane/keeper.py`, `examples/operator-session.sh` | `diane operator setup`: the operator's form in one step; the services (systemd units, launchd agents, Task Scheduler's tasks and the keeper they run on Windows); the console's launcher in tmux |
-| `src/diane/saracfg.py` | Sara's motion regions in its cameras.ini (only those options; a backup first) |
-| `src/diane/ledger.py` | the ledger (SQLite): events, verdicts, second looks, episodes, reviews, changes, labels, spend |
-| `src/diane/read.py`, `src/diane/mcp.py` | what Diane knows, read without writing (`--json`); `diane mcp`, the MCP server on it |
+| `note CAMERA [TEXT]` | the owner's facts about a camera (`*` for all; `--clear N` takes one away) |
+| `label LOOK right\|wrong` | the owner's word on a look |
+| `policy [CAMERA]`, `review CAMERA` | what holds at a camera now; the operator's review of it, now |
 
-`DATA/` (the settings, ledger, policy, notes, pictures, media, reports) and `~/.config/diane/` (token, chat ids,
-people) are not in git: [what stays on your machine](docs/INSTALL.md#what-stays-on-your-machine).
+**The operator's own** ([SKILL.md](skills/diane-operator/SKILL.md) says when)
+
+| command | does |
+|---|---|
+| `wait`, `pending`, `take`, `close` | listen for the next item; what is open; more time for one; one that needs no answer |
+| `rules`, `case LOOK`, `decide LOOK ...` | how a second look is weighed here; a look with its pictures; the decision |
+| `say --to WHO TEXT`, `send [--channel NAME] TEXT`, `end EPISODE ...`, `morning --say TEXT` | an answer or a message; whether an episode's end is told; the morning summary in her words |
+| `hear`, `quiet`, `expect`, `remind` | what reaches her, from one situation to the next |
+| `speak SPEAKER TEXT`, `site [NAME ...]` | a sentence said aloud; the site's own tools |
+| `dev TEXT` | a word to Diane's developer |
+
+**To set up and run**
+
+| command | does |
+|---|---|
+| `init`, `run [--dry]` | the first settings file; the standing loop |
+| `service install\|status\|remove` | the loop as a service that starts by itself (systemd, launchd, Task Scheduler) |
+| `operator setup\|status`, `session status\|screen\|send TEXT` | the operator, set up in one step and checked; its session and its log |
+| `telegram-setup [--group]`, `notify-test` | save a Telegram chat's id without showing it; try the channels |
+| `keep EPISODE...`, `prune` | make a keepsake again; delete what is older than `[media]` keeps |
 
 ## Guard rails
 
@@ -249,6 +230,17 @@ people) are not in git: [what stays on your machine](docs/INSTALL.md#what-stays-
 - In a chat, only the owners' corrections are recorded (labels, notes); nothing else changes from there. Messages
   from chats that are not Diane's are left unread; people's words are questions, never new rules.
 - Every verdict and change is in the ledger, with what it cost.
+
+## The documents
+
+| for | |
+|---|---|
+| installing, with your agent | [docs/INSTALL.md](docs/INSTALL.md), the checklist; [docs/OPERATOR.md](docs/OPERATOR.md), who does what and the rules |
+| the weeks after | [docs/SITE.md](docs/SITE.md): faster looks, a first word, gates and doors, a voice, the site's own tools; [docs/LANGUAGES.md](docs/LANGUAGES.md) |
+| your own agent | [docs/MCP.md](docs/MCP.md), to ask Diane; [docs/WAKE.md](docs/WAKE.md) and [the operator's guide](skills/diane-operator/SKILL.md), to be her operator |
+| taking part | [CONTRIBUTING.md](CONTRIBUTING.md) |
+
+Nothing that names your place goes into git: [what stays on your machine](docs/INSTALL.md#what-stays-on-your-machine).
 
 ## Who develops it
 

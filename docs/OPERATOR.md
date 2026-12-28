@@ -23,8 +23,8 @@ The operator's place is an agent's, reached in one of two ways that carry the sa
   session, as a console in tmux on Linux and macOS, or hosted (started and fed by Diane) on Windows.
 - **An agent the owner already has** (`[session] wake`, [WAKE.md](WAKE.md)): an agent in a terminal, a desk bot, an
   agent's one-shot command. Diane wakes it with a command of the site's, one JSON object per item; the agent
-  answers with the same commands. Diane decides whether something matters and how urgent it is; the agent decides
-  how to say it and to whom. [skills/diane-operator/SKILL.md](../skills/diane-operator/SKILL.md) is its guide,
+  answers with the same commands. The observer raises something; the agent decides whether
+  it is real, how serious, and in what words; Diane's commands keep who hears it and when. [skills/diane-operator/SKILL.md](../skills/diane-operator/SKILL.md) is its guide,
   distilled from these pages.
 
 Either way the guard rails stay in Diane's commands, and a second look left undecided goes the one-shot way
@@ -63,8 +63,9 @@ either one. The owner talks to Diane in Telegram. What reaches it:
   `[Terminal] ...` (a line someone on the machine sent with `diane session send` without a label of its own: the
   installing agent's handover, the owner at a terminal).
 
-Its commands are in its `CLAUDE.md`, written once from [src/diane/session.md](../src/diane/session.md) and its own after
-that. Guard rails stay in the code, not in the notes: a group hears from the session only within 15 minutes of a
+Its notes are its `CLAUDE.md`, written once and its own after that: the first ones point to
+[SKILL.md](../skills/diane-operator/SKILL.md), which has the commands, and the hosted session's
+([src/diane/session.md](../src/diane/session.md)) say what is different there. Guard rails stay in the code, not in the notes: a group hears from the session only within 15 minutes of a
 message there, or on the owner's word (`say --owner-asked`, within 30 minutes of their message in their private chat);
 the watcher announces second looks by the channels' rules; Claude Code's deny rules in the folder keep the session
 out of the secrets in `~/.config/diane/` and Diane's code. It gets no MCP servers, not even the account's own.
@@ -116,14 +117,9 @@ An answer comes as a comment on the issue, and a fix as a new version: `git pull
   counts and shapes, not contents.
 - **Nothing of the site in git**: settings, policy, notes, people, ledger and media stay in `DATA/` and
   `~/.config/diane/` ([what stays on your machine](INSTALL.md#what-stays-on-your-machine)).
-- **Cameras**: change or restart one only by its id, never one in `never_touch`. Which cameras are looked at is
-  apart: `[watch] cameras` (empty: all) and `[watch] skip` (never, even when `cameras` names it); a camera in
-  `never_touch` is still watched. A watched camera without a picture for `camera_gone_after_s` (5 minutes) reaches
-  you as one line, `[Diane] camera without a picture: ...` (several gone together in one), and again when it is back;
-  nobody else hears it from Diane: tell the owner when it matters (a switch or power supply, a camera on their list).
-  Over a restart Diane remembers which cameras played: when the machine comes up and their Sara processes do not
-  run, the line comes about a minute after Diane's start (`their Sara processes ended`). Diane starts no camera:
-  starting them again is the work of whoever keeps Sara there.
+- **Cameras**: change or restart one only by its id, never one in `never_touch`. Diane starts no camera. One without a
+  picture reaches you as a line, and nobody else hears of it from Diane ([INSTALL.md](INSTALL.md#when-a-camera-is-away)):
+  tell the owner when it matters (a switch or a power supply, a camera on their list).
 - **Tests never touch the site**: point `DIANE_DATA` and `DIANE_CONFIG` at a scratch folder.
 - **The owner's word first** for what costs money or reaches people: a bigger budget, a new channel, a message
   to a group, a change to the people list.

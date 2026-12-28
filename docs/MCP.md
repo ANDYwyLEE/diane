@@ -55,7 +55,7 @@ where the file is now (a path the ledger wrote before the data folder moved is f
 was pruned is named in `files_gone` or `pictures_gone`. A picture larger than 1,000,000 bytes is not sent as an
 image (the reply says so).
 
-Severity: 0 nothing real, 1 routine, 2 of interest, 3 urgent ([the README](../README.md#how-it-looks-at-an-event)).
+Severity: 0 nothing real, 1 routine, 2 of interest, 3 urgent ([the README](../README.md#how-it-works)).
 An episode of the family `false` is a run of false causes (rain, wind, light) that Diane counted without looking at
 each event again.
 

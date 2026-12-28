@@ -206,7 +206,7 @@ class Session:
     def first_notes(self) -> str:
         diane = config.HOME
         text = (Path(__file__).with_name("session.md")).read_text(encoding="utf-8")
-        return text.format(D=command(),
+        return text.format(D=command(), skill=(diane / "skills" / "diane-operator" / "SKILL.md").as_posix(),
                            diane=diane.as_posix(), data=Path(config.DATA).as_posix(),
                            sara=Path(os.path.expanduser(self.s.sara_command)).as_posix(),
                            never=", ".join(self.s.never_touch) or "none",

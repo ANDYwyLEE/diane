@@ -322,6 +322,16 @@ def test_what_people_read_is_shown_word_for_word_and_without_chat_ids(world, dat
     assert json.loads(out)["found"] == 2
 
 
+def test_the_morning_takes_a_time_as_the_other_commands_do(world, monkeypatch, capsys):
+    from diane import report
+    asked = []
+    monkeypatch.setattr(report, "morning", lambda led, t_from, now: asked.append(now - t_from) or "the night")
+    for since in ("-2h", str(time.time() - 7200)):                      # seconds since 1970 go on working
+        out, code = run_cli(monkeypatch, capsys, "morning", "--since", since)
+        assert not code and out == "the night\n"
+    assert all(abs(s - 7200) < 60 for s in asked) and len(asked) == 2
+
+
 def test_json_of_each_command_is_the_data(world, monkeypatch, capsys):
     from diane import read
     pairs = [(("status", "--json"), read.status()), (("last", "--json"), read.looks()),

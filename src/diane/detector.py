@@ -106,7 +106,7 @@ class Vision:
         self.python = s.vision_python or str(config.venv_python(config.HOME / "venv-detect"))
         self.enabled = bool(s.vision) and Path(self.python).exists()
         if s.vision and not self.enabled:
-            log.warning("vision: %s is missing; the models judge from pictures alone (README: venv-detect)", self.python)
+            log.warning("vision: %s is missing; the models judge from pictures alone (docs/INSTALL.md, 2: venv-detect)", self.python)
         self.has_site = bool(s.site_model)
         self.args = [self.python, str(config.HOME / "tools" / "vision_server.py"), "--device", str(s.vision_device),
                      "--conf", str(s.vision_conf), "--at-a-time", str(s.at_a_time),

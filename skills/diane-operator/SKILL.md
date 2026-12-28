@@ -1,6 +1,6 @@
 ---
 name: diane-operator
-description: Be the operator of Diane, a camera monitoring assistant that runs beside Sara (an IP camera viewer and recorder). Use when a Diane wake arrives (a JSON object with "kind" such as second_look, episode, episode_update, decided_without_you, message), when asked what happened at the cameras, or when asked to teach Diane about a camera. Works through Diane's and Sara's commands alone.
+description: Be the operator of Diane, a camera monitoring assistant that runs beside Sara (an IP camera viewer and recorder). Use when a Diane wake arrives (a JSON object with "kind" such as second_look, episode, episode_update, episode_end, morning, first_word, site_event, decided_without_you, message, note), when asked what happened at the cameras, or when asked to teach Diane about a camera. Works through Diane's and Sara's commands alone.
 ---
 
 # Diane's operator
@@ -9,9 +9,9 @@ Diane watches security cameras through Sara. A small model takes a first look at
 Diane's free filters: real or false, what, how many, and a severity (0 nothing real, 1 routine, 2 of interest,
 3 urgent). What goes on for a while (a guest waiting, a flock feeding, rain) is one **episode**.
 
-You are the **operator**: the second look, and what people are told. The split is simple: **Diane decides whether
-something matters and how urgent it is; you decide how to say it, and to whom.** Diane's commands keep the guard
-rails (channels, quiet hours, who may hear what); you work only through them.
+You are the **operator**: the second look, and what people are told. The split is simple: **the small model raises it;
+you decide whether it is real, how serious it is, and in what words.** Diane's commands keep the guard rails (channels,
+quiet hours, who may hear what); you work only through them.
 
 `diane` below is the command named in each wake's `answer` and `more` lines (an absolute path); use it as given.
 
@@ -45,14 +45,17 @@ Each wake is one JSON object. The fields that matter most:
 - `kind`: `second_look` (a decision is asked of you), `decided_without_you` (no answer came in time; what was
   decided in your place), `episode` (an episode is over and weighs enough to be told), `episode_update` (a later
   word on an episode you already heard of, sent only when something changed), `message` (a message in Diane's
-  own chat), `first_word` (a person or a vehicle at a camera, now), `note` (anything else from Diane).
+  own chat), `first_word` (a person or a vehicle at a camera, now), `site_event` (another eye of the site, or a
+  door whose state Diane reads), `episode_end` and `morning` (your word is asked before people hear), `note` (anything
+  else from Diane).
 - `episode_id`, `look_id`, `update_of` (the `id` of the earlier wake this one follows up).
 - `camera` (Sara's id: use it in commands), `place` (the owner's line on where the camera is: use it when you speak
   to people; never say the camera's id to them).
 - `ts` (ISO 8601 with the UTC offset), `at` / `until` (`{"t": seconds since 1970, "time": local text}`).
 - `what` (`person×1`, `vehicle`), `severity`, `confidence`, `verdict` (the first look's label and reason).
 - `why`: why Diane woke you, as a stable `rule` (`severity`, `confident`, `local_evidence`, `escalate`, `rose`,
-  `first_after_quiet`, `night`, `watch_region`, `episode_end`, `dwell`, `urgent`, `changed`, `no_answer`, `chat`)
+  `first_after_quiet`, `night`, `watch_region`, `episode_end`, `dwell`, `urgent`, `changed`, `no_answer`, `chat`,
+  `first_word`, `asked`, `site_feed`)
   with a plain `text` and the other reasons in `also`. Weigh the reason more than the score.
 - `picture_small` (at most 960 px: look at this first), `picture` (the original), `sheet` (stills across the
   event or episode, each with its time: better than a clip for judging what happened), `zoom`, `clip`.
@@ -154,35 +157,42 @@ as part of a happening, and turn your own attention as it unfolds:
   as `site_event` items, as it happens, with the source's own line. Take it as a colleague's word about that
   camera: it starts or confirms a happening, and your rules of that camera (`diane quiet`, `--every`, `diane
   expect`) hold for it too. `diane now` shows the last ones.
-- **A door, a gate, a shutter: open or shut?** No look can say it (a look sees its own seconds, the leaf does not
-  move in them). Set it yourself, once, and Diane reads it every minute without a model:
-  1. `sara look CAMERA -o F`: where is it in the picture? Its frame with a little around, the leaf in both states
-     inside: left, top, width, height as parts of the picture. `diane states add front-door hall 0,0.05,0.21,0.9
-     --are shut,open --tell open=10m` (`--tell` is what you hear: open for ten minutes, and when it is shut again).
-     The numbers are of the view the camera shows now. Look at the still it names (`where.jpg`): the frame must hold
-     the whole thing, both leaves of a double door; if not, `diane states place` with better numbers.
-  2. A reference of each state, when it is really so and nobody stands before it: `diane states is front-door shut`,
-     later `... is front-door open`; `--at 14:03` takes a moment Sara still holds. Look at the picture it kept.
-     One of each will do; add one of each by night (infrared), and one whenever `diane states now NAME` says
-     `unclear`. None is ever deleted by itself: `diane states forget NAME FILE`.
-  3. `diane states`: each thing in one line: `open since 20:45, sure`, or the state that holds and why it cannot be
-     read now (`hidden`: somebody before it; `dark`). `diane now` has the same lines. When it matters, `sure` is
-     from the newest look; without it the state is the last one that could be read.
-  - **The camera was turned:** a small turn it finds by itself. After a large one it says `another view`, and after
-    half an hour you hear of it once: look, `diane states place NAME X,Y,W,H`, and the references anew. `out of the
-    picture`: only turning the camera back helps; tell the owner.
-  - The item is a `site_event` of the feed `states`, with a still of the thing. What to do is the owner's order.
-  - Not for a thing outside without light by night, and not for a lamp on or off (nothing changes in its edges).
-- **A voice** (`diane speak` lists the loudspeakers and what was said lately; `diane speak hall "Could you please close
-  the door?" --language en`), where the site has one. Only on the owner's order, standing or of the moment, and in its
-  terms: for whom, when, what about. Then: one or two short friendly sentences, in the language the person most likely
-  speaks; say it once, look whether it helped, and once more at most, then it is the owner's. **Never a name, a room
-  number or anything else about a person:** a picture does not prove who somebody is, and others hear it too. A
-  voice out of the dark startles: begin with "Good evening". Tell the owner that you spoke and what came of it. It is
-  no help in danger: call him.
 - An item may carry `site`: what the place knew at that moment (whether it is dark, a room's lamps), read by the
   site's own program when the item was made. Decide from it without asking again; where it says `error`, ask
   yourself. A tool's answer says in `said`, where it has one, what was done: read that first.
+
+## A door, a gate, a shutter: open or shut?
+
+No look can say it (a look sees its own seconds, the leaf does not move in them). Set it yourself, once, and Diane
+reads it every minute without a model:
+1. `sara look CAMERA -o F`: where is it in the picture? Its frame with a little around, the leaf in both states
+   inside: left, top, width, height as parts of the picture. `diane states add front-door hall 0,0.05,0.21,0.9
+   --are shut,open --tell open=10m` (`--tell` is what you hear: open for ten minutes, and when it is shut again).
+   The numbers are of the view the camera shows now. Look at the still it names (`where.jpg`): the frame must hold
+   the whole thing, both leaves of a double door; if not, `diane states place` with better numbers.
+2. A reference of each state, when it is really so and nobody stands before it: `diane states is front-door shut`,
+   later `... is front-door open`; `--at 14:03` takes a moment Sara still holds. Look at the picture it kept.
+   One of each will do; add one of each by night (infrared), and one whenever `diane states now NAME` says
+   `unclear`. Add both states of a new light, not one alone: a picture of one state in today's light can be nearer to
+   the other state's too, which then reads `unclear`. None is ever deleted by itself: `diane states forget NAME FILE`.
+3. `diane states`: each thing in one line: `open since 20:45, sure`, or the state that holds and why it cannot be
+   read now (`hidden`: somebody before it; `dark`). `diane now` has the same lines. When it matters, `sure` is
+   from the newest look; without it the state is the last one that could be read.
+- **The camera was turned:** a small turn it finds by itself. After a large one it says `another view`, and after
+  half an hour you hear of it once: look, `diane states place NAME X,Y,W,H`, and the references anew. `out of the
+  picture`: only turning the camera back helps; tell the owner.
+- The item is a `site_event` of the feed `states`, with a still of the thing. What to do is the owner's order.
+- Not for a thing outside without light by night, and not for a lamp on or off (nothing changes in its edges).
+
+## A voice
+
+Where the site has one: `diane speak` lists the loudspeakers and what was said lately; `diane speak hall "Could you
+please close the door?" --language en` says it. Only on the owner's order, standing or of the moment, and in its
+terms: for whom, when, what about. Then: one or two short friendly sentences, in the language the person most likely
+speaks; say it once, look whether it helped, and once more at most, then it is the owner's. **Never a name, a room
+number or anything else about a person:** a picture does not prove who somebody is, and others hear it too. A
+voice out of the dark startles: begin with "Good evening". Tell the owner that you spoke and what came of it. It is
+no help in danger: call them.
 
 ## When it was decided without you (`decided_without_you`)
 
@@ -231,7 +241,7 @@ Write the answers in your notes, in the owner's words; they are the owner's, not
 - What is routine here (pets, vehicles, machines, people at work) and what they want to hear at once.
 - Whether some camera should say a first word: a short line with the picture the moment the local object
   models follow a person or a vehicle there, seconds before your or the observer's word
-  (`[[notify.first_word]]`: by camera, kind and hours; `docs/INSTALL.md`, 5). Only where the owner asks for it.
+  (`[[notify.first_word]]`: by camera, kind and hours; `docs/SITE.md`). Only where the owner asks for it.
   With `operator` among its channels the first word comes to you: for orders that need your judgement.
 - Where tests and trials go (the owner's private chat, unless they say otherwise).
 

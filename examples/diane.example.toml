@@ -5,18 +5,19 @@
 
 [site]
 # What the site is and what you want watched, in your own words: every model reads this. Empty: a generic watch.
-about = """
-A family house with a garden and a drive; a gate on the street.
-Watch: people or vehicles where they should not be, above all at night; the garden shed; deer eating the roses.
-Delivery vans in the daytime are routine.
-"""
+about = ""
+# about = """
+# A family house with a garden and a drive; a gate on the street.
+# Watch: people or vehicles where they should not be, above all at night; the garden shed; deer eating the roses.
+# Delivery vans in the daytime are routine.
+# """
 language = "en"                   # the site's language, a code (en, ko, fr, de, ...): what people read is written
                                   # in it. Diane's own words come in en, ko and fr; any other is translated once by
                                   # the observer's model and kept in DATA/words/. Channels and people may have their own
                                   # (docs/LANGUAGES.md)
 quiet_hours = "23:00-07:00"       # only what is urgent is told at once in these hours; the rest waits for the digest
 # tools = "~/my-site"             # this site's own tools (what the place can do beyond watching: a light, a bell): a
-#                                 # folder outside the repository with site.toml; `diane site` (docs/INSTALL.md, 9)
+#                                 # folder outside the repository with site.toml; `diane site` (docs/SITE.md)
 never_touch = []                  # cameras Diane never changes or restarts (e.g. one that streams live); still
                                   # watched: [watch] cameras and skip decide what is looked at
 vocab = []                        # what the open model should look for here besides people, vehicles, pets, deer,
@@ -109,20 +110,20 @@ early_look_cameras = []         # the cameras that get the early look (empty: ev
 glance_seconds = 0              # 0.5: with an early look, the local models alone look this long after the begin, again and
                                 # again until the early look; when they have something the observer is asked at once
 night_lamps = []                # cameras in the dark (a gate without a lamp of its own), e.g. ["gate"]: a strong light that
-                                # comes into the picture is looked at the moment it shows; see docs/INSTALL.md
+                                # comes into the picture is looked at the moment it shows; see docs/SITE.md
 verdict_at_once = false         # act on the observer's judgement while its reason is still written, and ask it to be
-                                # brief (claude-code hands its answer on in parts; see docs/INSTALL.md, "Faster looks")
+                                # brief (claude-code hands its answer on in parts; see docs/SITE.md, "Faster looks")
 camera_gone_after_s = 300       # a watched camera without a picture this long: one line to the operator, one when back (0: off)
 
 # The ground just inside an entrance, for a camera that sees a road behind it and whose motion is left out there
 # (Sara's --motion-ignore): Diane looks at it every 3 s herself, and a person or a vehicle whose feet or wheels stand
 # on it is an event; who passes outside is none. Corners as x,y parts of the picture from its top left; the upper
-# edge runs just below where the wheels of what passes on the road are (docs/INSTALL.md).
+# edge runs just below where the wheels of what passes on the road are (docs/SITE.md).
 # [watch.ground]
 # gate = "0.66,0.30 0.98,0.30 0.98,0.40 0.66,0.40"            # or a border each, for people and for vehicles:
 # gate = { person = "0.66,0.29 0.98,0.29 0.98,0.40 0.66,0.40", vehicle = "0.66,0.30 0.98,0.30 0.98,0.40 0.66,0.40" }
 
-[vision]                          # the free local object models (venv-detect; see the README)
+[vision]                          # the free local object models (venv-detect: docs/INSTALL.md, 2)
 enabled = true
 device = "auto"                   # auto, cpu, 0, 1, ...
 conf = 0.20
@@ -158,7 +159,7 @@ timelapse_seconds = 30
 
 # Where messages go. None: only DATA/alerts.jsonl, the day's report and its gallery page (DATA/reports).
 [notify]
-quiet_hours = "23:00-07:00"
+# quiet_hours = "23:00-07:00"     # for the messages alone; default: [site] quiet_hours
 digest_at = "07:30"               # what was held in the quiet hours goes as one digest
 # through_operator = true         # the operator's agent writes the morning summary (its material comes morning_minutes = 15
 #                                 # before digest_at) and is asked first when an episode's end would go to people at once;
@@ -211,6 +212,17 @@ digest_at = "07:30"               # what was held in the quiet hours goes as one
 # name = "hook"
 # command = ["/usr/local/bin/my-notify"]
 # min_severity = 1
+
+# A voice: a sentence said aloud through a loudspeaker, on the owner's order (`diane speak`; docs/SITE.md, "A voice").
+# [speech]
+# voices = {en = "en_GB-cori-high"}          # a Piper voice for each language; none: silent
+# per_hour = 20                   # sentences through one loudspeaker within an hour, at most
+# python = "~/diane/venv-speech/bin/python"  # where Piper is (default: venv-speech beside venv)
+# command = ["say", "-o", "{file}"]          # another speech program in Piper's place
+# [speech.speakers.hall]
+# about = "the entrance hall, by the door"
+# camera = "hall"                 # through this camera's loudspeaker; or command = ["pw-play", "{file}"], a program here
+# language = "en"                 # its language when none is named (default: the site's)
 
 # Diane answers in its Telegram chats (needs a telegram channel above). In a private chat it answers the owners; in
 # a group, a /command, @its_bot, a reply to one of its messages, or a message starting with one of `names` (that

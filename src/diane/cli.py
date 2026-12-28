@@ -274,10 +274,10 @@ def cmd_end(a) -> None:
 def cmd_morning(a) -> None:
     if a.say is not None:
         return _write_morning(a)
-    from diane import report
+    from diane import read, report
     led = Ledger()
     if a.since:
-        t_from = float(a.since)
+        t_from = read.when(a.since)
     else:
         lt = time.localtime()
         t_from = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 19, 0, 0, 0, 0, -1)) - 86400
@@ -1022,7 +1022,7 @@ def cmd_speak(a) -> None:
             for name, m in s.speakers.items():
                 print(f"{name}: {m['about'] or 'no word on where it is heard'} ({'camera ' + m['camera'] if m.get('camera') else m['command'][0]})")
             if not s.speakers:
-                print("no loudspeaker is set ([speech.speakers.NAME] in the settings: docs/INSTALL.md, A voice)")
+                print("no loudspeaker is set ([speech.speakers.NAME] in the settings: docs/SITE.md, A voice)")
             print("voices: " + (", ".join(f"{k} {v}" for k, v in s.speech_voices.items()) or "none"))
             for r in last:
                 print(f"{time.strftime('%a %H:%M:%S', time.localtime(r['t']))} {r['speaker']}: {r['text']}"
@@ -1262,7 +1262,7 @@ def main() -> None:
     p = sub.add_parser("status"); p.add_argument("--json", action="store_true"); p.set_defaults(f=cmd_status)
     p = sub.add_parser("review"); p.add_argument("camera"); p.set_defaults(f=cmd_review)
     p = sub.add_parser("morning", help="the night from the ledger; --say: the morning summary in the operator's words")
-    p.add_argument("--since")
+    p.add_argument("--since", metavar="WHEN", help="a time ago (-12h), a time of day, a date (default: 19:00 yesterday)")
     p.add_argument("--say", metavar="TEXT", help="today's morning summary, sent at its time in the automatic one's place")
     p.add_argument("--picture", action="append", metavar="P"); p.add_argument("--to", metavar="CHANNEL")
     p.set_defaults(f=cmd_morning)

@@ -55,7 +55,7 @@ def voice(language: str | None = None, name: str | None = None) -> tuple[str, st
     """(language, voice) of a sentence: the language asked for, else the loudspeaker's own, the site's, the first voice."""
     s = config.current()
     if not s.speech_voices:
-        raise SpeakError("there is no voice yet ([speech] voices in the settings: docs/INSTALL.md, A voice)")
+        raise SpeakError("there is no voice yet ([speech] voices in the settings: docs/SITE.md, A voice)")
     if language:
         if language not in s.speech_voices:
             raise SpeakError(f"no voice for {language!r} (there are: {', '.join(s.speech_voices)})")
