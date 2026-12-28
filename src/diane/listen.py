@@ -4,7 +4,7 @@ tools/ears.py (in venv-detect, on this machine) cuts the speech out of the sound
 that does not begin with her name: its words never reach this program. What is for her goes to the chat's model with what she
 knows (src/diane/chat.py: she may look at cameras), and the answer goes where the settings say: through a loudspeaker
 (src/diane/speak.py), in writing to a channel (src/diane/notify.py), to the log. While she speaks she does not hear. A sentence
-that several microphones hear is answered once. Whoever stands there may ask; nobody is the owner by their voice, so nothing is
+that several microphones hear is answered once. For some seconds after an answer the talk goes on without her name. Whoever stands there may ask; nobody is the owner by their voice, so nothing is
 corrected and nothing is ordered this way. Off until a microphone is named."""
 from __future__ import annotations
 
@@ -32,6 +32,8 @@ AGAIN_S = (5, 30, 120, 600)     # the ears that ended are started again after th
 READY_S = 180                   # the speech model is loaded (the first time: fetched) within this
 OLD_S = 45.0                    # a question that waited so long is not answered any more: nobody stands there now
 ENDED_S = 0.4                   # the last of her words has left the room
+WAIT_S = 10.0                   # after her name alone, the question is waited for so long
+TALK_OLD_S = 600                # what was said longer ago is no part of the conversation any more
 SAME_S = 3.0                    # two microphones that hear the same words within this heard one person
 
 
@@ -56,7 +58,7 @@ class Listener:
         self.p: subprocess.Popen | None = None
         self.asked: queue.Queue = queue.Queue(maxsize=3)
         self.answered: deque = deque(maxlen=1000)           # (microphone, when): the limit of the hour
-        self.history = {m: deque(maxlen=2 * max(0, self.s.chat_history)) for m in self.s.mics}
+        self.history: dict[tuple, deque] = {}               # one conversation where the same answers are heard: (when, who, words)
         self.notifier = notifier
         self.passed, self.lately = 0, deque(maxlen=20)      # lately: what the microphones gave, (when, which, what, words)
         self.folder = Path(tempfile.mkdtemp(prefix="diane-listen-"))
@@ -70,6 +72,8 @@ class Listener:
                "--device", str(self.s.listen_device or self.s.vision_device), "--models-dir", str(config.HOME / "models" / "whisper")]
         for name in self.s.listen_names:
             out += ["--name", name]
+        for word in self.s.listen_words:
+            out += ["--word", word]
         for name, m in self.s.mics.items():
             out += ["--mic", f"{name}=" + json.dumps(m.get("command") or [self.s.sara_command, "listen", m["camera"]])]
             out += ["--language", f"{name}={m['language']}"] if m["language"] else []
@@ -147,18 +151,30 @@ class Listener:
 
     def heard_twice(self, d: dict) -> bool:
         """Whether another microphone gave the same words just now (or her name alone, called once)."""
-        text = d.get("text", "")
-        twice = any(mic != d["mic"] and abs(t - d["ended"]) < SAME_S and what == d["event"] and
-                    (what == "called" or SequenceMatcher(None, words.lower(), text.lower()).ratio() >= 0.5)
-                    for t, mic, what, words in self.lately)
-        self.lately.append((d["ended"], d["mic"], d["event"], text))
+        twice = any(mic != d["mic"] and self.same(d, t, what, words) for t, mic, what, words in self.lately)
+        self.lately.append((d["ended"], d["mic"], d["event"], d.get("text", "")))
         return twice
 
-    def deaf(self, on: bool, wait: bool = False) -> None:
-        """No microphone hears her speak. wait: her name was called, the question comes after this."""
+    @staticmethod
+    def same(d: dict, t: float, what: str, words: str) -> bool:
+        return abs(t - d["ended"]) < SAME_S and what == d["event"] and (
+            what == "called" or SequenceMatcher(None, words.lower(), d.get("text", "").lower()).ratio() >= 0.5)
+
+    def with_(self, d: dict) -> set[str]:
+        """The microphones that heard this sentence."""
+        return {d["mic"]} | {mic for t, mic, what, words in list(self.lately) if self.same(d, t, what, words)}
+
+    def said(self, mic: str) -> list[tuple[str, str]]:
+        """The conversation so far, where this microphone's answers are heard."""
+        old = time.time() - TALK_OLD_S
+        return [(who, words) for t, who, words in self.history.get(tuple(self.s.mics[mic]["answer"]), ()) if t > old]
+
+    def deaf(self, on: bool, wait: float = 0, talk: bool = False, mics=()) -> None:
+        """No microphone hears her speak. wait: `mics` take the next sentence without her name when it begins within so many
+        seconds: the question after her name, or (talk) the next one after her answer."""
         for name in self.s.mics:
             try:
-                self.p.stdin.write(json.dumps({"mic": name, "deaf": on, "wait": wait}) + "\n")
+                self.p.stdin.write(json.dumps({"mic": name, "deaf": on, "wait": wait if name in mics else 0, "talk": talk}) + "\n")
                 self.p.stdin.flush()
             except (OSError, ValueError, AttributeError):
                 return
@@ -179,7 +195,8 @@ class Listener:
     def speakers(self, mic: str) -> list[str]:
         return [a for a in self.s.mics[mic]["answer"] if a in self.s.speakers]
 
-    def _signal(self, mic: str, wait: bool) -> None:
+    def _signal(self, d: dict) -> None:
+        mic, wait = d["mic"], WAIT_S if d["event"] == "called" else 0
         self.deaf(True)
         try:
             speak.play(self.speakers(mic)[0], self.sign)
@@ -187,7 +204,7 @@ class Listener:
         except speak.SpeakError as e:
             log.warning("listen: %s: the sign: %s", mic, e)
         finally:
-            self.deaf(False, wait)
+            self.deaf(False, wait, mics=self.with_(d))
 
     def language(self, mic: str, d: dict) -> str:
         """The language it was asked in, where there is a voice for it; else the loudspeaker's, the site's."""
@@ -207,7 +224,7 @@ class Listener:
             self.tell("the limit of the hour ([listen] per_hour) is reached: not answered")
             return
         only_called = d["event"] == "called"
-        sign_ = threading.Thread(target=self._signal, args=(mic, only_called), name="listen-sign", daemon=True)
+        sign_ = threading.Thread(target=self._signal, args=(d,), name="listen-sign", daemon=True)
         if aloud:
             sign_.start()
         if only_called:
@@ -219,13 +236,17 @@ class Listener:
             where = m["about"] or (f"by the camera {m['camera']}" if m.get("camera") else mic)
             try:
                 out = self.asker.answer(chat.Question(chat=f"aloud:{mic}", text=d["text"], language=lang, aloud=where,
-                                                      spoken=bool(aloud), who=f"somebody ({where})"), list(self.history[mic]))
-                out.text = out.text.strip() or w("chat_error", lang)
+                                                      spoken=bool(aloud), talk=bool(d.get("talk")), who=f"somebody ({where})"),
+                                        self.said(mic))
+                out.text = out.text.strip() or ("" if d.get("talk") else w("chat_error", lang))
             except Exception as e:
                 log.warning("listen: %s: the model gave no answer: %s", mic, str(e)[:200])
                 out = chat.Out(w("chat_error", lang))
         if aloud:
             sign_.join()
+        if not only_called and not out.text:                # (not for her: nothing of it is kept, and the talk is over)
+            self.tell(f"{mic}: that was not for her: no answer")
+            return
         if not only_called:
             self.give(mic, d, out, lang, aloud)
 
@@ -260,9 +281,10 @@ class Listener:
                 for t in ways:
                     t.join()
                 time.sleep(ENDED_S)
-            finally:
-                self.deaf(False)
-        self.history[mic] += [("somebody there", d["text"][:300]), ("Diane", text[:300])]
+            finally:                                        # (who has not heard her answer does not talk on)
+                self.deaf(False, max(0.0, self.s.listen_talk_s) if first else 0, talk=True, mics=self.with_(d))
+        said = self.history.setdefault(tuple(self.s.mics[mic]["answer"]), deque(maxlen=2 * max(0, self.s.chat_history)))
+        said += [(time.time(), "somebody there", d["text"][:300]), (time.time(), "Diane", text[:300])]
         took = min(first, default=time.time()) - d["ended"]
         log.info("listen: %s was answered (%s), %.1f s after the last word ($%.4f)", mic, ", ".join(went) or "nowhere", took, out.cost)
         self.tell(f"Diane: {text}  ({', '.join(went) or 'went nowhere'}; {took:.1f} s after the last word, ${out.cost:.4f})")

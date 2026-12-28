@@ -56,10 +56,13 @@ def test_pieces_of_speech_and_none_while_she_speaks():
     hear(*[loud] * 90)                                      # a radio: cut, not kept for ever
     assert len(took) == 2 and took[1][1] <= ears.LONGEST_S + 0.5
     mic.wait_until = 1.0
-    mic.set_deaf(False, 300, wait=True)                     # her sign after the name alone: the question comes now
-    assert mic.wait_until == 300 + ears.WAIT_S
-    mic.set_deaf(False, 305)                                # answered (another microphone gave the question)
+    mic.set_deaf(False, 300, wait=10)                       # her sign after the name alone: the question comes now
+    assert mic.wait_until == 310 and not mic.talk
+    mic.set_deaf(True, 305)
+    mic.set_deaf(False, 306)                                # answered (another microphone gave the question)
     assert mic.wait_until == 0
+    mic.set_deaf(False, 320, wait=8, talk=True)             # her answer has ended: the talk goes on
+    assert mic.wait_until == 328 and mic.talk
 
 
 FAKE = {"ctranslate2.py": "def get_cuda_device_count(): return 0\n",
@@ -82,8 +85,8 @@ def test_only_what_is_for_her_leaves_the_ears(tmp_path):
     (tmp_path / "faster_whisper").mkdir()
     for name, text in FAKE.items():
         (tmp_path / name).write_text(text, encoding="utf-8")
-    said = ["the safe is behind the picture", "Diane", "who is at the gate?", "see you tomorrow then", "Diane, 고마워"]
-    mic = ("import sys\nsys.stdout.buffer.write(bytes(352000))\nfor _ in range(5):\n    sys.stdout.buffer.write(b'\\x10\\x20' * 8000 + bytes(32000))\n"
+    said = ["the safe is behind the picture", "Diane", "who is at the gate?", "see you tomorrow then", "Diane, 고마워", "and now?", " "]
+    mic = ("import sys, time\nsys.stdout.buffer.write(bytes(352000))\nfor i in range(7):\n    if i == 5: sys.stdout.flush(); time.sleep(1.5)\n    sys.stdout.buffer.write(b'\\x10\\x20' * 8000 + bytes(32000))\n"
            "sys.stderr.write('the camera ended the sound')")
     p = subprocess.Popen([sys.executable, str(ROOT / "tools" / "ears.py"), "--name", "Diane", "--mic",
                           "hall=" + json.dumps([sys.executable, "-c", mic])], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -93,13 +96,18 @@ def test_only_what_is_for_her_leaves_the_ears(tmp_path):
     over.start()
     for line in p.stdout:
         rows.append(json.loads(line))
+        if rows[-1].get("text") == "고마워":                 # her answer has ended: for ten minutes the name may be left out
+            p.stdin.write('{"mic": "hall", "deaf": false, "wait": 600, "talk": true}\n')
+            p.stdin.flush()
         if rows[-1].get("event") == "gone":
             break
     over.cancel()
     p.stdin.close()                                         # Diane ended: so do they
     assert p.wait(10) == 0
-    assert [r.get("event") for r in rows] == [None, "hears", "silent", "passed", "called", "asked", "passed", "asked", "gone"]
-    assert [r["text"] for r in rows if r.get("event") == "asked"] == ["who is at the gate?", "고마워"]
+    assert [r.get("event") for r in rows] == [None, "hears", "silent", "passed", "called", "asked", "passed", "asked",
+                                             "asked", "passed", "gone"]
+    assert [r["text"] for r in rows if r.get("event") == "asked"] == ["who is at the gate?", "고마워", "and now?"]
+    assert [r["talk"] for r in rows if r.get("event") == "asked"] == [False, False, True]
     everything = json.dumps(rows) + p.stderr.read()
     assert "safe" not in everything and "tomorrow" not in everything and rows[-1]["why"] == "the camera ended the sound"
 
@@ -121,11 +129,13 @@ def site(tmp_path, monkeypatch):
         asked.append((q, history))
         if "break" in q.text:
             raise RuntimeError("no model")
+        if "supper" in q.text:
+            return chat.Out("", cost=0.01)
         return chat.Out("Nobody is there. " + "The road is empty. " * 30, photos=[("gate.jpg", "", {})], cost=0.01)
     sent = []
     ear = listen.Listener(SimpleNamespace(answer=answer), SimpleNamespace(send_to=lambda to, item: sent.append((to, item)) or "sent"),
                           SimpleNamespace(submit=lines.append))
-    monkeypatch.setattr(ear, "deaf", lambda on, wait=False: lines.append((on, wait)))
+    monkeypatch.setattr(ear, "deaf", lambda on, wait=0, talk=False, mics=(): lines.append((on, wait, talk, sorted(mics))))
     yield SimpleNamespace(ear=ear, s=s, asked=asked, lines=lines, sent=sent, made=lambda: made.read_text(encoding="utf-8").splitlines(),
                           played=lambda: played.read_text().split() if played.exists() else [], folder=tmp_path)
     ear.close()
@@ -145,7 +155,8 @@ def test_a_question_is_answered_where_it_was_asked(site):
     assert site.played() == ["sign.wav", "words.wav"]
     row = speak.spoken()[0]
     assert row["mic"] == "office" and row["asked"] == "who is at the gate?" and row["ok"]
-    assert [x for x in site.lines if isinstance(x, tuple)] == [(True, False), (False, False)] * 2      # deaf: her sign, her words
+    assert [x for x in site.lines if isinstance(x, tuple)] == [      # deaf: her sign, her words
+        (True, 0, False, []), (False, 0, False, ["office"]), (True, 0, False, []), (False, 10.0, True, ["office"])]
     assert q.spoken and not site.sent
     assert site.lines[-1].startswith("[Aloud - office] somebody there asked: «who is at the gate?»")
     site.ear.answer(ask("대문은?", language="ko"))
@@ -159,9 +170,32 @@ def test_a_question_is_answered_where_it_was_asked(site):
 
 def test_the_name_alone_and_a_question_too_old(site):
     site.ear.answer(ask("", event="called"))
-    assert site.played() == ["sign.wav"] and not site.asked and site.lines[-1] == (False, True)
+    assert site.played() == ["sign.wav"] and not site.asked and site.lines[-1] == (False, listen.WAIT_S, False, ["office"])
     site.ear.answer(ask(ago=60))
     assert not site.asked and site.played() == ["sign.wav"]
+
+
+def test_the_talk_goes_on_without_her_name(site, monkeypatch):
+    now = time.time()
+    site.ear.lately.append((now - 1.4, "yard", "asked", "Who's at the gate?"))       # the other microphone heard it too
+    site.ear.answer(ask())
+    assert site.lines[-2] == (False, 10.0, True, ["office", "yard"]) and not site.asked[0][0].talk
+    site.ear.answer(ask("and at the pond?", talk=True, mic="yard"))
+    q, history = site.asked[1]
+    assert q.talk and [who for who, _ in history] == ["somebody there", "Diane"]            # one conversation, two microphones
+    kept, lines = len(speak.spoken()), len(site.lines)
+    site.ear.answer(ask("is supper ready, love?", talk=True))                               # not for her
+    assert len(speak.spoken()) == kept and len(site.made()) == 2 and len(site.ear.said("office")) == 4
+    assert site.lines[lines:] == [(True, 0, False, []), (False, 0, False, ["office"])]      # her sign alone; no word to the session
+    monkeypatch.setattr(listen, "TALK_OLD_S", -1)
+    assert site.ear.said("office") == []
+    site.s.listen_per_hour, site.s.listen_talk_s = 9, 0
+    site.ear.answer(ask())
+    assert site.lines[-2][:3] == (False, 0, True)                                           # talk_seconds = 0: her name each time
+
+
+def test_what_the_model_is_told_of_a_talk():
+    assert "without your name" in chat.TALK and "ask back" in chat.ALOUD
 
 
 def test_the_places_an_answer_goes_to(site, caplog):

@@ -231,6 +231,9 @@ class Settings:
                                             # "answer", "about" (which room), "language" (empty: detected)
     listen_names: list[str] = field(default_factory=lambda: ["Diane", "Diana", "Dian", "다이안", "다이앤", "디안"])
                                             # what she is called, in every way the speech model may write it
+    listen_words: list[str] = field(default_factory=list)       # names and words that are said there, as a hint for the
+                                            # speech model: people, pets, places
+    listen_talk_s: float = 10.0             # so long after an answer the talk goes on without her name (0: her name each time)
     listen_per_hour: int = 30               # questions of one microphone answered within an hour, at most
     listen_model: str = "large-v3-turbo"    # a faster-whisper model (small: for a computer without a graphics card)
     listen_device: str = ""                 # empty: [vision] device
@@ -330,6 +333,7 @@ class Settings:
         s.mics = _mics(s.mics, s.listen_cameras, s.listen_answer, s.speakers,
                        [str(c.get("name")) for c in (s.notify or {}).get("channels") or [] if isinstance(c, dict)])
         s.listen_names = [str(n).strip() for n in s.listen_names if str(n).strip()] if isinstance(s.listen_names, list) else []
+        s.listen_words = [str(n).strip() for n in s.listen_words if str(n).strip()] if isinstance(s.listen_words, list) else []
         if s.mics and not s.listen_names:
             log.warning("settings: [listen] names is empty: nothing would be for her (no microphone is heard)")
             s.mics = {}
@@ -567,7 +571,8 @@ SECTIONS = {
              "voice_api_key_env": "voice_api_key_env"},
     "speech": {"voices": "speech_voices", "python": "speech_python", "command": "speech_command",
                "per_hour": "speech_per_hour", "speakers": "speakers"},
-    "listen": {"cameras": "listen_cameras", "answer": "listen_answer", "names": "listen_names", "per_hour": "listen_per_hour", "model": "listen_model", "device": "listen_device",
+    "listen": {"cameras": "listen_cameras", "answer": "listen_answer", "names": "listen_names", "words": "listen_words", "talk_seconds": "listen_talk_s",
+               "per_hour": "listen_per_hour", "model": "listen_model", "device": "listen_device",
                "mics": "mics"},
     "session": {"enabled": "session", "folder": "session_folder", "command": "session_command",
                 "model": "session_model", "effort": "session_effort", "routes": "session_routes",

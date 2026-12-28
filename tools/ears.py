@@ -6,16 +6,18 @@ venv-detect's Python: faster-whisper brings both models).
 Each microphone is a program that writes plain samples to its standard output (16-bit, mono, 16000 a second). Speech is cut out
 of the sound on the processor (Silero), and each piece is written down here, on this machine (Whisper). A piece that does not
 begin with one of the names is thrown away in this program: its words are not printed, not logged and not kept, and the sound of
-none is ever written to a file.
+none is ever written to a file. For some seconds after the name alone, and after an answer of hers, the name may be left out.
 
 Out, one JSON line each: {"ready": true}, then of a microphone ("mic"):
   "event": "hears"    its sound has come           "event": "gone", "why"    it ended (started again in a while)
   "event": "silent"   for FLAT_S every sample was the same: no microphone sends that, it is switched off
   "event": "called"   the name alone was said: the next sentence, within WAIT_S, is taken without it
-  "event": "asked", "text", "language", "probability", "ended"    a sentence for Diane; ended: when its last word was said
+  "event": "asked", "text", "language", "probability", "ended"    a sentence for Diane; ended: when its last word was said;
+                      "talk": true: it came without her name after an answer of hers (it may be meant for somebody else)
   "event": "passed", "seconds"    a piece that was not for her: how long it was, nothing else
-In: {"mic": NAME, "deaf": true or false, "wait": true or false}: Diane speaks now, or has ended; wait: that was her sign
-after the name alone, and the question is still to come.
+In: {"mic": NAME, "deaf": true or false, "wait": seconds, "talk": true or false}: Diane speaks now, or has ended; wait: a
+sentence that begins within so long is taken without the name: the question after the name alone, or (talk) the next word of a
+conversation.
 """
 from __future__ import annotations
 
@@ -70,7 +72,7 @@ class Mic:
         """speech: samples -> [(first, last), ...]; take(name, samples, when the last word was said)."""
         import numpy as np
         self.np, self.name, self.speech, self.take = np, name, speech, take
-        self.deaf, self.wait_until = False, 0.0
+        self.deaf, self.wait_until, self.talk = False, 0.0, False
         self.buf = np.zeros(0, np.float32)
 
     def hear(self, raw: bytes, now: float) -> None:
@@ -89,10 +91,10 @@ class Mic:
             piece, self.buf = self.buf[first:last], self.buf[:0]
             self.take(self.name, piece, now - quiet / RATE)
 
-    def set_deaf(self, deaf: bool, now: float, wait: bool = False) -> None:
+    def set_deaf(self, deaf: bool, now: float, wait: float = 0, talk: bool = False) -> None:
         self.deaf = deaf
-        if not deaf and self.wait_until:                    # (the time runs from the end of her sign)
-            self.wait_until = now + WAIT_S if wait else 0.0
+        if not deaf:                                        # (the time runs from the end of her words)
+            self.wait_until, self.talk = now + wait if wait else 0.0, talk
 
 
 def main() -> None:
@@ -101,6 +103,7 @@ def main() -> None:
     ap.add_argument("--device", default="auto")
     ap.add_argument("--models-dir")
     ap.add_argument("--name", action="append", default=[])
+    ap.add_argument("--word", action="append", default=[], help="a name or a word that is said here, as a hint")
     ap.add_argument("--mic", action="append", default=[], metavar="NAME=JSON", help="NAME=[\"program\", \"argument\", ...]")
     ap.add_argument("--language", action="append", default=[], metavar="NAME=CODE")
     a = ap.parse_args()
@@ -132,7 +135,7 @@ def main() -> None:
         loud = float(np.sqrt((x ** 2).mean()))              # somebody far away is quiet: every piece is made as loud
         x = np.clip(x * (0.1 / max(1e-4, loud)), -1, 1)
         with lock:
-            parts, info = model.transcribe(x, language=language or None, beam_size=5, hotwords=" ".join(a.name),
+            parts, info = model.transcribe(x, language=language or None, beam_size=5, hotwords=" ".join(a.name + a.word),
                                            condition_on_previous_text=False)
             return " ".join(p.text.strip() for p in parts).strip(), info.language, info.language_probability
 
@@ -140,17 +143,18 @@ def main() -> None:
         mic = mics[name]
         text, language, sure = write_down(piece, languages.get(name))
         words, waited = called(text, a.name), ended - len(piece) / RATE < mic.wait_until
-        if words is None and waited:
+        if words is None and waited and re.search(r"\w", text):       # (a cough is no question)
             words = text
         if words is None:
             say({"mic": name, "event": "passed", "seconds": round(len(piece) / RATE, 1)})
         elif not re.search(r"\w", words):
-            mic.wait_until = time.time() + WAIT_S + 5       # (Diane's sign sets it anew when it has ended)
+            mic.wait_until, mic.talk = time.time() + WAIT_S + 5, False      # (Diane's sign sets it anew when it has ended)
             say({"mic": name, "event": "called", "ended": round(ended, 2)})
         else:
+            talk = mic.talk and called(text, a.name) is None
             mic.wait_until = 0.0
             say({"mic": name, "event": "asked", "text": words, "language": language, "probability": round(sure, 2),
-                 "ended": round(ended, 2)})
+                 "ended": round(ended, 2), "talk": talk})
 
     mics = {n: Mic(n, speech, take) for n in commands}
 
@@ -185,7 +189,7 @@ def main() -> None:
     for row in sys.stdin:                                   # it ends when Diane does: her end of the pipe closes
         try:
             d = json.loads(row)
-            mics[d["mic"]].set_deaf(bool(d["deaf"]), time.time(), bool(d.get("wait")))
+            mics[d["mic"]].set_deaf(bool(d["deaf"]), time.time(), float(d.get("wait") or 0), bool(d.get("talk")))
         except (ValueError, KeyError, TypeError):
             continue
 

@@ -234,6 +234,8 @@ digest_at = "07:30"               # what was held in the quiet hours goes as one
 # answer = ["here"]               # here (the camera that heard it), a name of [speech.speakers] or [[notify.channels]],
 #                                 # console; one or several
 # names = ["Diane", "Diana", "Dian"]     # what she is called, in each way it may be written down
+# words = ["Camille", "Minou"]     # names and words that are said there: a hint for the speech model
+# talk_seconds = 10               # so long after an answer the talk goes on without her name; 0: her name each time
 # per_hour = 30                   # answers to one microphone within an hour, at most
 # model = "large-v3-turbo"        # a faster-whisper model (small: without a graphics card)
 

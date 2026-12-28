@@ -224,6 +224,9 @@ answer = ["here"]                     # where the answers go, one or several:
                                       #   "owner": a name of [[notify.channels]]: in writing, with the picture she looked at
                                       #   "console": Diane's own log
 # names = ["Diane", "Diana", "Dian"]  # what she is called, in each way it may be written down; the default has these
+# words = ["Camille", "Minou", "gate"]    # names and words that are said there (people, pets, places): a hint for the
+                                      #   speech model, which writes down an ordinary word of a like sound without it
+# talk_seconds = 10                   # so long after an answer the talk goes on without her name; 0: her name each time
 # per_hour = 30                       # questions of one microphone answered within an hour, at most
 
 [listen.mics.cellar]                  # a microphone with words of its own, or one that is no camera's
@@ -234,7 +237,8 @@ answer = ["desk", "owner"]
 ```
 
 `diane listen --try` hears them now, in the terminal, for five minutes: say her name and the question in one breath, or
-her name alone, wait for the two tones, and ask within ten seconds. `diane listen` alone shows the microphones and what
+her name alone, wait for the two tones, and ask within ten seconds. After her answer simply go on: "and the pond?" needs
+no name for ten seconds, and what she did not understand she asks back. `diane listen` alone shows the microphones and what
 was asked lately. The service hears them after its next start. A camera whose microphone is off (many come so) sends no
 sound or only silence: both are said in the terminal and in the log, and the camera's own settings switch it on.
 
@@ -243,7 +247,9 @@ sound or only silence: both are said in the terminal and in the log, and the cam
   first site an answer begins five to ten seconds after the question; the model's thinking is nearly all of it.
 - **Nothing else is kept.** Speech is written down on your machine alone, and what does not begin with her name is
   thrown away where it is written down: its words are in no log and no file, and no sound ever is. A question to her goes
-  to the chat's model like a written one, and stays in `DATA/spoken.jsonl` with its answer for a month.
+  to the chat's model like a written one, and stays in `DATA/spoken.jsonl` with its answer for a month. The one sentence
+  that follows an answer within the ten seconds goes to that model too, name or not: it judges whether she is meant, and
+  what is not for her gets no answer and is kept nowhere. Where that is too much, `talk_seconds = 0`.
 - **Anybody in the room can ask.** So nobody is the owner by their voice: no correction and no order is taken, and an
   answer said aloud holds no name, no number plate and nothing private about a person.
 - **What several microphones hear is answered once**, and while she speaks none of them hears.
