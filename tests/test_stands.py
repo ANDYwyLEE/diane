@@ -52,6 +52,14 @@ def test_a_sleeping_cat_is_asked_about_once(cat):
     assert read._look(dict(b), None)["as_decided_at"] == a["id"] and "as_decided_at" not in read._look(dict(a), None)
 
 
+def test_one_of_two_sleeping_cats_is_no_news_and_a_third_is(cat):
+    a = cat.look(0, count=2)
+    cat.decide(a)
+    b, c, more = cat.look(200, count=1), cat.look(400, count=2), cat.look(1500, count=3)
+    assert int(b["stands_under"]) == int(c["stands_under"]) == a["id"], "the decision's count holds, not the last look's"
+    assert cat.asked == [a["id"], more["id"]] and more["stands_under"] is None
+
+
 @pytest.mark.parametrize("change", [{"count": 2}, {"what": "person"}, {"what": "animal"}, {"region": AWAY},
                                     {"severity": 3}, {"escalate": True}], ids=str)
 def test_what_differs_is_asked_about(cat, change):

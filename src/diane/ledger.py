@@ -216,11 +216,12 @@ class Ledger:
         return r[0] if r else None
 
     def decided(self, camera: str, v, region: str | None, since: float):
-        """The camera's last second look, when its answer holds for this first look too: the same pet, as many, at the
-        same place, found to matter little a while ago. A cat asleep on a sofa brought the operator three second looks
-        in 35 s; of the first site's 173 in eleven days 13 asked about a cat again within two hours, and each was
-        answered as the one before. Not for what may be another one of its kind (a person, a wild animal, a vehicle),
-        nor when this look is graver than that one was, or its observer unsure."""
+        """The camera's last second look, when its answer holds for this first look too: the same pet, no more of
+        them, at the same place, found to matter little a while ago. A cat asleep on a sofa brought the operator three
+        second looks in 35 s; of the first site's 173 in eleven days 13 asked about a cat again within two hours, and
+        each was answered as the one before. Fewer hold too: of two cats asleep on a sofa a look counts one (look
+        14975). Not for what may be another one of its kind (a person, a wild animal, a vehicle), nor when this look
+        is graver than that one was, or its observer unsure."""
         if v.what not in STANDS or v.escalate or v.severity >= 3:
             return None
         r = self.q("SELECT i.*, v.what, v.count, v.region, v.severity AS first FROM incidents i JOIN verdicts v ON "
@@ -228,7 +229,7 @@ class Ledger:
         if not r or r[0]["created"] <= since or not r[0]["confirmed"] or r[0]["severity"] > 1 or r[0]["notify_now"]:
             return None
         here, there = parse_region(region), parse_region(r[0]["region"])
-        same = (r[0]["what"], r[0]["count"]) == (v.what, v.count) and v.severity <= r[0]["first"]
+        same = r[0]["what"] == v.what and (v.count or 0) <= (r[0]["count"] or 0) and v.severity <= r[0]["first"]
         return r[0] if same and here and there and overlap(here, there) > 0 else None
 
     def last_review(self, camera: str) -> float | None:

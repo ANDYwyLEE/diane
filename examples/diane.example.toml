@@ -94,7 +94,7 @@ verify_per_camera_per_hour = 4
 verify_per_hour = 8
 verify_min_confidence = 0.6
 decision_stands_min = 30          # a cat or dog the operator found to matter little is not asked about again for so
-                                  # long, while as many are seen at the same place (0: always asked)
+                                  # long, while no more are seen at the same place (0: always asked)
 sara_changes = "propose"          # direct: the operator may change Sara's motion regions (and restart that camera)
 sara_change_min_hours = 6.0
 

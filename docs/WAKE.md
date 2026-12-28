@@ -105,8 +105,8 @@ missing, in copy mode, or its input box holds text: a line typed onto a person's
   `verify_per_camera_per_hour` (4) and `verify_per_hour` (8)).
   Answer with `diane decide`. Another look of the same episode comes only when its severity rose; it names the
   earlier wake in `update_of`. Where you decided that a cat or dog matters little (severity 1 or 0), that holds for
-  `decision_stands_min` (30 minutes): as many of them at the same place are not asked about again, and weigh what you
-  said. A person, another animal, one more, or another place always comes.
+  `decision_stands_min` (30 minutes): as many of them, or fewer, at the same place are not asked about again, and
+  weigh what you said. A person, another animal, one more, or another place always comes.
 - **`decided_without_you`**: no `diane decide` came in time; `outcome` says what stands. Nothing is asked.
 - **`episode`**: an episode is over and weighs `wake_min_severity` or more, or is urgent, and the agent has not
   heard of it yet. Nothing is asked: tell it, or not.
