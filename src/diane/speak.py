@@ -7,6 +7,7 @@ Diane by her name (src/diane/listen.py) is said where they stand. Every sentence
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -69,9 +70,10 @@ def voice(language: str | None = None, name: str | None = None) -> tuple[str, st
 
 
 def _run(args: list, seconds: float, what: str, given: str | None = None) -> None:
+    env = {**os.environ, "PYTHONUTF8": "1"}                 # (on Windows a Python program reads "é" and 한 in the old code page)
     try:
         p = subprocess.run(args, input=given, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           timeout=seconds)
+                           timeout=seconds, env=env)
     except FileNotFoundError:
         raise SpeakError(f"{what}: {args[0]} is not there") from None
     except OSError as e:
