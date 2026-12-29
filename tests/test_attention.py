@@ -355,6 +355,48 @@ def test_who_comes_back_to_an_empty_room_is_told_and_who_sat_still_is_not(monkey
         "the episode's first person is the first word's"
 
 
+def test_who_comes_back_into_an_open_episode_was_expected(monkeypatch):
+    """At the first site (2026-12-29) a person was expected at the reception within ten minutes; the owner came back
+    with two guests after three, into an episode still open, and the note said that nobody had appeared."""
+    from diane import attention, sara
+    from test_core import early_diane
+    d = early_diane()
+    t = time.time() - 300
+    d.began, d.info, d.first_to_agent = t - 5000, lambda cam: {"name": "Hall"}, lambda line, item: item
+    monkeypatch.setattr(sara, "look_still", lambda cam, at, path, zoom=None, width=0: None)
+    before = [[]]
+    d.vision = type("V", (), {"enabled": True, "detect": lambda self, path, model, first=False: before[0]})()
+    judged(d, 7, "person", t - 200)
+
+    def look(t_from):
+        tr = {"name": "person", "frames": 30, "conf": 0.9, "first": [0.1, 0.2, 0.1, 0.4], "last": [0.5, 0.2, 0.1, 0.4],
+              "moved": 0.4, "alive": True, "t0": 2, "t1": 6}
+        return d.came_back("hall", {"t_from": t_from, "t_to": t_from + 4},
+                           {"tracks_all": [tr], "clip_from": t_from - 2, "full": None}, 1, {"id": 7, "family": "real"})
+    att = d.attention
+    assert look(t - 100) is None, "the operator asked for nothing"
+    r = attention.add(d.ledger, "expect", ["hall"], ["person"], t_until=time.time() + 600, why="the car")
+    end = attention.add(d.ledger, "expect", ["hall"], ["person"], ["end"], t_until=time.time() + 600)
+    assert att.back_after("hall", "person") == attention.EXPECT_BACK_S and att.back_after("door", "person") is None
+    assert att.back_after("hall", "vehicle") is None
+    assert look(t - 60) is None, "away for 36 s"
+    before[0] = [{"name": "person", "conf": 0.6, "box": [0, 0, 0.1, 0.1]}]
+    assert look(t + 60) is None, "seated all the while: nobody appeared"
+    before[0] = []
+    item = look(t + 180)
+    assert item["back"] and item["expected"] and item["asked"] == [{"id": r["id"], "mode": "expect", "why": "the car"}]
+    assert [x["id"] for x in attention.listing(d.ledger)] == [end["id"]] and att.back_after("hall", "person") is None
+    assert [x["rule"]["id"] for x in att.due(time.time() + 700)] == [end["id"]], "what happened is not told as missed"
+
+    # beside a rule of its own for who comes back, whose time is longer; quiet holds back no expectation
+    attention.add(d.ledger, "hear", ["hall"], ["person"], ["start", "back"], gap=120)
+    attention.add(d.ledger, "quiet", ["hall"], t_until=time.time() + 600)
+    attention.add(d.ledger, "expect", ["hall"], t_until=time.time() + 600)
+    assert att.back_after("hall", "person") == attention.EXPECT_BACK_S
+    assert att.decide("hall", "person", "back", False)["expected"] and att.back_after("hall", "person") == 120
+    assert not att.decide("hall", "person", "back", False)["tell"]
+
+
 def test_who_was_there_while_their_event_waited_for_its_look_is_not_back(monkeypatch, tmp_path):
     """A desk by day (2026-12-22): three people stood at it for two minutes, an event that went on and was looked at
     after its end; a new event was looked at first, and "nobody was there for 139 s" was said. The one who had stayed

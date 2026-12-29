@@ -14,7 +14,8 @@ situation lasts:
   quiet   nothing of that from that camera for a while (guests are at table: it knows): what is held back is
           counted, and one line says the count when the quiet is over
   expect  something it thinks will happen within a time (a car came in: a person at the reception within ten
-          minutes): told when it happens, whatever is quiet or paced, and told when the time passed without it
+          minutes): told when it happens, whatever is quiet or paced, and told when the time passed without it;
+          one who comes back while an episode is still open has appeared too
   remind  a moment at which it wants to know whether somebody is (still) there: the local models look at the camera
           then, and it is told when they see one (or either way); the same camera and the same `why` once more
           takes the place of the one before
@@ -49,6 +50,7 @@ MOMENTS = ("start", "end", "back")
 FOLLOW = ("always", "changes", "never")
 KINDS = ("person", "vehicle", "animal", "bird", "cat_or_dog", "other")
 SEEN_KINDS = ("person", "vehicle")      # what the local models name by themselves: back and remind go by them
+EXPECT_BACK_S = 60.0                    # an expectation: one who comes back after none was there this long has appeared
 REMIND_LATE_S = 3600.0                  # a reminder whose moment passed while the watcher was away: not after this
 _UNIT = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 
@@ -143,8 +145,8 @@ def listing(led, now: float | None = None) -> list[dict]:
 def matches(r: dict, cam: str, kind: str, moment_: str) -> bool:
     if r["mode"] == "remind":
         return False                                  # (no occurrence: a moment of the clock)
-    if moment_ == "back" and r["mode"] == "quiet":
-        moment_ = "start"                             # who comes back appears: held back like the first
+    if moment_ == "back" and r["mode"] in ("quiet", "expect"):
+        moment_ = "start"                             # who comes back appears: held back, or expected, like the first
     return (("*" in r["cameras"] or cam in r["cameras"]) and (not r["what"] or kind in r["what"])
             and moment_ in r["moments"])
 
@@ -193,8 +195,11 @@ class Attention:
 
     def back_after(self, cam: str, kind: str, now: float | None = None) -> float | None:
         """How long nobody of that kind must have been at this camera for the operator to hear that one is back while
-        the episode goes on; None: it did not ask."""
-        gaps = [r["gap"] for r in self.rules(now) if r["mode"] == "hear" and r["gap"] and matches(r, cam, kind, "back")]
+        the episode goes on; None: it did not ask. An expectation asks too, for as long as it holds: at the first
+        site a person was expected within ten minutes, came back after seven into an episode still open, and the
+        note said that no person had appeared."""
+        gaps = [r["gap"] if r["mode"] == "hear" else EXPECT_BACK_S for r in self.rules(now)
+                if (r["gap"] if r["mode"] == "hear" else r["mode"] == "expect") and matches(r, cam, kind, "back")]
         return min(gaps) if gaps else None
 
     def reminders(self, now: float | None = None) -> list[dict]:

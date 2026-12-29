@@ -232,7 +232,8 @@ with the situation):
   and a `note` says the count when the quiet is over.
 - `diane expect CAMERA [--what ...] [--end] --within 10m [--why "..."]`: something the agent thinks will happen. It
   is told when it happens (`expected: true`, with its `why`), whatever is quiet or paced, once; and a `note` with
-  `attention.outcome: "missed"` tells when the time passed without it.
+  `attention.outcome: "missed"` tells when the time passed without it. One who comes back while an episode is still
+  open has appeared too, when nobody was there for a minute (persons and vehicles; the item has `back`).
 - `diane remind CAMERA --in 9m | --at 23:30 [--what person] [--always] [--why "..."]`: at that moment the local models
   look at the camera, and the agent is told when somebody is there (with `--always` either way): before a lamp with a
   timer of its own goes off, before a door is locked. The same camera and `--why` once more takes the place of the
