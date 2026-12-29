@@ -147,11 +147,12 @@ carries: a person on foot with a torch is no car. Tried at one gate only: look a
 ## Doors and gates, open or shut
 
 A door, a gate or a shutter that one of the cameras sees: Diane says whether it is open, and tells the operator when it
-has stood open for longer than the owner likes. She compares its edges in the picture once a minute, without a model or
+has stood open for longer than the owner likes (`open=10m`), or has moved and stays so although it reads the same, as
+a leaf that the wind has pushed ajar (`change`). She compares its edges in the picture once a minute, without a model or
 a cost, and finds the thing again when the camera was turned a little.
 
 ```
-diane states add front-door hall 0.05,0.10,0.21,0.80 --are shut,open --tell open=10m
+diane states add front-door hall 0.05,0.10,0.21,0.80 --are shut,open --tell open=10m,change
 diane states is front-door shut         # when it really is: this picture is the reference; later the same for open
 diane states                            # front-door: shut since 20:45, sure
 ```

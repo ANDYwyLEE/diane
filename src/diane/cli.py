@@ -967,7 +967,7 @@ def cmd_states(a) -> None:
     if do and len(args) != need[do]:
         sys.exit("diane states " + {"add": "add NAME CAMERA X,Y,W,H --are shut,open [--tell open=10m]",
                                     "is": "is NAME STATE [--at WHEN]", "now": "now NAME", "place": "place NAME X,Y,W,H",
-                                    "tell": "tell NAME STATE=TIME[,STATE=TIME] (or none)",
+                                    "tell": "tell NAME STATE=TIME[,STATE=TIME][,change] (or none)",
                                     "forget": "forget NAME REFERENCE", "remove": "remove NAME"}[do])
     try:
         if not do:
@@ -980,8 +980,7 @@ def cmd_states(a) -> None:
                 print(f"{r['name']} ({r['camera']}): {r['line']}")
                 if r.get("references"):
                     print("  references: " + "; ".join(f"{s} {len(v)}" for s, v in r["references"].items()) + ". Told: "
-                          + (", ".join(f"{s} after {t / 60:g} min" for s, t in r["tell"].items()) or "nothing")
-                          + f". {r['folder']}")
+                          + f"{states.told_when(r['tell'])}. {r['folder']}")
             return
         if do == "now":
             r = states.now(args[0])
@@ -1000,8 +999,15 @@ def cmd_states(a) -> None:
                      f"each. Next: {out['next']}")
         elif do == "is":
             f = states.is_(args[0], args[1], a.at or "now")
-            out = {"name": args[0], "reference": str(f)}
+            bad = states.spoilt(args[0], f)
+            out = {"name": args[0], "reference": str(f), "spoils": bad}
             words = f"kept: {f}. Look at it: it must show {args[0]} {args[1]}, with nobody before it"
+            if bad:
+                like = ", ".join(f"{s} {n:.2f}" for s, n in bad["like"].items())
+                words += (f". With it {bad['picture']}, until now read as {bad['state']}, is told so no more (like "
+                          f"{like}). Look at that one too: if it does show {args[0]} {bad['state']}, a reference of "
+                          f"{bad['state']} in this light is missing (diane states is {args[0]} {bad['state']}, when it "
+                          "is so, or --at a moment when it was)")
         elif do == "place":
             aside = states.place(args[0], args[1])
             out = {"name": args[0], "region": args[1], "where": str(states.folder() / args[0] / "where.jpg"),
@@ -1011,8 +1017,7 @@ def cmd_states(a) -> None:
         elif do == "tell":
             t = states.tell(args[0], args[1])
             out = {"name": t.name, "tell": t.tell}
-            words = f"{t.name}: " + (", ".join(f"told after {v / 60:g} min {s}" for s, v in t.tell.items())
-                                     or "nothing is told")
+            words = f"{t.name}: told is {states.told_when(t.tell)}"
         elif do == "forget":
             states.forget(args[0], args[1])
             out = {"name": args[0], "forgotten": args[1]}
@@ -1476,11 +1481,12 @@ def main() -> None:
                    help="add NAME CAMERA X,Y,W,H --are shut,open: watch it (where it is in the picture: left, top, width, "
                         "height, from 0 to 1); is NAME STATE: as it is now is a reference of that state; now NAME: look "
                         "at once; place NAME X,Y,W,H: the camera shows another view, it is there now; tell NAME "
-                        "STATE=TIME: hear of it; forget NAME REFERENCE; remove NAME")
+                        "STATE=TIME[,change]: hear of it; forget NAME REFERENCE; remove NAME")
     p.add_argument("args", nargs="*")
     p.add_argument("--are", default="shut,open", help="add: its states, two to four words (default shut,open)")
     p.add_argument("--tell", metavar="STATE=TIME", help="add: told when it has been so for this long (open=10m; 0s: at "
-                                                        "once), and when that ends")
+                                                        "once), and when that ends; change (open=10m,change): when it "
+                                                        "moved and stays so though its state reads the same")
     p.add_argument("--at", metavar="WHEN", help="is: as it was at a moment Sara still holds (HH:MM:SS, -5m)")
     p.add_argument("--json", action="store_true"); p.set_defaults(f=cmd_states)
     p = sub.add_parser("wait", help="block until an item for the operator is there, print it, end")

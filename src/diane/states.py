@@ -15,6 +15,10 @@ infrared and a lamp look alike. No model, no cost. Two looks in a row make a new
 reaches the agent as an item of kind `site_event` (feed "states"): when the thing has been in that state for so long,
 and when it no longer is.
 
+`--tell change` is for what the references do not know: a leaf that the wind has pushed ajar may still read as shut.
+The thing is then compared with itself: when it stood still, moved, and stands still again in another way while its
+state reads the same, that is told too, with a picture of now and one of before.
+
 A camera is turned now and then, by hand or by its own motor. Each look therefore first finds how far the whole view
 has slid against the kept one (view.jpg, the edges of the whole picture) and takes the thing from where it is now; a
 turn beyond a fifth of the picture is another view, and the agent says where the thing is in it (`place`).
@@ -26,9 +30,14 @@ of each state: of the 65 others where the eye could tell, 58 right, 7 without a 
 56 of 59, none wrong. Of twelve cameras eleven were recognised by one kept view by day and by night. What it cannot
 do: a thing outside without light by night, and a state that changes nothing in the edges (a lamp on or off).
 
+`change`, at the same two doors in two days of a look a minute: told three times, and each time the leaf had moved.
+Forty times more the thing looked as different because the light had been switched, once because the daylight had faded
+for 22 minutes; none of these is told, and so neither is a leaf that moves in the minute in which the light is switched.
+
 All of it lies in DATA/states/NAME: thing.json, view.jpg, the references (STATE-YYYYMMDD-HHMMSS.jpg: pictures of the
 site), state.json (what holds now, written by `diane run` alone), last-STATE.jpg (the thing when it last came into
-that state) and where.jpg (the picture with a frame around it, made by `add`, `place` and `now`)."""
+that state), before.jpg (how it stood before a change that was told) and where.jpg (the picture with a frame around it,
+made by `add`, `place` and `now`)."""
 from __future__ import annotations
 
 import json
@@ -57,7 +66,13 @@ OUTSIDE = 0.25              # more of the thing than this is out of the picture:
 AREA = 28800                # the thing itself is compared at about so many pixels
 GAP_S = 900.0               # no look for this long: when it came into its state is not known any more
 LOST_S = 1800.0             # a view that is not recognised for this long is told once
+STILL = 0.90                # two looks a minute apart this much alike: it did not move between them...
+SETTLED = 3                 # ...and so many of them in a row: it stands still
+MOVED = 0.85                # less like it stood before than this: it stands in another way
+SAME_LIGHT = 0.90           # but only while the whole view is this much as it was: else the light changed
+STALE_S = 600.0             # how it stood longer ago than this is not compared: daylight comes and goes
 DARK = 12                   # the picture's middle brightness (of 255) below which it is too dark
+CHANGE = "change"           # what --tell calls it; no state has this name
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 STATE = re.compile(r"[a-z]{1,20}")
 REF = re.compile(r"([a-z]{1,20})-\d{8}-\d{6}\.jpg")
@@ -192,19 +207,29 @@ def region_of(text: str) -> list[float]:
 
 
 def tell_of(text: str | None, states: list[str]) -> dict[str, float]:
-    """`open=10m,ajar=0s` as {state: seconds}; none: nothing is told."""
+    """`open=10m,ajar=0s` as {state: seconds}; none: nothing is told. `change` among them (as {"change": 0}): it moved
+    and stays so, though its state reads the same."""
     out: dict[str, float] = {}
     for part in (text or "").split(","):
         part = part.strip()
         if not part or part == "none":
             continue
+        if part == CHANGE:
+            out[CHANGE] = 0.0
+            continue
         state, _, span = part.partition("=")
         m = re.fullmatch(r"(\d+(?:\.\d+)?)([smh])", span.strip() or "0s")
         if state not in states or m is None:
             raise StatesError(f"--tell {text}: STATE=TIME, such as {states[-1]}=10m (s, m or h), with one of its "
-                              f"states ({', '.join(states)})")
+                              f"states ({', '.join(states)}); or {CHANGE}, without a time")
         out[state] = float(m[1]) * {"s": 1, "m": 60, "h": 3600}[m[2]]
     return out
+
+
+def told_when(tell: dict[str, float]) -> str:
+    """What tell_of made, in words."""
+    return ", ".join("a change that its state does not show" if s == CHANGE else f"{s} after {t / 60:g} min"
+                     for s, t in tell.items()) or "nothing"
 
 
 class Thing:
@@ -379,6 +404,47 @@ def follow(thing: Thing, seen: dict, t: float, waiting: list) -> tuple[dict, lis
     return s, events, new
 
 
+class Stand:
+    """How one thing stood when it last stood still: the thing compared with itself, not with its references."""
+
+    def __init__(self):
+        self.region, self.looks, self.kept = None, [], None
+
+    def look(self, eye: Eye, part, lay, t: float, state: str | None):
+        """One look at moment t, `state` holding: (since when it stands in another way, how it stood before, how much
+        alike the two are) when it has just settled so, in the same light and with the same state; else None."""
+        if part is None:
+            self.looks.clear()
+            return None
+        if eye.thing.region != self.region:                     # (placed anew: another cut, nothing to compare)
+            self.region, self.kept = eye.thing.region, None
+            self.looks.clear()
+        v = eye.lines(part)
+        if self.looks and (float((self.looks[-1][1] * v).sum()) < STILL or t - self.looks[-1][0] > STALE_S):
+            self.looks.clear()
+        self.looks = [*self.looks, (t, v)][-SETTLED:]
+        if len(self.looks) < SETTLED:
+            return None
+        since, was = self.looks[0][0], self.kept
+        self.kept = (t, v, lay, part, state)                    # it goes along with the slow light
+        if was is None or was[4] != state or since - was[0] > STALE_S:
+            return None
+        like = float((was[1] * v).sum())
+        if like >= MOVED or slid(was[2], lay)[2] < SAME_LIGHT:
+            return None
+        return since, was[3], like
+
+
+def changed(thing: Thing, s: dict, since: float, t: float) -> dict:
+    """The event of a thing that stands in another way since then, though its state reads the same."""
+    like = ", ".join(f"{k} {n:.2f}" for k, n in s["like"].items())
+    reads = f"it still reads {s['state']}" if s.get("state") else "it has no state yet"
+    ev = event(thing, "start", CHANGE, since, t, f"{thing.name} moved at {hm(since)} and stays so, though {reads}"
+               + (f" (like {like})" if like else "") + ": look at the picture, and at how it stood before.")
+    ev["data"]["before"] = str(thing.dir / "before.jpg")
+    return ev
+
+
 def event(thing: Thing, moment: str, state: str, since: float, t: float, text: str) -> dict:
     """As a feed of the site's would tell it (sitetools.feed_event)."""
     return {"id": f"{thing.name}-{state}-{moment}-{since:.0f}", "t": t, "camera": thing.camera, "what": "other",
@@ -395,6 +461,7 @@ class Watch:
         self.on_event = on_event
         self.eyes: dict[str, Eye] = {}
         self.waiting: dict[str, list] = {}
+        self.stands: dict[str, Stand] = {}
         self.said: dict[str, str] = {}              # what is wrong with a thing, said once and not every minute
 
     def round(self, d: Path) -> int:
@@ -403,6 +470,7 @@ class Watch:
         known = names()
         for gone in set(self.eyes) - set(known):
             del self.eyes[gone]
+            self.stands.pop(gone, None)
         for n in known:
             eye = self.eyes.setdefault(n, Eye(n))
             try:
@@ -431,6 +499,13 @@ class Watch:
         thing = eye.thing
         seen, part = ({"now": "no picture", "like": {}, "ref": None}, None) if im is None else eye.look(im, lay)
         s, events, new = follow(thing, seen, t, self.waiting.setdefault(eye.name, []))
+        if CHANGE not in thing.tell:
+            self.stands.pop(eye.name, None)
+        elif other := self.stands.setdefault(eye.name, Stand()).look(eye, part, lay, t, s.get("state")):
+            events.append(changed(thing, s, other[0], t))
+            save(other[1], thing.dir / "before.jpg")
+            log.info("states: %s (%s) moved at %s and stays so (%.2f like before), still %s", eye.name, thing.camera,
+                     hm(other[0]), other[2], s.get("state") or "without a state")
         if part is not None:
             if new:
                 save(part, thing.dir / f"last-{s['state']}.jpg")
@@ -466,6 +541,8 @@ def add(name: str, camera: str, where: str, are: str, tell: str | None) -> Thing
     states = [s.strip() for s in are.split(",") if s.strip()]
     if not 2 <= len(states) <= 4 or len(set(states)) < len(states) or not all(map(STATE.fullmatch, states)):
         raise StatesError(f"--are {are}: two to four different words of small letters, such as shut,open")
+    if CHANGE in states:
+        raise StatesError(f"--are {are}: {CHANGE} is no state, --tell has a meaning for it")
     region, telling = region_of(where), tell_of(tell, states)
     im = _whole(camera, "now")
     t = Thing.__new__(Thing)
@@ -536,6 +613,27 @@ def is_(name: str, state: str, at: float | str = "now") -> Path:
         f = thing.dir / f"{state}-{time.strftime('%Y%m%d-%H%M%S')}.jpg"
     save(part, f)
     return f
+
+
+def spoilt(name: str, ref: Path) -> dict | None:
+    """Whether this new reference takes another state's picture away from it: the thing as it last came into that state
+    read so before, and would not any more. It happens when the light is new and one state alone has a reference in it.
+    {"state", "picture", "like": {state: likeness}} or None."""
+    eye = Eye(name)
+    thing = eye.read()
+    mine = REF.fullmatch(ref.name)[1]
+    for other in thing.states:
+        im = grey(thing.dir / f"last-{other}.jpg") if other != mine else None
+        if im is None or not eye.refs[other]:
+            continue
+        v = eye.lines(im)
+        own = max(float((v * r).sum()) for _, r in eye.refs[other])
+        at = {n: float((v * r).sum()) for n, r in eye.refs[mine]}
+        new = at.pop(ref.name, 0.0)
+        if own >= LEAST and own - max(at.values(), default=0.0) >= MARGIN > own - new:
+            return {"state": other, "picture": str(thing.dir / f"last-{other}.jpg"),
+                    "like": {other: round(own, 2), mine: round(new, 2)}}
+    return None
 
 
 def now(name: str) -> dict:

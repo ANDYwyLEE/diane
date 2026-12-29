@@ -137,10 +137,12 @@ missing, in copy mode, or its input box holds text: a line typed onto a person's
   [SITE.md](SITE.md#the-sites-own-tools-feeds-and-contexts)). It comes as it happens, with the feed's line in `text` and
   its source's fields in `data`; `camera` is the camera the feed belongs to, so `diane quiet`, a pace and `diane expect`
   of that camera hold for it too. The feed `states` is Diane's own: a thing whose state she reads (a door: `diane
-  states`) has been in a state for as long as you asked (`moment` `start`), is not any more (`end`), or cannot be read
-  since half an hour (`data.state` `unknown`); `data` has `thing`, `state` and `since`, `picture` the thing at that
-  look. A feed's event whose `data.picture` is a file of this machine has it as `picture` too. Nothing is asked. An
-  event older than ten minutes (a feed that tells what it missed) is kept and not told; `diane now` shows the last ones.
+  states`) has been in a state for as long as you asked (`moment` `start`), is not any more (`end`), has moved and
+  stays so though its state reads the same (`data.state` `change`; `data.before` is a picture of how it stood), or
+  cannot be read since half an hour (`data.state` `unknown`); `data` has `thing`, `state` and `since`, `picture` the
+  thing at that look. A feed's event whose `data.picture` is a file of this machine has it as `picture` too. Nothing
+  is asked. An event older than ten minutes (a feed that tells what it missed) is kept and not told; `diane now` shows
+  the last ones.
 - **`note`**: any other word of Diane's. That the looks are behind (events wait three minutes or more for theirs,
   mostly because another program keeps the computer or its GPU busy), and that they are in time again: until then
   silence from the cameras means nothing. A camera without a picture (`camera_state`: `gone`) or giving pictures

@@ -17,8 +17,9 @@ DOOR, INNER = "0.05,0.1,0.2,0.8", "0.5,0.2,0.16,0.6"        # where the two are 
 
 
 def leaf(d, x, y, w, h, opened, wood, glass):
-    """Two leaves of panes; the open one has turned and covers part of the other."""
-    halves = ((x, w // 2 - 4), (x + w // 2, w // 2 - 4)) if not opened else ((x, int(w * 0.72)), (x + int(w * 0.8), w // 6))
+    """Two leaves of panes; the open one has turned and covers part of the other, one that is ajar has turned a little."""
+    halves = {False: ((x, w // 2 - 4), (x + w // 2, w // 2 - 4)), True: ((x, int(w * 0.72)), (x + int(w * 0.8), w // 6)),
+              "ajar": ((x, int(w * 0.36)), (x + w // 2, w // 2 - 4))}[opened]
     for x0, lw in halves:
         d.rectangle([x0, y, x0 + lw, y + h], fill=wood)
         for row in range(4):
@@ -212,6 +213,94 @@ def test_the_watch_tells_with_a_picture_and_takes_changes_at_once(camera, monkey
     assert (states.Thing("inner-door").dir / "last-shut.jpg").exists()
 
 
+def minutes(watch, n, clock):
+    for _ in range(n):
+        watch.round(config.DATA)
+        clock[0] += 60
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    t = [T]
+    monkeypatch.setattr(states.time, "time", lambda: t[0])
+    return t
+
+
+def test_a_change_that_the_state_does_not_show_is_told(camera, clock):
+    two_doors(camera)
+    states.tell("front-door", "open=10m,change")
+    events = []
+    w = states.Watch(events.append)
+    camera["hall"] = room()
+    minutes(w, 5, clock)
+    moved = clock[0]
+    camera["hall"] = room(door="ajar", inner="ajar")
+    minutes(w, 2, clock)
+    assert events == []                                              # it may swing on
+    minutes(w, 10, clock)
+    assert [(e["moment"], e["data"]["thing"], e["data"]["state"], e["data"]["since"]) for e in events] == [
+        ("start", "front-door", "change", moved)]                    # once, and nothing of the door that was not asked for
+    assert "still reads shut (like shut 0." in events[0]["text"]
+    assert states.Thing("front-door").holds()["state"] == "shut"
+    was, is_now = (states.grey(events[0]["data"][k]) for k in ("before", "picture"))
+    assert was.shape == is_now.shape and abs(was.astype(int) - is_now).mean() > 3
+    camera["hall"] = room()                                          # and that it is as it was
+    minutes(w, 3, clock)
+    assert len(events) == 2 and events[1]["id"] != events[0]["id"]
+    camera["hall"] = room(door=True)                                 # what has a state of its own is told by that alone
+    minutes(w, 9, clock)
+    assert len(events) == 2
+    minutes(w, 3, clock)
+    assert len(events) == 3 and events[2]["data"]["state"] == "open"
+
+
+def test_the_light_is_no_change_nor_what_nobody_saw(camera, clock):
+    two_doors(camera)
+    states.tell("front-door", "change")
+    events = []
+    w = states.Watch(events.append)
+    camera["hall"] = room()
+    minutes(w, 4, clock)
+    clock[0] += 1200                                                 # twenty minutes without a look: not compared
+    camera["hall"] = room(door="ajar")
+    minutes(w, 4, clock)
+    assert events == []
+    camera["hall"] = room(person=0.15)                               # somebody walks by: two looks are no standing still
+    minutes(w, 2, clock)
+    camera["hall"] = room(door="ajar")
+    minutes(w, 4, clock)
+    assert events == []
+    stand, eye = states.Stand(), states.Eye("front-door")
+    eye.read()
+    was, ajar = states.view_lines(np.asarray(room())), room(door="ajar")
+    other = states.view_lines(np.asarray(room(other=True)))
+    for same_light in (True, False):
+        shut, now = (states.cut(np.asarray(p), eye.thing.region) for p in (room(), ajar))
+        for i in range(3):
+            assert stand.look(eye, shut, was, T + 60 * i, "shut") is None
+        told = [stand.look(eye, now, was if same_light else other, T + 60 * i, "shut") for i in range(3, 6)]
+        assert told[:2] == [None, None] and (told[2] is not None) == same_light
+        stand = states.Stand()
+
+
+def test_a_reference_that_takes_another_state_away_is_said(camera, monkeypatch, capsys):
+    """By day there is one of each; by night only the open door gets one, and the shut one is like it."""
+    two_doors(camera)
+    assert states.spoilt("front-door", states.Thing("front-door").refs()["open"][0]) is None
+    t = states.Thing("front-door")
+    states.save(states.cut(np.asarray(room()), t.region), t.dir / "last-shut.jpg")
+    f = states.is_("front-door", "open")                             # (the open door again: harmless)
+    assert states.spoilt("front-door", f) is None
+    camera["hall"] = room()                                          # as if the shut one were hardly another picture
+    code, out = run(monkeypatch, capsys, "is", "front-door", "open", "--json")
+    bad = json.loads(out)["spoils"]
+    assert code == 0 and bad["state"] == "shut" and set(bad["like"]) == {"shut", "open"}
+    assert Path(bad["picture"]).name == "last-shut.jpg"
+    states.forget("front-door", Path(json.loads(out)["reference"]).name)
+    code, out = run(monkeypatch, capsys, "is", "front-door", "open")
+    assert "a reference of shut in this light is missing" in out
+
+
 def test_place_after_a_large_turn_puts_the_old_references_aside(camera):
     two_doors(camera)
     camera["hall"] = room(dx=-900)                                                  # the door is at 0.52 now
@@ -242,6 +331,8 @@ def test_no_reference_is_taken_of_what_cannot_be_seen(camera):
     (("door", "hall", DOOR, "open", None), "two to four"),
     (("door", "hall", DOOR, "shut,open", "ajar=10m"), "STATE=TIME"),
     (("door", "hall", DOOR, "shut,open", "open=soon"), "STATE=TIME"),
+    (("door", "hall", DOOR, "shut,open", "change=10m"), "change, without a time"),
+    (("door", "hall", DOOR, "shut,change", None), "change is no state"),
     (("door", "cellar", DOOR, "shut,open", None), "no picture from cellar")])
 def test_what_cannot_be_is_said(args, says_):
     with pytest.raises(states.StatesError, match=says_):
@@ -276,6 +367,8 @@ def test_the_command_line_and_the_situation(camera, monkeypatch, capsys):
     assert read.now()["states"][0]["state"] == "open"
     ref = states.Thing("front-door").refs()["open"][0].name
     assert run(monkeypatch, capsys, "forget", "front-door", ref)[0] == 0 and says() == "no references"
+    code, out = run(monkeypatch, capsys, "tell", "front-door", "open=10m,change")
+    assert code == 0 and "open after 10 min, a change that its state does not show" in out
     assert run(monkeypatch, capsys, "tell", "front-door", "none")[0] == 0 and states.Thing("front-door").tell == {}
     assert run(monkeypatch, capsys, "place", "front-door")[0].startswith("diane states place NAME")
     assert "no thing named" in run(monkeypatch, capsys, "now", "garage")[0]
