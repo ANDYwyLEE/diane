@@ -24,6 +24,11 @@ It needs Python 3.11 or newer, one vision model for the observer (first look) an
 and, for messages and the chat, a Telegram bot. **Claude and Telegram are the defaults, not requirements**: every
 model role takes any provider below, and messages can go to any command.
 
+**A small board will do** when the models run elsewhere (Claude, or a server of yours). Sara with the cameras' memory
+and Diane's dry run together took 0.5 GB on a Raspberry Pi 3 B+ (two cameras), 0.8 GB on a Pi 4 (four) and 1 GB on an
+Orange Pi 5 Plus (five), and less than one of its cores; each call through Claude Code takes about 170 MB more while
+it lasts.
+
 Ask the owner for these at the start, so that nothing waits in the middle:
 
 | from the owner | for |
@@ -120,6 +125,18 @@ python3 -m venv venv-detect && venv-detect/bin/pip install -r requirements-detec
 Without it, set `[vision] enabled = false` in `DATA/diane.toml` in the next step (the example has it on, and every
 command then warns that venv-detect's Python is missing); the models judge from the pictures alone. The faster looks
 and the first word of [SITE.md](SITE.md) need the local models.
+
+**Without an NVIDIA card leave the object models out** (`enabled = false`). Two of them follow every clip at ten
+pictures a second, and the CPU is far from that: on an Orange Pi 5 Plus one picture took 5.8 s, and 0.8 s with the small
+`yolo26s.pt`, so that a clip of ten seconds would hold up the looks for minutes. For the voice transcription alone,
+torch without NVIDIA's libraries is enough (1.3 GB in place of 6), installed before the line above:
+
+```
+python3 -m venv venv-detect && venv-detect/bin/pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+```
+
+`No space left on device` while `pip` runs, on a disk with room: it unpacks in `/tmp`, which many systems keep in
+memory. `TMPDIR=~/tmp` (a folder that exists) in front of the line gives it the disk.
 
 ## 3. Describe your site
 
