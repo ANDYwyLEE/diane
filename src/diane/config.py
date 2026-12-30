@@ -501,7 +501,7 @@ def _speakers(raw) -> dict:
 
 
 def _mics(raw, cameras, answer, speakers: dict, channels: list[str], computer=False) -> dict:
-    """The microphones as {NAME: {"camera", "computer" or "command", "answer": [...], "about", "language"}}: those of [listen]
+    """The microphones as {NAME: {"camera", "computer" or "command", "answer": [...], "about", "language", "orders"}}: those of [listen]
     cameras by their ids, this computer's own ([listen] computer), and [listen.mics.NAME]. "here" becomes the loudspeaker of
     the microphone's camera, or this computer's (added to the speakers where none is named for it). One without a sound, with two, or whose answers would go nowhere is left out with a line."""
     out, raw = {}, dict(raw) if isinstance(raw, dict) else {}
@@ -534,7 +534,10 @@ def _mics(raw, cameras, answer, speakers: dict, channels: list[str], computer=Fa
         if not ways:
             log.warning("settings: [listen] %s has nowhere to answer: it is not heard", name)
             continue
-        out[str(name)] = {"answer": ways, "about": about, "language": str(m.get("language") or ""),
+        orders = " ".join(m["orders"].split()) if isinstance(m.get("orders"), str) else ""
+        if m.get("orders") and not orders:
+            log.warning("settings: [listen.mics.%s] orders is a sentence: what may be ordered there aloud (no order is taken)", name)
+        out[str(name)] = {"answer": ways, "about": about, "language": str(m.get("language") or ""), **({"orders": orders} if orders else {}),
                           **({"camera": str(camera)} if camera else {"computer": here} if here
                              else {"command": [str(part) for part in command]})}
     return out

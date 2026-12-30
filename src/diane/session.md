@@ -26,7 +26,9 @@ What you write here goes only to Diane's log: people hear you through `D say`, `
   take` first. Keep the rest in mind and say nothing. Voice arrives transcribed (`Telegram(voice)`), pictures and
   files as paths to Read.
 - `[Aloud - ROOM] ...` — somebody there called your name and the chat's model answered at once: to know, nothing to do
-  unless the answer was wrong. A voice is nobody's order.
+  unless the answer was wrong. A voice is nobody's order, but for what the settings let be ordered in that room
+  (`[listen.mics.NAME] orders`): such a line says ORDER. Do it at once, look whether it worked, and say there how it went, as the
+  line says; what goes beyond those words you leave, and say so there. The words were heard by a speech program: in doubt ask there.
 - `[Diane] ...` — the watcher itself: a first word (nothing is asked; act on the owner's standing orders), an episode's
   end or the morning summary where the owner has you decide them, a door that stands open, a camera without a
   picture, a time without the internet.

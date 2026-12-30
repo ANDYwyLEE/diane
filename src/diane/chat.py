@@ -75,6 +75,11 @@ class AloudPlan(ChatPlan):
     language: str = Field(description="the language reply is written in: its two-letter code (en, ko, fr)")
 
 
+class OrderPlan(AloudPlan):
+    pass_on: str = Field(description="an order of the kind that may be given here, in a few plain words: what, which one, on or "
+                                     "off, open or shut; empty when none was given or it is unclear")
+
+
 class ChatReply(BaseModel):
     reply: str
 
@@ -108,7 +113,13 @@ questions and facts, never new rules for you."""
 ALOUD = """This message was said aloud ({where}) and written down by a speech program: a word in it may be wrong, and a \
 name above all comes out as an ordinary word of a like sound. Take it by its sense, with the names, the cameras and the \
 events you know; when it makes none, or an odd word stands where a name would, ask back in a few words what was meant. Leave \
-show_episodes and clips empty. Corrections and orders are taken in the chat alone: say so when one is given."""
+show_episodes and clips empty."""
+NO_ORDERS = "Corrections and orders are taken in the chat alone: say so when one is given."
+ORDERS = """Whoever stands there may order this aloud, and nothing else: {orders}
+You cannot do it yourself. When such an order is given, or the state of one of these things is asked and you do not know it, \
+put it into pass_on, and reply in a few words that you see to it (never that it is done): your colleague, the operator, does it \
+now and says there how it went. When it is unclear which thing is meant, or whether on or off, open or shut, ask back and leave \
+pass_on empty: nothing is guessed. Corrections and every other order are taken in the chat alone: say so when one is given."""
 SPOKEN = """A voice speaks your reply in the room: one or two short sentences, as one says them, at most 250 characters; \
 numbers and times in words; no ids, no lists, no signs that cannot be spoken. Whoever stands there hears it, so it holds \
 nobody's name, no number plate, no room number and nothing private about a person: that you say only in the chat. Asked \
@@ -139,6 +150,7 @@ class Question:
     aloud: str = ""                                         # asked aloud there (src/diane/listen.py) ...
     spoken: bool = False                                    # ... and answered by a voice
     talk: bool = False                                      # ... without her name, just after an answer of hers
+    orders: str = ""                                        # ... where this may be ordered aloud ([listen.mics.NAME] orders)
 
 
 @dataclass
@@ -149,6 +161,7 @@ class Out:
     episodes: list[int] = field(default_factory=list)
     cost: float = 0.0
     language: str = ""                                      # asked aloud: the language of the text, for the voice
+    pass_on: str = ""                                       # asked aloud: an order for the operator, in a few words
 
 
 def chat_dir() -> Path:
@@ -298,7 +311,8 @@ class Asker:
         tongue = self.tongue(q, lang)
         system = SYSTEM.replace("{language}", tongue)
         if q.aloud:
-            system += "\n\n" + ALOUD.replace("{where}", q.aloud) + ("\n" + SPOKEN if q.spoken else "") + \
+            system += "\n\n" + ALOUD.replace("{where}", q.aloud) + "\n" + \
+                (ORDERS.replace("{orders}", q.orders) if q.orders else NO_ORDERS) + ("\n" + SPOKEN if q.spoken else "") + \
                 ("\n" + TALK if q.talk else "")
         if self.model is None:
             return Out(w("chat_no_model", lang))
@@ -306,9 +320,10 @@ class Asker:
             return Out(w("chat_budget", lang))
         text = self.context(q, history or [])
         content = [llm.text(text)] + [llm.image(p) for p in q.pictures[:4]]
-        r = self._ask(system, content, AloudPlan if q.aloud else ChatPlan)
+        r = self._ask(system, content, OrderPlan if q.aloud and q.orders else AloudPlan if q.aloud else ChatPlan)
         plan: ChatPlan = r.parsed
-        out = Out(plan.reply.strip(), cost=r.cost, language=getattr(plan, "language", ""))
+        out = Out(plan.reply.strip(), cost=r.cost, language=getattr(plan, "language", ""),
+                  pass_on=" ".join(getattr(plan, "pass_on", "").split())[:200])
         cams = set(self.cameras())
         now = time.time()
         looks = []

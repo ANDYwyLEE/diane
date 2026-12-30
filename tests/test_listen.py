@@ -445,6 +445,42 @@ def test_the_model_is_told_that_others_hear_it(site, monkeypatch):
     assert "said aloud" in seen["system"] and "nobody's name" not in seen["system"]         # (in writing, to the owner's channel)
 
 
+def test_an_order_that_a_room_may_give(site, monkeypatch, caplog):
+    seen = {}
+    a = chat.Asker.__new__(chat.Asker)
+    a.s, a.model, a.vision, a.translator = site.s, object(), None, None
+    for name, value in {"spent_today": lambda: 0.0, "context": lambda q, h: "", "cameras": lambda: {}}.items():
+        monkeypatch.setattr(a, name, value, raising=False)
+    plan = chat.OrderPlan(reply="I will see to it.", look_now=[], needs_pictures=False, show_episodes=[], clips=[], corrections=[],
+                          language="en", pass_on=" the lamp of the  hall: off ")
+    monkeypatch.setattr(a, "_ask", lambda system, content, schema: seen.update(system=system, schema=schema) or
+                        SimpleNamespace(parsed=plan, cost=0.0), raising=False)
+    q = chat.Question(chat="aloud:office", text="the lamp off", aloud="the hall", spoken=True, orders="the hall's lamp on and off")
+    assert a.answer(q).pass_on == "the lamp of the hall: off"
+    assert seen["schema"] is chat.OrderPlan and "nothing else: the hall's lamp on and off" in seen["system"] and "never that it is done" in seen["system"]
+    assert chat.NO_ORDERS not in seen["system"]
+    q.orders = ""
+    monkeypatch.setattr(a, "_ask", lambda system, content, schema: seen.update(system=system, schema=schema) or SimpleNamespace(
+        parsed=chat.AloudPlan(**plan.model_dump(exclude={"pass_on"})), cost=0.0), raising=False)
+    assert a.answer(q).pass_on == "" and seen["schema"] is chat.AloudPlan and chat.NO_ORDERS in seen["system"]
+    # to the session, with what is allowed and how it is told there
+    asked = []
+    site.ear.asker = SimpleNamespace(answer=lambda q, history: asked.append(q) or chat.Out("I will see to it.", pass_on="the lamp off"))
+    site.ear.answer(ask("the lamp off, please"))
+    assert asked[-1].orders == ""                                        # (this microphone takes none)
+    site.s.mics["office"]["orders"] = "the hall's lamp on and off"
+    site.ear.answer(ask("the lamp off, please"))
+    line = site.lines[-1]
+    assert asked[-1].orders and line.startswith("[Aloud - office] ORDER of somebody there: «the lamp off»")
+    assert "«the hall's lamp on and off»" in line and line.endswith('diane speak office "..."')
+    site.ear.session = None                                              # nobody who could do it: no order is taken
+    site.ear.answer(ask("the lamp off, please"))
+    assert asked[-1].orders == ""
+    speakers = config._speakers({"desk": {"command": ["play", "{file}"]}})
+    mics = config._mics({"a": {"camera": "x", "orders": " the lamp \n on and off"}, "b": {"camera": "y", "orders": ["gate"]}}, [], ["desk"], speakers, [])
+    assert mics["a"]["orders"] == "the lamp on and off" and "orders" not in mics["b"] and "orders is a sentence" in caplog.text
+
+
 def test_what_was_said_is_kept_for_a_month(site):
     old, new = time.time() - 40 * 86400, time.time() - 86400
     log = config.DATA / "spoken.jsonl"

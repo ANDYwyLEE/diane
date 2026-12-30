@@ -243,6 +243,7 @@ command = ["hear-there"]              # a program that writes plain samples: 16-
                                       #   (or camera = "cellar", or computer = true)
 answer = ["desk", "owner"]
 # language = "fr"                     # the one language spoken there (default: heard)
+# orders = "the cellar's lamp on and off"   # what anybody there may order aloud (default: nothing), in your words
 ```
 
 `diane listen --try` hears them now, in the terminal, for five minutes: say her name and the question in one breath, or
@@ -277,6 +278,11 @@ Some more about it all:
   much, `talk_seconds = 0`.
 - **Anybody in the room can ask.** So nobody is the owner by their voice: no correction and no order is taken, and an
   answer said aloud holds no name, no number plate and nothing private about a person.
+- **Orders, where you allow them.** `orders` of a microphone says in your words what may be ordered there aloud ("the lamps of
+  this floor on and off; whether the gate is open"). The chat's model answers that it sees to it and hands the order to Diane's
+  session, which does it with the [site's own tools](#the-sites-own-tools-feeds-and-contexts) and says there how it went, some twenty
+  seconds later. It needs the session; whoever stands in the room can give such an order, a guest too: a door or a gate
+  belongs there only where everybody who comes in may open it.
 - **A camera that hums** (50 or 60 Hz, from its power supply) is heard as well as another: what is lower than a voice is
   taken out first.
 - **What several microphones hear is answered once**, and while she speaks none of them hears.

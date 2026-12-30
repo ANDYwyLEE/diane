@@ -60,7 +60,8 @@ either one. The owner talks to Diane in Telegram. What reaches it:
   of Diane's groups, addressed or overheard): the session answers with `diane say`. Telegram shows "typing..."
   until the answer goes out.
 - `[Aloud - ROOM] ...`: somebody in that room called her name and was answered at once by the chat's model
-  ([SITE.md](SITE.md#asked-aloud)): to know, nothing to do.
+  ([SITE.md](SITE.md#asked-aloud)): to know, nothing to do. With `ORDER` in it: something that may be ordered in that room
+  aloud (`[listen.mics.NAME] orders`), for the operator to do and to say there how it went.
 - `[Diane] ...` (the watcher), `[Developer] ...` (Diane's developer, when one works on the same machine),
   `[Terminal] ...` (a line someone on the machine sent with `diane session send` without a label of its own: the
   installing agent's handover, the owner at a terminal).

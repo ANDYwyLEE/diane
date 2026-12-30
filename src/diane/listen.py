@@ -270,7 +270,8 @@ class Listener:
             where = m["about"] or (f"by the camera {m['camera']}" if m.get("camera") else mic)
             try:
                 out = self.asker.answer(chat.Question(chat=f"aloud:{mic}", text=d["text"], language=lang, aloud=where,
-                                                      spoken=bool(aloud), talk=bool(d.get("talk")), who=f"somebody ({where})"),
+                                                      spoken=bool(aloud), talk=bool(d.get("talk")), who=f"somebody ({where})",
+                                                      orders=m.get("orders", "") if self.session is not None else ""),
                                         self.said(mic))
                 out.text = out.text.strip() or ("" if d.get("talk") else w("chat_error", lang))
             except Exception as e:
@@ -323,6 +324,13 @@ class Listener:
         took = min(first, default=time.time()) - d["ended"]
         log.info("listen: %s was answered (%s), %.1f s after the last word ($%.4f)", mic, ", ".join(went) or "nowhere", took, out.cost)
         self.tell(f"Diane: {text}  ({', '.join(went) or 'went nowhere'}; {took:.1f} s after the last word, ${out.cost:.4f})")
-        if self.session is not None:
+        may = self.s.mics[mic].get("orders")
+        if self.session is not None and may and out.pass_on:
+            how = f'diane speak {aloud[0]} "..."' if aloud else f"where the answer went ({', '.join(went) or 'nowhere'})"
+            self.session.submit(f"[Aloud - {mic}] ORDER of somebody there: «{out.pass_on}» (heard: «{d['text'][:400]}»; the chat "
+                                f"model said: «{text}»). What may be ordered there aloud, by the settings: «{may}». "
+                                f"If it is within that and the owner's orders, do it now; then say there in one short sentence "
+                                f"how it went: {how}")
+        elif self.session is not None:
             self.session.submit(f"[Aloud - {mic}] somebody there asked: «{d['text'][:400]}» — the chat model answered "
                                 f"({', '.join(went) or 'nowhere: it failed'}): «{text}» (nothing to do, unless the answer was wrong)")
