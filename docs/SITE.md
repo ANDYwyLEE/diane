@@ -277,6 +277,8 @@ Some more about it all:
   much, `talk_seconds = 0`.
 - **Anybody in the room can ask.** So nobody is the owner by their voice: no correction and no order is taken, and an
   answer said aloud holds no name, no number plate and nothing private about a person.
+- **A camera that hums** (50 or 60 Hz, from its power supply) is heard as well as another: what is lower than a voice is
+  taken out first.
 - **What several microphones hear is answered once**, and while she speaks none of them hears.
 - **A noise is no question.** A chair that is moved or a cough can sound like her name to a speech model that waits for
   it, so what is doubtful is written down once more without that hint. A call now and then goes unheard for it: when no

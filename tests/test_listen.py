@@ -53,13 +53,26 @@ def test_the_hint_for_the_speech_model():
     assert ears.hint(["Diane", "다이안"], ["Camille", "gate"]) == "Diane, 다이안, Camille, gate"
 
 
+def test_the_hum_of_the_mains_is_taken_out():
+    """What comes in pieces is filtered as one sound: nothing of 50 Hz is left, a voice's sounds are as they were."""
+    def through(hz):
+        seen, wave = [], 8000 * np.sin(2 * np.pi * hz * np.arange(16000) / 16000)
+        mic = ears.Mic("hall", lambda x: seen.append(x[-4000:]) or [], None)
+        for i in range(0, 16000, 4000):
+            mic.hear(wave[i:i + 4000].astype("<i2").tobytes(), 0.0)
+        x = np.concatenate(seen[1:])
+        return x.std() / (wave.std() / 32768), np.abs(np.diff(x)).max() / (np.abs(np.diff(wave)).max() / 32768)
+    assert through(50)[0] < 0.01 and through(100)[0] < 0.1
+    assert through(200) == pytest.approx((1, 1), abs=0.03) and through(1000) == pytest.approx((1, 1), abs=0.03)
+
+
 def test_pieces_of_speech_and_none_while_she_speaks():
-    def speech(x):                                          # speech: where the samples are not zero
-        at = np.flatnonzero(x)
+    def speech(x):                                          # speech: where the samples are loud
+        at = np.flatnonzero(np.abs(x) > 0.02)
         return [(int(at[0]), int(at[-1]) + 1)] if len(at) else []
     took = []
     mic = ears.Mic("hall", speech, lambda name, piece, ended: took.append((name, round(len(piece) / 16000, 2), ended)))
-    quiet, loud = np.zeros(4000, "<i2").tobytes(), np.full(4000, 900, "<i2").tobytes()
+    quiet, loud = np.zeros(4000, "<i2").tobytes(), np.tile([900, -900], 2000).astype("<i2").tobytes()
 
     def hear(*steps, at=100.0):
         for i, raw in enumerate(steps):
