@@ -8,7 +8,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 
 import numpy as np
 import pytest
@@ -205,6 +205,40 @@ def test_a_question_is_answered_where_it_was_asked(site):
     site.ear.answer(ask())                                               # the limit of the hour
     assert len(site.asked) == 3
     speak.say("office", "The owner's order is not counted with the answers.")
+
+
+def test_the_ears_are_closed_while_the_operator_speaks(site, monkeypatch):
+    """`diane speak` is a program of its own: what it said in the salon was heard there and answered (2026-12-30)."""
+    told = []
+
+    def hear(line):
+        told.extend(d for d in [json.loads(line)] if d["mic"] == "office")
+    monkeypatch.setattr(site.ear, "deaf", MethodType(listen.Listener.deaf, site.ear))
+    monkeypatch.setattr(listen, "LOOK_S", 0.01)
+    site.ear.p = SimpleNamespace(stdin=SimpleNamespace(write=hear, flush=lambda: None), poll=lambda: 0)
+    threading.Thread(target=site.ear.others, daemon=True).start()
+
+    def wait(n):
+        end = time.time() + 10
+        while len(told) < n and time.time() < end:
+            time.sleep(0.01)
+        return [d["deaf"] for d in told]
+    monkeypatch.setattr(speak, "play", lambda name, path: wait(1))       # it lasts until the ears are closed
+    speak.say("office", "The lamp is out.")
+    assert wait(2) == [True, False] and not speak.speaking()
+    monkeypatch.setattr(speak, "play", lambda name, path: time.sleep(0.2))
+    speak.say("office", "An answer.", answers={"mic": "office", "asked": "?"})      # her own: she closes them herself
+    assert len(told) == 2
+    site.ear.deaf(True)
+    site.ear.deaf(True, who="other")
+    site.ear.deaf(False, 10, mics=["office"])                            # her answer ended, the operator still speaks
+    assert [d["deaf"] for d in told[2:]] == [True, True]
+    site.ear.deaf(False, who="other")
+    assert told[-1]["deaf"] is False
+    mark = config.DATA / "speaking" / "1-1"                              # a program killed while it spoke
+    mark.touch()
+    os.utime(mark, (time.time() - 1000,) * 2)
+    assert not speak.speaking() and not mark.exists()
 
 
 def test_the_name_alone_and_a_question_too_old(site):

@@ -34,6 +34,7 @@ AGAIN_S = (5, 30, 120, 600)     # the ears that ended are started again after th
 READY_S = 180                   # the speech model is loaded (the first time: fetched) within this
 OLD_S = 45.0                    # a question that waited so long is not answered any more: nobody stands there now
 ENDED_S = 0.4                   # the last of her words has left the room
+LOOK_S = 0.1                    # whether another program of hers speaks is looked at so often
 WAIT_S = 10.0                   # after her name alone, the question is waited for so long
 TALK_OLD_S = 600                # what was said longer ago is no part of the conversation any more
 SAME_S = 3.0                    # two microphones that hear the same words within this heard one person
@@ -62,6 +63,7 @@ class Listener:
         self.answered: deque = deque(maxlen=1000)           # (microphone, when): the limit of the hour
         self.history: dict[tuple, deque] = {}               # one conversation where the same answers are heard: (when, who, words)
         self.notifier = notifier
+        self.speaking, self.closing = set(), threading.Lock()   # who speaks now: "her" (an answer), "other" (diane speak)
         self.passed, self.lately = 0, deque(maxlen=20)      # lately: what the microphones gave, (when, which, what, words)
         self.folder = Path(tempfile.mkdtemp(prefix="diane-listen-"))
         self.sign = self.folder / "sign.wav"
@@ -91,6 +93,7 @@ class Listener:
     def run(self) -> None:
         self.worker = threading.Thread(target=self.answers, name="listen-answers", daemon=True)
         self.worker.start()
+        threading.Thread(target=self.others, name="listen-others", daemon=True).start()
         failed = 0
         while not self.stop.is_set():
             began = time.time()
@@ -187,15 +190,28 @@ class Listener:
         old = time.time() - TALK_OLD_S
         return [(who, words) for t, who, words in self.history.get(tuple(self.s.mics[mic]["answer"]), ()) if t > old]
 
-    def deaf(self, on: bool, wait: float = 0, talk: bool = False, mics=()) -> None:
+    def deaf(self, on: bool, wait: float = 0, talk: bool = False, mics=(), who: str = "her") -> None:
         """No microphone hears her speak. wait: `mics` take the next sentence without her name when it begins within so many
-        seconds: the question after her name, or (talk) the next one after her answer."""
-        for name in self.s.mics:
-            try:
-                self.p.stdin.write(json.dumps({"mic": name, "deaf": on, "wait": wait if name in mics else 0, "talk": talk}) + "\n")
-                self.p.stdin.flush()
-            except (OSError, ValueError, AttributeError):
+        seconds: the question after her name, or (talk) the next one after her answer. who: the ears open when nobody speaks."""
+        with self.closing:
+            (self.speaking.add if on else self.speaking.discard)(who)
+            if self.speaking and not on:
                 return
+            for name in self.s.mics:
+                try:
+                    self.p.stdin.write(json.dumps({"mic": name, "deaf": on, "wait": wait if name in mics else 0, "talk": talk}) + "\n")
+                    self.p.stdin.flush()
+                except (OSError, ValueError, AttributeError):
+                    return
+
+    def others(self) -> None:
+        """The ears are closed too while `diane speak` speaks, in a program of its own: a sentence of the operator's through the
+        loudspeaker of a room was heard there and answered as a question (2026-12-30)."""
+        while not self.stop.wait(LOOK_S):
+            on = speak.speaking()
+            if on != ("other" in self.speaking):
+                self.stop.wait(0 if on else ENDED_S)
+                self.deaf(on, who="other")
 
     # --- the answers
     def answers(self) -> None:

@@ -12,6 +12,7 @@ import re
 import subprocess
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from . import computer, config, sara
@@ -134,6 +135,43 @@ def play(name: str, path: Path) -> None:
     _run(command, PLAY_S, f"the player of {name}")
 
 
+@contextmanager
+def _telling(answers: dict | None):
+    """While another program of Diane's speaks (`diane speak`), a file in DATA/speaking says so to the listener
+    (src/diane/listen.py), which closes its ears; what it says itself it knows."""
+    if answers:
+        yield
+        return
+    mark = config.DATA / "speaking" / f"{os.getpid()}-{time.time_ns()}"
+    try:
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.touch()
+    except OSError:                                         # (a full disk: said all the same)
+        pass
+    try:
+        yield
+    finally:
+        mark.unlink(missing_ok=True)
+
+
+def speaking() -> bool:
+    """Whether another program of Diane's speaks now. A mark whose program was killed counts no longer than a player may run."""
+    try:
+        marks = list((config.DATA / "speaking").iterdir())
+    except OSError:
+        return False
+    now, on = time.time(), False
+    for m in marks:
+        try:
+            if now - m.stat().st_mtime < PLAY_S + 10:
+                on = True
+            else:
+                m.unlink(missing_ok=True)
+        except OSError:                                     # (it ended this moment)
+            pass
+    return on
+
+
 def _forget(now: float) -> None:
     """The rows older than KEEP_DAYS, out of the file (looked at when the first one is)."""
     try:
@@ -163,7 +201,8 @@ def say(name: str, text: str, language: str | None = None, answers: dict | None 
             path = Path(d) / "words.wav"
             row["language"], row["voice"] = make(text, path, language, name)
             row["began"] = round(time.time(), 1)
-            play(name, path)
+            with _telling(answers):
+                play(name, path)
         row["ok"], row["ended"] = True, round(time.time(), 1)
     except SpeakError as e:
         row["ok"], row["why"] = False, str(e)
